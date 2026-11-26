@@ -2466,6 +2466,7 @@ module ActiveRecord
           @__last_saved_attributes = _attributes_snapshot
           @__touched_updated_at = nil
           @__unloaded_writes = nil
+          @__forced_changes = nil
         end
         after_touch
         _save_committed(false)
@@ -2664,6 +2665,7 @@ module ActiveRecord
         @__last_saved_attributes = @__rollback_baseline
         # A partial row's assigned left-out columns are pending again too.
         @__unloaded_writes = @__rollback_unloaded_writes
+        @__forced_changes = nil
         _forget_rollback_state
       end
       nil
@@ -2682,14 +2684,16 @@ module ActiveRecord
     def __track_saved_changes(was_new)
       previous = @__last_saved_attributes
       current = attributes
+      forced = @__forced_changes
       changes = {}
       current.each do |key, value|
         prev = previous.nil? ? nil : previous[key]
-        changes[key] = [prev, value] if prev != value
+        changes[key] = [prev, value] if prev != value || (!forced.nil? && forced.include?(key))
       end
       @__last_saved_attributes = _attributes_snapshot
       @__touched_updated_at = nil
       @__unloaded_writes = nil
+      @__forced_changes = nil
       @saved_changes = changes
       @id_previously_changed = was_new
       nil
@@ -2819,13 +2823,31 @@ module ActiveRecord
     def changes_to_save
       previous = @__last_saved_attributes
       touched = @__touched_updated_at
+      forced = @__forced_changes
       changes = {}
       attributes.each do |key, value|
         prev = previous.nil? ? nil : previous[key]
         prev = touched if key == "updated_at" && !touched.nil?
-        changes[key] = [prev, value] if prev != value
+        changes[key] = [prev, value] if prev != value || (!forced.nil? && forced.include?(key))
       end
       changes
+    end
+
+    # Rails' `<col>_will_change!` (ActiveModel::Dirty#attribute_will_change!):
+    # the column is pending even though its value equals the baseline, so
+    # `changes_to_save` answers `[value, value]` for it and the next save
+    # writes it. The mark lasts until a save, `clear_<col>_change`,
+    # `restore_<col>!` or a rollback drops it, as Rails' forced change lasts
+    # until its mutation tracker is replaced or forgets the attribute.
+    def attribute_will_change!(name)
+      key = name.to_s
+      forced = @__forced_changes
+      if forced.nil?
+        @__forced_changes = [key]
+      else
+        forced.push(key) unless forced.include?(key)
+      end
+      nil
     end
 
     # Rails' `merge_target_lists`: the rows an association query answered,
@@ -2902,6 +2924,8 @@ module ActiveRecord
       @__touched_updated_at = nil if name == "updated_at"
       wrote = @__unloaded_writes
       wrote.delete(name) unless wrote.nil?
+      forced = @__forced_changes
+      forced.delete(name) unless forced.nil?
       nil
     end
 
