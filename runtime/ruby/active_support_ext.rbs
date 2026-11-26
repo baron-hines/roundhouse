@@ -71,6 +71,12 @@ module ActiveSupport
     class InvalidSignature < StandardError
       def initialize: (?String message) -> void
     end
+    SHA1_HEX_LENGTH: Integer
+    @secret: String
+    def initialize: (String secret) -> void
+    def generate: (untyped value, ?purpose: (String | Symbol)?) -> String
+    def verified: (String? message, ?purpose: (String | Symbol)?) -> untyped
+    def verify: (String? message, ?purpose: (String | Symbol)?) -> untyped
   end
   class KeyGenerator
     @sha1: bool

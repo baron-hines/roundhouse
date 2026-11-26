@@ -977,3 +977,8 @@ fn full_forwarding_keeps_the_native_argument_contract() {
 
 #[path = "spinel_toolchain/data_declaration_composition.rs"]
 mod data_declaration_composition;
+
+#[path = "support/application_message_verifier.rs"]
+mod application_message_verifier;
+#[path = "spinel_toolchain/application_message_verifier.rs"]
+mod application_message_verifier_native;

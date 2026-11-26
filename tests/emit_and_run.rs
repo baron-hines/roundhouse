@@ -23356,3 +23356,7 @@ fn only_kernel_s_require_of_a_built_name_is_reported_on_spinel() {
 }
 #[path = "emit_and_run/url_class_side_options.rs"]
 mod url_class_side_options;
+#[path = "support/application_message_verifier.rs"]
+mod application_message_verifier;
+#[path = "emit_and_run/application_message_verifier.rs"]
+mod application_message_verifier_runs;
