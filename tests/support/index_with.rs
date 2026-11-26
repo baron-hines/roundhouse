@@ -32,6 +32,17 @@ pub fn overlay() -> super::emit_and_run::Overlay {
   def self.empty_zeroes
     [].index_with(0)
   end
+
+  RULES = { "identity" => "unverified", "clean" => "dirty" }.freeze
+  STAGES = %w[history checkout].freeze
+
+  def self.unset_rules
+    RULES.keys.index_with { nil }
+  end
+
+  def self.stages_seen
+    STAGES.index_with { true }
+  end
 "#,
     )
 }
@@ -42,5 +53,7 @@ raise "symbol block: #{Article::SIZES.inspect}" unless Article::SIZES == { "a" =
 raise "block: #{Article.counts.inspect}" unless Article.counts == { "x" => 10, "yy" => 20 }
 raise "value: #{Article.zeroes.inspect}" unless Article.zeroes == { "p" => 0 }
 raise "empty: #{Article.empty_zeroes.inspect}" unless Article.empty_zeroes == {}
+raise "block without a parameter: #{Article.unset_rules.inspect}" unless Article.unset_rules.to_a == [["identity", nil], ["clean", nil]]
+raise "frozen constant: #{Article.stages_seen.inspect}" unless Article.stages_seen.to_a == [["history", true], ["checkout", true]]
 puts "index_with contract passed"
 "#;

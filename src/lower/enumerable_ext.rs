@@ -341,11 +341,16 @@ fn ground_index_with(expr: &mut Expr) -> bool {
             let bound = bind_once_as(span, v, "__index_with_value", false);
             (lambda(vec![key.clone()], pair(key_read(&key), bound.read), Default::default()), Some(bound.assign))
         }
+        // A block that ignores the element (`RULES.keys.index_with { nil }`) still gets one to key by.
         ([], Some(ExprNode::Lambda { params, rest_param: None, extra_params, block_param: None, body, block_style }))
-            if params.len() == 1 && extra_params.is_empty() =>
+            if params.len() <= 1 && extra_params.is_empty() =>
         {
-            let p = Expr::new(span, ExprNode::Var { id: crate::ident::VarId(0), name: params[0].clone() });
-            (lambda(params.clone(), pair(p, body.clone()), *block_style), None)
+            let key = match params.first() {
+                Some(param) => param.clone(),
+                None if super::each_with_index::mentions_local(body, "__index_with_key") => Symbol::from("__index_with_elem"),
+                None => Symbol::from("__index_with_key"),
+            };
+            (lambda(vec![key.clone()], pair(key_read(&key), body.clone()), *block_style), None)
         }
         ([], Some(ExprNode::Var { .. })) => {
             let blk = block.as_ref().expect("matched Some");
@@ -993,6 +998,27 @@ mod tests {
         assert!(rewrite_node(&mut e));
         assert!(matches!(&*e.node, ExprNode::Seq { exprs } if exprs.len() == 2));
         assert_eq!(method_of(grounded_to_h(&e)), "to_h");
+    }
+
+    #[test]
+    fn index_with_keys_a_block_that_ignores_the_element() {
+        for (body, key) in [(int(0), "__index_with_key"), (var("__index_with_key"), "__index_with_elem")] {
+            let block = Expr::new(Span::synthetic(), ExprNode::Lambda {
+                params: Vec::new(), rest_param: None, extra_params: Vec::new(), block_param: None,
+                body, block_style: Default::default(),
+            });
+            let mut e = index_with_on(strs(), int(0));
+            let ExprNode::Send { args, block: slot, .. } = &mut *e.node else { panic!("send") };
+            args.clear();
+            *slot = Some(block);
+            assert!(rewrite_node(&mut e));
+            assert_eq!(method_of(&e), "to_h");
+            let ExprNode::Send { block: Some(b), .. } = &*e.node else { panic!("to_h") };
+            let ExprNode::Lambda { params, body, .. } = &*b.node else { panic!("lambda") };
+            assert_eq!(params.iter().map(|p| p.as_str()).collect::<Vec<_>>(), [key]);
+            let ExprNode::Array { elements, .. } = &*body.node else { panic!("pair") };
+            assert!(matches!(&*elements[0].node, ExprNode::Var { name, .. } if name.as_str() == key));
+        }
     }
 
     fn many_on(ty: Ty) -> Expr {

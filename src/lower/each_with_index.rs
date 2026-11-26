@@ -216,7 +216,7 @@ fn unique_index_temp(params: &[Symbol], body: &Expr) -> Symbol {
     }
 }
 
-fn mentions_local(expr: &Expr, name: &str) -> bool {
+pub(super) fn mentions_local(expr: &Expr, name: &str) -> bool {
     fn walk_lvalue(lv: &LValue, name: &str) -> bool {
         match lv {
             LValue::Var { name: n, .. } => n.as_str() == name,
