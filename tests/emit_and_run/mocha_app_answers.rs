@@ -134,6 +134,9 @@ fn app_method_answers_fail_where_mocha_does() {
         // A `.never` answers no call, an older stub's included; a spent `.once` with nothing older is unexpected.
         ("    assert_equal \"x\", greeter.name\n", "    greeter.greet(\"a\")\n"),
         ("    greeter.stubs(:greet).returns(\"stub\")\n    greeter.expects(:greet).once", "    greeter.expects(:greet).once"),
+        // ...and the count still fails teardown when the app rescues Exception around the call.
+        ("    assert_equal \"x\", greeter.name\n", "    begin\n      greeter.greet(\"a\")\n    rescue Exception\n      nil\n    end\n"),
+        ("    greeter.stubs(:greet).returns(\"stub\")\n    greeter.expects(:greet).once.returns(\"once\")\n    assert_equal \"once\", greeter.greet(\"a\")\n    assert_equal \"stub\", greeter.greet(\"b\")\n", "    greeter.expects(:greet).once.returns(\"once\")\n    greeter.greet(\"a\")\n    begin\n      greeter.greet(\"b\")\n    rescue Exception\n      nil\n    end\n"),
         // An app's own `rescue` does not swallow the unexpected invocation, as it does not swallow Mocha's.
         ("assert_equal \"hi bob\", greeter.greet(\"bob\")", "begin\n      greeter.greet(\"zed\")\n    rescue StandardError\n      nil\n    end"),
     ] {

@@ -1501,18 +1501,36 @@ fn guard_answer_slots(app: &mut App, slots: &BTreeMap<(String, String, bool), An
         );
         // As mocha's dispatch: a `.never` the call matches rejects it there, ahead of an older stub; an expectation whose
         // count is spent is passed over, to an older stub or, with none, to the unexpected invocation the loop ends in.
+        // The rejected call is counted before the raise: an app that rescues Exception around it still fails teardown.
         let s_var = || var("__mocha_s", stub_ty());
+        let record = |stub: Expr| typed_call(stub, "record!", vec![], Ty::Nil);
         let rejects = and(admits.clone(), typed_call(s_var(), "never?", vec![], Ty::Bool));
         let reject = Expr::new(
             sp(),
-            ExprNode::If { cond: rejects, then_branch: Expr::new(sp(), ExprNode::Raise { value: error.clone() }), else_branch: nil_lit() },
+            ExprNode::If {
+                cond: rejects,
+                then_branch: Expr::new(sp(), ExprNode::Seq { exprs: vec![record(s_var()), Expr::new(sp(), ExprNode::Raise { value: error.clone() })] }),
+                else_branch: nil_lit(),
+            },
         );
-        let admits = and(admits, typed_call(s_var(), "allows?", vec![], Ty::Bool));
+        let allows = typed_call(s_var(), "allows?", vec![], Ty::Bool);
+        // The newest spent expectation the call matched, counted if nothing older answers it.
+        let spent_unset = typed_call(var("__mocha_spent", Ty::Int), "<", vec![int(0)], Ty::Bool);
+        let not_allows = typed_call(allows.clone(), "!", vec![], Ty::Bool);
+        let note_spent = Expr::new(
+            sp(),
+            ExprNode::If {
+                cond: and(and(admits.clone(), not_allows), spent_unset),
+                then_branch: assign("__mocha_spent", var("__mocha_i", Ty::Int)),
+                else_branch: nil_lit(),
+            },
+        );
+        let admits = and(admits, allows);
         let on_hit = Expr::new(
             sp(),
             ExprNode::If { cond: admits, then_branch: Expr::new(sp(), ExprNode::Seq { exprs: hit }), else_branch: nil_lit() },
         );
-        let on_hit = Expr::new(sp(), ExprNode::Seq { exprs: vec![reject, on_hit] });
+        let on_hit = Expr::new(sp(), ExprNode::Seq { exprs: vec![reject, note_spent, on_hit] });
         let live = typed_call(var("__mocha_s", stub_ty()), "live?", vec![], Ty::Bool);
         let mut entry_stmts = vec![assign("__mocha_s", read("STUBS", stub_ty()))];
         let applies = if *class_side {
@@ -1542,15 +1560,31 @@ fn guard_answer_slots(app: &mut App, slots: &BTreeMap<(String, String, bool), An
                 until_form: false,
             },
         );
+        let spent_stub = {
+            let holder = with_ty(
+                Expr::new(sp(), ExprNode::Const { path: vec![Symbol::from(SLOTS_CLASS), field("STUBS")] }),
+                array(stub_ty()),
+            );
+            with_ty(call(sp(), holder, "[]", vec![var("__mocha_spent", Ty::Int)]), stub_ty())
+        };
+        let count_spent = Expr::new(
+            sp(),
+            ExprNode::If {
+                cond: typed_call(var("__mocha_spent", Ty::Int), ">=", vec![int(0)], Ty::Bool),
+                then_branch: record(spent_stub),
+                else_branch: nil_lit(),
+            },
+        );
         let refuse = Expr::new(
             sp(),
             ExprNode::If {
                 cond: var("__mocha_unmatched", Ty::Bool),
-                then_branch: Expr::new(sp(), ExprNode::Raise { value: error }),
+                then_branch: Expr::new(sp(), ExprNode::Seq { exprs: vec![count_spent, Expr::new(sp(), ExprNode::Raise { value: error })] }),
                 else_branch: nil_lit(),
             },
         );
-        let guard = vec![start, unmatched0, lp, refuse];
+        let spent0 = assign("__mocha_spent", int(-1));
+        let guard = vec![start, unmatched0, spent0, lp, refuse];
 
         let receiver = if *class_side { MethodReceiver::Class } else { MethodReceiver::Instance };
         let prepend = |def: &mut MethodDef| {
