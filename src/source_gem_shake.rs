@@ -35,7 +35,7 @@ use std::rc::Rc;
 use crate::App;
 use crate::det::{HashMap, HashSet};
 use crate::dialect::{AccessorKind, LibraryClass, MethodReceiver};
-use crate::expr::{Expr, ExprNode, Literal};
+use crate::expr::{Expr, ExprNode, LValue, Literal};
 use crate::span::FileId;
 use crate::ty::Ty;
 
@@ -596,23 +596,59 @@ impl<'a> Gems<'a> {
     /// Does a gem's code call a method that changes it on a constant of this name (`NAMES << :secret`)? Its
     /// written value is then not all it holds.
     fn const_mutated(&self, leaf: &str) -> bool {
-        fn walk(e: &Expr, leaf: &str) -> bool {
-            if let ExprNode::Send { recv: Some(r), method, .. } = &*e.node
-                && let ExprNode::Const { path } = &*r.node
+        // A local or an ivar a body assigns the constant to is the same object: a mutation through it counts too
+        // (`list = NAMES; list << :secret`).
+        fn aliases(e: &Expr, leaf: &str, out: &mut Vec<String>) {
+            if let ExprNode::Assign { target, value } = &*e.node
+                && let ExprNode::Const { path } = &*value.node
                 && path.last().is_some_and(|p| p.as_str() == leaf)
+            {
+                match target {
+                    LValue::Var { name, .. } => out.push(name.as_str().to_string()),
+                    LValue::Ivar { name } => out.push(format!("@{}", name.as_str().trim_start_matches('@'))),
+                    _ => {}
+                }
+            }
+            e.node.for_each_child(&mut |child| aliases(child, leaf, out));
+        }
+        fn walk(e: &Expr, leaf: &str, names: &[String]) -> bool {
+            if let ExprNode::Send { recv: Some(r), method, .. } = &*e.node
                 && (method.as_str().ends_with('!') || matches!(method.as_str(), "<<" | "push" | "append" | "concat" | "replace" | "unshift" | "prepend" | "insert" | "clear" | "delete" | "delete_at" | "delete_if" | "keep_if" | "pop" | "shift" | "fill" | "[]="))
+                && match &*r.node {
+                    ExprNode::Const { path } => path.last().is_some_and(|p| p.as_str() == leaf),
+                    ExprNode::Var { name, .. } => names.iter().any(|n| n == name.as_str()),
+                    ExprNode::Ivar { name } => names.iter().any(|n| *n == format!("@{}", name.as_str().trim_start_matches('@'))),
+                    _ => false,
+                }
             {
                 return true;
             }
             let mut found = false;
-            e.node.for_each_child(&mut |child| found = found || walk(child, leaf));
+            e.node.for_each_child(&mut |child| found = found || walk(child, leaf, names));
             found
         }
+        // (an ivar alias any gem class sets: a superclass's, a subclass's or another reopening's method may mutate it,
+        // and counting one too many only keeps the constant's value unknown)
+        let mut ivars = Vec::new();
+        for c in self.entries.values().flatten() {
+            for m in &c.methods {
+                aliases(&m.body, leaf, &mut ivars);
+            }
+            for e in &c.class_ivar_initializers {
+                aliases(e, leaf, &mut ivars);
+            }
+        }
+        ivars.retain(|n| n.starts_with('@'));
         self.entries.values().flatten().any(|c| {
-            c.methods.iter().any(|m| walk(&m.body, leaf))
-                || c.unknown_calls.iter().any(|e| walk(e, leaf))
-                || c.class_ivar_initializers.iter().any(|e| walk(e, leaf))
-                || c.constants.iter().any(|(_, v)| walk(v, leaf))
+            let scoped = |e: &Expr| {
+                let mut names = ivars.clone();
+                aliases(e, leaf, &mut names);
+                walk(e, leaf, &names)
+            };
+            c.methods.iter().any(|m| scoped(&m.body))
+                || c.unknown_calls.iter().any(|e| scoped(e))
+                || c.class_ivar_initializers.iter().any(|e| scoped(e))
+                || c.constants.iter().any(|(_, v)| scoped(v))
         })
     }
 
@@ -2283,6 +2319,18 @@ mod tests {
         // A constant whose later initializer names itself is read to a bound.
         assert!(reach(
             "module Kit\n  class Table\n    NAMES = [:secret]\n    NAMES = NAMES.freeze\n\n    def same?(other)\n      NAMES.all? { |n| other.public_send(n) }\n    end\n  end\nend\n",
+        ));
+        // A constant changed through a local holding it is not its written value alone.
+        assert!(reach(
+            "module Kit\n  class Table\n    NAMES = [:size]\n\n    def self.add\n      list = NAMES\n      list << :secret\n    end\n\n    def same?(other)\n      NAMES.all? { |n| other.public_send(n) }\n    end\n  end\nend\n",
+        ));
+        // ...or through an ivar a parent's method set to it.
+        assert!(reach(
+            "module Kit\n  class Base\n    def initialize\n      @names = Table::NAMES\n    end\n  end\n\n  class Table < Base\n    NAMES = [:size]\n\n    def add\n      @names.push(:secret)\n    end\n\n    def same?(other)\n      NAMES.all? { |n| other.public_send(n) }\n    end\n  end\nend\n",
+        ));
+        // ...or through an ivar another method set to it.
+        assert!(reach(
+            "module Kit\n  class Table\n    NAMES = [:size]\n\n    def initialize\n      @names = NAMES\n    end\n\n    def add\n      @names.push(:secret)\n    end\n\n    def same?(other)\n      NAMES.all? { |n| other.public_send(n) }\n    end\n  end\nend\n",
         ));
         // A parent's write of the memo reads its constant in the parent.
         assert!(reach(
