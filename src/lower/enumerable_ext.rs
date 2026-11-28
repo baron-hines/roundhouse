@@ -347,8 +347,9 @@ fn ground_index_with(expr: &mut Expr) -> bool {
         {
             let key = match params.first() {
                 Some(param) => param.clone(),
-                None if super::each_with_index::mentions_local(body, "__index_with_key") => Symbol::from("__index_with_elem"),
-                None => Symbol::from("__index_with_key"),
+                None => super::each_with_index::unused_local("__index_with_key", |name| {
+                    super::each_with_index::mentions_local(body, name) || super::rebinds_local(body, name)
+                }),
             };
             (lambda(vec![key.clone()], pair(key_read(&key), body.clone()), *block_style), None)
         }
@@ -1002,7 +1003,23 @@ mod tests {
 
     #[test]
     fn index_with_keys_a_block_that_ignores_the_element() {
-        for (body, key) in [(int(0), "__index_with_key"), (var("__index_with_key"), "__index_with_elem")] {
+        let both = Expr::new(Span::synthetic(), ExprNode::Array {
+            elements: vec![var("__index_with_key"), var("__index_with_key1")], style: Default::default(),
+        });
+        let key_target = || crate::expr::LValue::Var { id: crate::ident::VarId(0), name: Symbol::from("__index_with_key") };
+        let or_assigned = Expr::new(Span::synthetic(), ExprNode::OpAssign {
+            target: key_target(), op: crate::expr::OpAssignOp::OrOr, value: int(1),
+        });
+        let multi_assigned = Expr::new(Span::synthetic(), ExprNode::MultiAssign {
+            targets: vec![key_target()], value: int(1),
+        });
+        for (body, key) in [
+            (int(0), "__index_with_key"),
+            (var("__index_with_key"), "__index_with_key1"),
+            (both, "__index_with_key2"),
+            (or_assigned, "__index_with_key1"),
+            (multi_assigned, "__index_with_key1"),
+        ] {
             let block = Expr::new(Span::synthetic(), ExprNode::Lambda {
                 params: Vec::new(), rest_param: None, extra_params: Vec::new(), block_param: None,
                 body, block_style: Default::default(),

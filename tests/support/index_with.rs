@@ -43,6 +43,18 @@ pub fn overlay() -> super::emit_and_run::Overlay {
   def self.stages_seen
     STAGES.index_with { true }
   end
+
+  def self.captured_names
+    __index_with_key = "left"
+    __index_with_elem = "right"
+    %w[x].index_with { __index_with_key + __index_with_elem }
+  end
+
+  def self.reassigned_outer
+    __index_with_key = "old"
+    seen = %w[x].index_with { _, __index_with_key = "unused", "new"; "seen" }
+    __index_with_key + " " + seen.to_a.flatten.join(",")
+  end
 "#,
     )
 }
@@ -55,5 +67,7 @@ raise "value: #{Article.zeroes.inspect}" unless Article.zeroes == { "p" => 0 }
 raise "empty: #{Article.empty_zeroes.inspect}" unless Article.empty_zeroes == {}
 raise "block without a parameter: #{Article.unset_rules.inspect}" unless Article.unset_rules.to_a == [["identity", nil], ["clean", nil]]
 raise "frozen constant: #{Article.stages_seen.inspect}" unless Article.stages_seen.to_a == [["history", true], ["checkout", true]]
+raise "captured locals: #{Article.captured_names.inspect}" unless Article.captured_names == { "x" => "leftright" }
+raise "multiple assignment to an outer local: #{Article.reassigned_outer.inspect}" unless Article.reassigned_outer == "new x,seen"
 puts "index_with contract passed"
 "#;
