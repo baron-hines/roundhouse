@@ -2838,10 +2838,24 @@ impl<'a> BodyTyper<'a> {
                 // answer is what `method_missing` is declared to return,
                 // gradual when it says nothing more.
                 if let Some(mm) = method_missing_ty {
-                    return match unwrap_fn_ret(&mm) {
+                    let answer = match unwrap_fn_ret(&mm) {
                         Ty::Var { .. } => Ty::Untyped,
                         t => t,
                     };
+                    // For self, a subclass's own method answers as well: self is an instance of one where the call runs,
+                    // and only a plain instance's call reaches the `method_missing`.
+                    if instance_receiver
+                        && !matches!(answer, Ty::Untyped)
+                        && IMPLICIT_SELF.with(|f| f.get())
+                        && !kernel_class_side
+                        && !class_dynamic_finder
+                    {
+                        let below = self.descendant_instance_answers(id, method);
+                        if !below.is_empty() {
+                            return below.into_iter().fold(answer, crate::analyze::body::union_of);
+                        }
+                    }
+                    return answer;
                 }
                 unknown()
             }

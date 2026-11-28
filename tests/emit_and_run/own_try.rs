@@ -133,3 +133,60 @@ puts "method_missing try passed"
     let grammar = std::fs::read_to_string(run.emitted.join("app/models/grammar.rb")).expect("emitted grammar");
     assert!(grammar.contains("public_send(source"), "{grammar}");
 }
+
+/// A base class with a `method_missing` and subclasses that define `root`: a plain instance's call answers the
+/// `method_missing` (a String, ActiveSupport's `try`), and a subclass's its own `root` (the Atom's own `try`), so the
+/// call is typed by both.
+const LOOSE: &str = r#"class Atom
+  def try(source, context, consume_all)
+    source + (consume_all ? "!" : "?")
+  end
+end
+
+class LooseGrammar
+  def run(source)
+    root.try(source, self, true)
+  end
+
+  def method_missing(name, *args)
+    "missing"
+  end
+end
+
+class AtomGrammar < LooseGrammar
+  def root
+    Atom.new
+  end
+end
+
+class Probe
+  def both
+    [AtomGrammar.new.run("word"), LooseGrammar.new.run("word").inspect].join(" ")
+  end
+end
+"#;
+
+// Not on Spinel: a class whose `method_missing` answers every name is refused there before this call matters.
+fn loose_app() -> emit_and_run::Overlay {
+    emit_and_run::real_blog()
+        .edit("config/routes.rb", "  root \"articles#index\"\n", "  root \"articles#index\"\n  get \"/probe\", to: \"probes#index\"\n")
+        .write("lib/probe.rb", LOOSE)
+        .write(
+            "app/controllers/probes_controller.rb",
+            "class ProbesController < ApplicationController\n  def index\n    render plain: Probe.new.both\n  end\nend\n",
+        )
+}
+
+#[test]
+fn a_base_s_method_missing_and_the_subclasses_answers_are_both_taken() {
+    let run = loose_app().run_ruby(
+            r##"response = Main.run_rack("REQUEST_METHOD" => "GET", "PATH_INFO" => "/probe", "QUERY_STRING" => "", "rack.input" => StringIO.new(""))
+text = +""
+response[2].each { |part| text << part }
+raise "probe: #{response[0]} #{text.inspect}" unless response[0] == 200 && text == "word! nil"
+puts "base method_missing try passed"
+"##,
+        );
+    run.assert_passes();
+}
+
