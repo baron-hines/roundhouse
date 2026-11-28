@@ -15,6 +15,7 @@ const ZONE: &str = r#"module AZone
   LATE = -> { Registry.late }.call
   KEYED = Registry.keyed(k: 2)
   OPTED = ->(x = Registry.opted) { x }.call
+  UNPACKED = proc { |x = Registry.unpacked, y = 0| x }.call([])
 end
 "#;
 
@@ -37,6 +38,10 @@ const REGISTRY: &str = r#"class Registry
 
   def self.opted
     ZOpted::VALUE
+  end
+
+  def self.unpacked
+    ZUnpacked::VALUE
   end
 
   def self.value(x = ZDefault::VALUE, required)
@@ -97,7 +102,8 @@ fn app() -> emit_and_run::Overlay {
         .write("lib/zz_late.rb", "module ZLate\n  VALUE = 3\nend\n")
         .write("lib/zz_keyed.rb", "module ZKeyed\n  VALUE = 9\nend\n")
         .write("lib/zz_opted.rb", "module ZOpted\n  VALUE = 8\nend\n")
-        .write("app/controllers/probes_controller.rb", "class ProbesController < ApplicationController\n  def index\n    render plain: AZone::NAMES.join(\",\") + \":\" + AZone::TOTAL.to_s + \":\" + AZone::PICKED.to_s + \":\" + AZone::LATE.to_s + \":\" + AZone::KEYED.to_s + \":\" + AZone::OPTED.to_s\n  end\nend\n")
+        .write("lib/zz_unpacked.rb", "module ZUnpacked\n  VALUE = 5\nend\n")
+        .write("app/controllers/probes_controller.rb", "class ProbesController < ApplicationController\n  def index\n    render plain: AZone::NAMES.join(\",\") + \":\" + AZone::TOTAL.to_s + \":\" + AZone::PICKED.to_s + \":\" + AZone::LATE.to_s + \":\" + AZone::KEYED.to_s + \":\" + AZone::OPTED.to_s + \":\" + AZone::UNPACKED.to_s\n  end\nend\n")
 }
 
 #[test]
@@ -107,7 +113,7 @@ fn what_a_load_time_call_reaches_is_loaded_first() {
 raise "GET /probe answered #{response[0]}" unless response[0] == 200
 text = +""
 response[2].each { |part| text << part }
-raise "probe: #{text.inspect}" unless text == "UTC,JST:49:41:3:2:8"
+raise "probe: #{text.inspect}" unless text == "UTC,JST:49:41:3:2:8:5"
 puts "load-time callee passed"
 "##,
     );
@@ -125,7 +131,7 @@ fn what_a_load_time_call_reaches_is_loaded_first_on_spinel() {
 controller.request_method = "GET"
 controller.params = {}
 controller.process_action(:index)
-raise "probe: #{controller.body}" unless controller.body == "UTC,JST:49:41:3:2:8"
+raise "probe: #{controller.body}" unless controller.body == "UTC,JST:49:41:3:2:8:5"
 puts "load-time callee passed"
 "##,
     );

@@ -627,16 +627,19 @@ impl<'a> Gems<'a> {
             e.node.for_each_child(&mut |child| found = found || walk(child, leaf, names));
             found
         }
-        self.entries.values().flatten().any(|c| {
-            // (an ivar alias is the class's, read in any of its methods)
-            let mut ivars = Vec::new();
+        // (an ivar alias any gem class sets: a superclass's, a subclass's or another reopening's method may mutate it,
+        // and counting one too many only keeps the constant's value unknown)
+        let mut ivars = Vec::new();
+        for c in self.entries.values().flatten() {
             for m in &c.methods {
                 aliases(&m.body, leaf, &mut ivars);
             }
             for e in &c.class_ivar_initializers {
                 aliases(e, leaf, &mut ivars);
             }
-            ivars.retain(|n| n.starts_with('@'));
+        }
+        ivars.retain(|n| n.starts_with('@'));
+        self.entries.values().flatten().any(|c| {
             let scoped = |e: &Expr| {
                 let mut names = ivars.clone();
                 aliases(e, leaf, &mut names);
@@ -2320,6 +2323,10 @@ mod tests {
         // A constant changed through a local holding it is not its written value alone.
         assert!(reach(
             "module Kit\n  class Table\n    NAMES = [:size]\n\n    def self.add\n      list = NAMES\n      list << :secret\n    end\n\n    def same?(other)\n      NAMES.all? { |n| other.public_send(n) }\n    end\n  end\nend\n",
+        ));
+        // ...or through an ivar a parent's method set to it.
+        assert!(reach(
+            "module Kit\n  class Base\n    def initialize\n      @names = Table::NAMES\n    end\n  end\n\n  class Table < Base\n    NAMES = [:size]\n\n    def add\n      @names.push(:secret)\n    end\n\n    def same?(other)\n      NAMES.all? { |n| other.public_send(n) }\n    end\n  end\nend\n",
         ));
         // ...or through an ivar another method set to it.
         assert!(reach(

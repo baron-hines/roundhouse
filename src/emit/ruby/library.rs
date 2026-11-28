@@ -12647,7 +12647,12 @@ fn walk_load_time_callee_paths(
             let given = args.iter().filter(|a| !matches!(&*a.node, ExprNode::Hash { .. } | ExprNode::KeywordSplat { .. })).count();
             // (a splat or a `...` passes a count not known here, and a rest parameter's trailing required ones take
             // arguments ahead of an optional: every default may run)
+            // (nor does one argument to a proc, which unpacks an Array over several parameters)
+            let proc_one = given == 1
+                && params.len() + extra_params.iter().filter(|p| !p.keyword).count() > 1
+                && matches!(&*e.node, ExprNode::Send { recv: Some(r), .. } if matches!(&*r.node, ExprNode::Send { method, .. } if method.as_str() == "proc"));
             let splat = rest_param.is_some()
+                || proc_one
                 || args.iter().any(|a| matches!(&*a.node, ExprNode::Splat { .. } | ExprNode::ForwardArgs));
             let named: Vec<&str> = match args.last().map(|a| &*a.node) {
                 Some(ExprNode::Hash { entries, kwargs: true }) if !entries.iter().any(|(k, _)| matches!(&*k.node, ExprNode::KeywordSplat { .. })) => entries
