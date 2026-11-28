@@ -1031,6 +1031,10 @@ def select(
             reasons.append(f"{path}: unit (emit_and_run), spinel-toolchain (ordinary class-body calls)")
             spinel = True
             jobs_selected.update(CORE)
+        if path in {"tests/constant_only_files_run.rs", "tests/support/constant_only_files.rs"}:
+            reasons.append(f"{path}: unit and spinel-toolchain (files of constants alone)")
+            spinel = True
+            jobs_selected.update(CORE)
         if path in AFTER_INITIALIZE_BOOT_INPUTS:
             reasons.append(f"{path}: unit and spinel-toolchain (after_initialize boot order)")
             spinel = True

@@ -394,6 +394,10 @@ mod enum_where_runtime_cast;
 mod file_level_struct_contract;
 #[path = "spinel_toolchain/file_level_struct.rs"]
 mod file_level_struct;
+#[path = "support/constant_only_files.rs"]
+mod constant_only_files_contract;
+#[path = "spinel_toolchain/constant_only_files.rs"]
+mod constant_only_files;
 #[path = "support/concern_class_side.rs"]
 mod concern_class_side_contract;
 #[path = "spinel_toolchain/concern_class_side.rs"]

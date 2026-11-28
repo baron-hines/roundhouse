@@ -1483,8 +1483,8 @@ pub enum LibraryClassOrigin {
     /// source order, and a read of any of them requires the file. The
     /// analyzer gives it no class entry (an alias of a class resolves to
     /// that class through the source index) and types each
-    /// value as a top-level constant; the CRuby and JRuby trees write the
-    /// constants at the top level of the file, and every other target
+    /// value as a top-level constant; the CRuby, JRuby and Spinel trees
+    /// write the constants at the top level of the file, and every other target
     /// refuses it (`project::refuse_file_constants`).
     FileConstants,
 }

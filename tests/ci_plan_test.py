@@ -969,6 +969,18 @@ class Routing(unittest.TestCase):
                 self.assertIn("unit", plan["jobs"])
                 self.assertIn("spinel-toolchain", plan["jobs"])
 
+    def test_files_of_constants_alone_select_the_native_toolchain_lane(self):
+        for path in [
+            "src/project.rs",
+            "tests/constant_only_files_run.rs",
+            "tests/support/constant_only_files.rs",
+            "tests/spinel_toolchain/constant_only_files.rs",
+        ]:
+            with self.subTest(path=path):
+                plan = ci.select([path])
+                self.assertIn("unit", plan["jobs"])
+                self.assertIn("spinel-toolchain", plan["jobs"])
+
     def test_after_initialize_boot_order_selects_the_native_toolchain_lane(self):
         for path in [
             "src/ingest/after_initialize.rs",

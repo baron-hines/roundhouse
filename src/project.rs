@@ -2119,9 +2119,15 @@ fn reject_file_blob_fixtures(app: &App, target: BuildTarget) -> Result<(), Strin
 
 /// A file of top-level constants with no class or module
 /// (`LibraryClassOrigin::FileConstants`) is written as those constants,
-/// which only the CRuby and JRuby trees do; another target would have
-/// to invent a class for it.
+/// which only the CRuby, JRuby and Spinel trees do (the Spinel tree is
+/// the same library emit, and Spinel runs the top-level writes in the
+/// order their requires load them); another target would have to invent
+/// a class for it.
 fn refuse_file_constants(app: &App, target: BuildTarget) -> Result<(), String> {
+    if target == BuildTarget::Spinel {
+        report_spinel_file_constant_uses(app);
+        return Ok(());
+    }
     if matches!(target, BuildTarget::Blog | BuildTarget::Ruby | BuildTarget::Jruby | BuildTarget::Futamura) {
         return Ok(());
     }
@@ -2130,11 +2136,246 @@ fn refuse_file_constants(app: &App, target: BuildTarget) -> Result<(), String> {
     };
     let span = holder.constants.first().map(|(_, value)| value.span).unwrap_or_default();
     let message = format!(
-        "{} is a file of top-level constants with no class or module, which this target has no representation for; use Ruby or JRuby",
+        "{} is a file of top-level constants with no class or module, which this target has no representation for; use Ruby, JRuby or Spinel",
         holder.name.0.as_str()
     );
     emit::diagnostics::report_unsupported(span, target.as_str(), "file constants", &message);
     Err(format!("{}: {message}", target.as_str()))
+}
+
+/// On the Spinel tree a constant of a file of constants alone runs when
+/// it is read or called (`OldNameJob.perform_later`, `Labels.fetch`).
+/// The uses the tree does not carry are refused where they are written:
+/// a class or module declared under such a constant, one inheriting from
+/// it, a module mixed in through it, a load-time `Object::` read of it,
+/// and a value computing an app class, which Spinel does not compile as
+/// a constant. The CRuby and JRuby trees are left as they are.
+fn report_spinel_file_constant_uses(app: &App) {
+    use crate::expr::{Expr, ExprNode};
+    use crate::span::Span;
+    let constants: Vec<(&str, &Expr)> = app
+        .library_classes
+        .iter()
+        .filter(|lc| lc.is_file_constants())
+        .flat_map(|lc| lc.constants.iter().map(|(name, value)| (name.as_str(), value)))
+        .collect();
+    if constants.is_empty() {
+        return;
+    }
+    let names: crate::det::HashSet<&str> = constants.iter().map(|(name, _)| *name).collect();
+    // A file constant is top-level, so `::X` is the same X.
+    // `X`, `::X` and `Object::X` (`class C < Object::X`) name the same top-level constant.
+    let named = |path: &str| {
+        let path = path.trim_start_matches("::");
+        let path = path.strip_prefix("Object::").unwrap_or(path);
+        names.contains(path).then(|| path.to_string())
+    };
+    let const_path = |e: &Expr| match &*e.node {
+        ExprNode::Const { path } => {
+            Some(path.iter().map(|s| s.as_str()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("::"))
+        }
+        _ => None,
+    };
+    // Collected, then reported once each: an `include` can be both an include and an unclaimed call.
+    let found: std::cell::RefCell<Vec<(Span, &'static str, String)>> = std::cell::RefCell::new(Vec::new());
+    let report = |span: Span, construct: &'static str, detail: String| found.borrow_mut().push((span, construct, detail));
+    // Where a class is declared: its `class`/`module` line, else the first span it carries.
+    let declared_at = |name: &str, spans: &[Span]| -> Span {
+        for (i, source) in app.sources.iter().enumerate() {
+            for keyword in ["class ", "module "] {
+                let needle = format!("{keyword}{name}");
+                let at = source.text.match_indices(&needle).find(|(at, _)| {
+                    let line_start = source.text[..*at].rfind('\n').map_or(0, |n| n + 1);
+                    let after = source.text[at + needle.len()..].chars().next();
+                    source.text[line_start..*at].trim().is_empty()
+                        && after.is_none_or(|c| !(c.is_alphanumeric() || c == '_' || c == ':'))
+                });
+                if let Some((at, _)) = at {
+                    return Span { file: crate::span::FileId(i as u32 + 1), start: at as u32, end: (at + needle.len()) as u32 };
+                }
+            }
+        }
+        spans.iter().copied().find(|span| !span.is_synthetic()).unwrap_or_else(Span::synthetic)
+    };
+    let mixins = |owner: &str, exprs: &[&Expr]| {
+        for call in exprs.iter().copied() {
+            let ExprNode::Send { recv: None, method, args, .. } = &*call.node else { continue };
+            if !matches!(method.as_str(), "include" | "extend" | "prepend") {
+                continue;
+            }
+            for constant in args.iter().filter_map(|arg| const_path(arg)).filter_map(|path| named(&path)) {
+                report(
+                    call.span,
+                    "a file constant as a mixin",
+                    format!(
+                        "`{owner}` calls `{method} {constant}`, and `{constant}` is assigned in a file of constants alone; the Spinel tree carries a module mixed in only by its own name"
+                    ),
+                );
+            }
+        }
+    };
+    // A read of `Object::X` as a class body or a file loads, which the tree does not require X's file for.
+    let object_reads = |value: &Expr, owner: &str| {
+        fn walk(e: &Expr, out: &mut Vec<(String, Span)>) {
+            if let ExprNode::Const { path } = &*e.node {
+                let segments: Vec<&str> = path.iter().map(|s| s.as_str()).filter(|s| !s.is_empty()).collect();
+                if let ["Object", constant] = segments.as_slice() {
+                    out.push((constant.to_string(), e.span));
+                }
+            }
+            e.node.for_each_child(&mut |child| walk(child, out));
+        }
+        let mut found = Vec::new();
+        walk(value, &mut found);
+        for (constant, span) in found.into_iter().filter(|(constant, _)| names.contains(constant.as_str())) {
+            report(
+                span,
+                "a file constant read through Object::",
+                format!(
+                    "`{owner}` reads `Object::{constant}` as it loads, and `{constant}` is assigned in a file of constants alone, which the Spinel tree does not load first for that spelling; write `::{constant}`"
+                ),
+            );
+        }
+    };
+    let app_classes: crate::det::HashSet<&str> = app
+        .library_classes
+        .iter()
+        .filter(|lc| !lc.is_file_constants())
+        .map(|lc| lc.name.0.as_str())
+        .chain(app.models.iter().map(|m| m.name.0.as_str()))
+        .chain(app.controllers.iter().map(|c| c.name.0.as_str()))
+        .collect();
+
+    // Classes declared under a file constant, or inheriting from one.
+    let declarations = app
+        .library_classes
+        .iter()
+        .filter(|lc| !lc.is_file_constants())
+        .map(|lc| {
+            let mut spans = vec![lc.parent_span];
+            spans.extend(lc.include_spans.iter().copied());
+            spans.extend(lc.methods.iter().map(|m| m.name_span));
+            spans.extend(lc.constants.iter().map(|(_, value)| value.span));
+            (lc.name.0.as_str(), lc.parent.as_ref(), lc.parent_span, spans)
+        })
+        .chain(app.models.iter().map(|m| (m.name.0.as_str(), m.parent.as_ref(), m.parent_span, vec![m.parent_span, m.span])))
+        .chain(app.controllers.iter().map(|c| (c.name.0.as_str(), c.parent.as_ref(), c.parent_span, vec![c.parent_span])));
+    for (name, parent, parent_span, spans) in declarations {
+        let head = name.trim_start_matches("::").split("::").next().unwrap_or_default();
+        if let Some(constant) = named(head) {
+            report(
+                declared_at(name, &spans),
+                "a class under a file constant",
+                format!(
+                    "`{name}` is declared under `{constant}`, which a file of constants alone assigns; the Spinel tree carries a class or module only under its own namespace"
+                ),
+            );
+        }
+        if let Some(constant) = parent.and_then(|parent| named(parent.0.as_str())) {
+            report(
+                parent_span,
+                "a file constant as a superclass",
+                format!(
+                    "`{name}` inherits from `{constant}`, which a file of constants alone assigns; the Spinel tree carries a subclass only of the class's own name"
+                ),
+            );
+        }
+    }
+
+    // Modules mixed in through a file constant.
+    for lc in app.library_classes.iter().filter(|lc| !lc.is_file_constants()) {
+        let owner = lc.name.0.as_str();
+        for (i, included) in lc.includes.iter().enumerate() {
+            if let Some(constant) = named(included.0.as_str()) {
+                report(
+                    lc.include_spans.get(i).copied().unwrap_or_else(|| declared_at(owner, &[])),
+                    "a file constant as a mixin",
+                    format!(
+                        "`{owner}` calls `include {constant}`, and `{constant}` is assigned in a file of constants alone; the Spinel tree carries a module mixed in only by its own name"
+                    ),
+                );
+            }
+        }
+        mixins(owner, &lc.unknown_calls.iter().collect::<Vec<_>>());
+        // A class-body call the tree replays (`register Object::Legacy`) runs as the class loads too.
+        for expr in lc.constants.iter().map(|(_, value)| value).chain(&lc.unknown_calls) {
+            object_reads(expr, owner);
+        }
+    }
+    for model in &app.models {
+        let body = model.body.iter().filter_map(|item| match item {
+            crate::dialect::ModelBodyItem::Unknown { expr, .. } => Some(expr),
+            _ => None,
+        });
+        let body: Vec<&Expr> = body.collect();
+        mixins(model.name.0.as_str(), &body);
+        for expr in body {
+            object_reads(expr, model.name.0.as_str());
+        }
+    }
+    for controller in &app.controllers {
+        let body: Vec<&Expr> = controller
+            .body
+            .iter()
+            .filter_map(|item| match item {
+                crate::dialect::ControllerBodyItem::Unknown { expr, .. } => Some(expr),
+                _ => None,
+            })
+            .collect();
+        mixins(controller.name.0.as_str(), &body);
+        for expr in body {
+            object_reads(expr, controller.name.0.as_str());
+        }
+    }
+
+    // The constants' own values.
+    for (constant, value) in &constants {
+        object_reads(value, constant);
+        // A class chosen as the file loads (`(c ? Thing : Other)`,
+        // `Registry.pick`): Spinel compiles a constant holding an app
+        // class only as the class itself (`X = Thing`), and builds an
+        // instance only with `new`.
+        fn app_class<'a>(ty: &'a crate::ty::Ty, classes: &crate::det::HashSet<&str>) -> Option<&'a str> {
+            match ty {
+                crate::ty::Ty::Class { id, .. } if classes.contains(id.0.as_str()) => Some(id.0.as_str()),
+                crate::ty::Ty::Union { variants } => variants.iter().find_map(|v| app_class(v, classes)),
+                _ => None,
+            }
+        }
+        let plain = match &*value.node {
+            ExprNode::Const { .. } => true,
+            ExprNode::Send { recv: Some(recv), method, .. } => {
+                method.as_str() == "new" && matches!(&*recv.node, ExprNode::Const { .. })
+            }
+            _ => false,
+        };
+        if let Some(class) = value.ty.as_ref().filter(|_| !plain).and_then(|ty| app_class(ty, &app_classes)) {
+            // As written, else as the emit writes it.
+            let source = (value.span.file.0 as usize)
+                .checked_sub(1)
+                .and_then(|i| app.sources.get(i))
+                .and_then(|source| source.text.get(value.span.start as usize..value.span.end as usize))
+                .map(str::to_string);
+            let written = source.unwrap_or_else(|| crate::emit::ruby::emit_expr(value));
+            let written = written.lines().next().unwrap_or_default().trim();
+            report(
+                value.span,
+                "a file constant computing an app class",
+                format!(
+                    "`{constant} = {written}` computes an app class or its instance (`{class}`) as the file loads; the Spinel tree carries such a constant only when it names the class (`{constant} = {class}`) or builds it with `new`"
+                ),
+            );
+        }
+    }
+
+    // Once per occurrence: two reads at two lines are two refusals, and an
+    // `include` seen through both `includes` and the unclaimed calls is one.
+    let mut seen = crate::det::HashSet::default();
+    for (span, construct, detail) in found.into_inner() {
+        if seen.insert((span.file.0, span.start, construct, detail.clone())) {
+            emit::diagnostics::report_unsupported(span, "spinel", construct, detail);
+        }
+    }
 }
 
 /// Keep admitted Data factories outside unverified target emitters.
