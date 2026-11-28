@@ -65,6 +65,17 @@ class MochaStub
     @raises
   end
 
+  # Whether one more invocation is within the count: a stub has none, `.once` allows one. A guard passes over an
+  # entry that does not, as mocha does, to an older one or to its unexpected invocation.
+  def allows?
+    @expected < 0 || @seen < @expected
+  end
+
+  # `.never`: mocha rejects a call it matches, whatever older stub would answer.
+  def never?
+    @expected == 0
+  end
+
   # The guard's first call: one more invocation seen.
   def record!
     @seen = @seen + 1

@@ -1486,10 +1486,33 @@ fn guard_answer_slots(app: &mut App, slots: &BTreeMap<(String, String, bool), An
             hit.push(Expr::new(sp(), ExprNode::If { cond: is, then_branch: Expr::new(sp(), ExprNode::Raise { value: konst }), else_branch: nil_lit() }));
         }
         hit.push(Expr::new(sp(), ExprNode::Return { value: read("ANSWERS", answer_ty.clone()) }));
+        let name = format!("{class}{}{method}", if *class_side { "." } else { "#" });
+        let message = with_ty(str_lit(sp(), &format!("unexpected invocation: {name}")), Ty::Str);
+        let error_class = ClassId(Symbol::from("MochaUnexpectedInvocation"));
+        let error = with_ty(
+            Expr::new(sp(), ExprNode::Send {
+                recv: Some(Expr::new(sp(), ExprNode::Const { path: vec![Symbol::from("MochaUnexpectedInvocation")] })),
+                method: Symbol::from("new"),
+                args: vec![message],
+                block: None,
+                parenthesized: true,
+            }),
+            Ty::Class { id: error_class, args: vec![].into() },
+        );
+        // As mocha's dispatch: a `.never` the call matches rejects it there, ahead of an older stub; an expectation whose
+        // count is spent is passed over, to an older stub or, with none, to the unexpected invocation the loop ends in.
+        let s_var = || var("__mocha_s", stub_ty());
+        let rejects = and(admits.clone(), typed_call(s_var(), "never?", vec![], Ty::Bool));
+        let reject = Expr::new(
+            sp(),
+            ExprNode::If { cond: rejects, then_branch: Expr::new(sp(), ExprNode::Raise { value: error.clone() }), else_branch: nil_lit() },
+        );
+        let admits = and(admits, typed_call(s_var(), "allows?", vec![], Ty::Bool));
         let on_hit = Expr::new(
             sp(),
             ExprNode::If { cond: admits, then_branch: Expr::new(sp(), ExprNode::Seq { exprs: hit }), else_branch: nil_lit() },
         );
+        let on_hit = Expr::new(sp(), ExprNode::Seq { exprs: vec![reject, on_hit] });
         let live = typed_call(var("__mocha_s", stub_ty()), "live?", vec![], Ty::Bool);
         let mut entry_stmts = vec![assign("__mocha_s", read("STUBS", stub_ty()))];
         let applies = if *class_side {
@@ -1518,19 +1541,6 @@ fn guard_answer_slots(app: &mut App, slots: &BTreeMap<(String, String, bool), An
                 body: Expr::new(sp(), ExprNode::Seq { exprs: entry_stmts }),
                 until_form: false,
             },
-        );
-        let name = format!("{class}{}{method}", if *class_side { "." } else { "#" });
-        let message = with_ty(str_lit(sp(), &format!("unexpected invocation: {name}")), Ty::Str);
-        let error_class = ClassId(Symbol::from("MochaUnexpectedInvocation"));
-        let error = with_ty(
-            Expr::new(sp(), ExprNode::Send {
-                recv: Some(Expr::new(sp(), ExprNode::Const { path: vec![Symbol::from("MochaUnexpectedInvocation")] })),
-                method: Symbol::from("new"),
-                args: vec![message],
-                block: None,
-                parenthesized: true,
-            }),
-            Ty::Class { id: error_class, args: vec![].into() },
         );
         let refuse = Expr::new(
             sp(),

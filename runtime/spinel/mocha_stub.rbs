@@ -8,6 +8,8 @@ class MochaStub
   def self.expect: (String name, Integer expected) -> MochaStub
   def raising: (String class_name) -> MochaStub
   def raises: () -> String
+  def allows?: () -> bool
+  def never?: () -> bool
   def record!: () -> nil
   def verify!: () -> nil
   def live?: () -> bool
