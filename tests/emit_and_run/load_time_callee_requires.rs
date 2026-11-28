@@ -4,7 +4,7 @@
 //! reaches (a class method, the `new` it makes and the `initialize` its parent's `super` runs) and raised NameError.
 //! So do the defaults the call leaves to run: an optional one ahead of a required one the call fills, and the
 //! ancestor's that a `super()` passes nothing for, even after a call that gave them all; and what a closure called
-//! right there (`-> { … }.call`) calls.
+//! right there (`-> { … }.call`) calls. A keyword default the call supplies does not run.
 
 use super::emit_and_run;
 
@@ -13,6 +13,7 @@ const ZONE: &str = r#"module AZone
   TOTAL = Registry.value(5, 7) + Registry.value(7)
   PICKED = ChildPick.pick(1)
   LATE = -> { Registry.late }.call
+  KEYED = Registry.keyed(k: 2)
 end
 "#;
 
@@ -27,6 +28,10 @@ const REGISTRY: &str = r#"class Registry
 
   def self.late
     ZLate::VALUE
+  end
+
+  def self.keyed(k: ZKeyed::VALUE)
+    k
   end
 
   def self.value(x = ZDefault::VALUE, required)
@@ -85,7 +90,8 @@ fn app() -> emit_and_run::Overlay {
         .write("lib/zz_default.rb", "module ZDefault\n  VALUE = 30\nend\n")
         .write("lib/zz_super.rb", "module ZSuper\n  VALUE = 40\nend\n")
         .write("lib/zz_late.rb", "module ZLate\n  VALUE = 3\nend\n")
-        .write("app/controllers/probes_controller.rb", "class ProbesController < ApplicationController\n  def index\n    render plain: AZone::NAMES.join(\",\") + \":\" + AZone::TOTAL.to_s + \":\" + AZone::PICKED.to_s + \":\" + AZone::LATE.to_s\n  end\nend\n")
+        .write("lib/zz_keyed.rb", "module ZKeyed\n  VALUE = 9\nend\n")
+        .write("app/controllers/probes_controller.rb", "class ProbesController < ApplicationController\n  def index\n    render plain: AZone::NAMES.join(\",\") + \":\" + AZone::TOTAL.to_s + \":\" + AZone::PICKED.to_s + \":\" + AZone::LATE.to_s + \":\" + AZone::KEYED.to_s\n  end\nend\n")
 }
 
 #[test]
@@ -95,11 +101,14 @@ fn what_a_load_time_call_reaches_is_loaded_first() {
 raise "GET /probe answered #{response[0]}" unless response[0] == 200
 text = +""
 response[2].each { |part| text << part }
-raise "probe: #{text.inspect}" unless text == "UTC,JST:49:41:3"
+raise "probe: #{text.inspect}" unless text == "UTC,JST:49:41:3:2"
 puts "load-time callee passed"
 "##,
     );
     run.assert_passes();
+    // A keyword the call supplies leaves its default unrun, so the zone does not load the default's file.
+    let zone = std::fs::read_to_string(run.emitted.join("app/models/azone.rb")).expect("emitted zone");
+    assert!(!zone.contains("zkeyed"), "{zone}");
 }
 
 #[test]
@@ -110,7 +119,7 @@ fn what_a_load_time_call_reaches_is_loaded_first_on_spinel() {
 controller.request_method = "GET"
 controller.params = {}
 controller.process_action(:index)
-raise "probe: #{controller.body}" unless controller.body == "UTC,JST:49:41:3"
+raise "probe: #{controller.body}" unless controller.body == "UTC,JST:49:41:3:2"
 puts "load-time callee passed"
 "##,
     );
