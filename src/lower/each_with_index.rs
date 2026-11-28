@@ -208,7 +208,8 @@ fn unique_index_temp(params: &[Symbol], body: &Expr) -> Symbol {
             .iter()
             .enumerate()
             .any(|(i, p)| i != 1 && p.as_str() == name)
-            || mentions_local(body, &name);
+            || mentions_local(body, &name)
+            || super::rebinds_local(body, &name);
         if !taken {
             return Symbol::from(name);
         }
@@ -431,5 +432,31 @@ mod tests {
             panic!("expected Lambda")
         }
         assert_eq!(params[1].as_str(), "__with_index_i1");
+    }
+
+    #[test]
+    fn offset_temp_avoids_a_local_the_block_assigns() {
+        let target = || LValue::Var { id: VarId(0), name: Symbol::from("__with_index_i") };
+        let op_assigned = Expr::new(
+            Span::synthetic(),
+            ExprNode::OpAssign { target: target(), op: crate::expr::OpAssignOp::Add, value: var("index") },
+        );
+        let multi_assigned = Expr::new(
+            Span::synthetic(),
+            ExprNode::MultiAssign { targets: vec![target()], value: var("index") },
+        );
+        for body in [op_assigned, multi_assigned] {
+            let each = send(Some(var("items")), "each", vec![], None);
+            let mut expr = send(Some(each), "with_index", vec![lit_int(1)], Some(lambda(&["item", "index"], body)));
+            rewrite(&mut expr);
+            let ExprNode::Send { method, block, .. } = &*expr.node else {
+                panic!("expected Send");
+            };
+            assert_eq!(method.as_str(), "each_with_index");
+            let ExprNode::Lambda { params, .. } = &*block.as_ref().unwrap().node else {
+                panic!("expected Lambda");
+            };
+            assert_eq!(params[1].as_str(), "__with_index_i1");
+        }
     }
 }
