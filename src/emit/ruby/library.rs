@@ -4643,6 +4643,18 @@ pub(crate) fn apply_helper_lowering(lcs: &mut [LibraryClass], app: &App) {
             if m.receiver == MethodReceiver::Instance && source_methods.instance_method(&lc.name, "default_url_options") {
                 own_methods.insert(url_options);
             }
+            // An ancestor's own `x_url` is what a bare or `self.` call reaches, ahead of the generated helper.
+            for helper in route_helpers.iter() {
+                let Some(stem) = helper.as_str().strip_suffix("_path") else { continue };
+                let url = format!("{stem}_url");
+                let defines = match m.receiver {
+                    MethodReceiver::Instance => source_methods.instance_method(&lc.name, &url),
+                    MethodReceiver::Class => source_methods.class_method(&lc.name, &url),
+                };
+                if defines {
+                    own_methods.insert(Symbol::from(url));
+                }
+            }
             for default in m.params.iter_mut().filter_map(|p| p.default.as_mut()) {
                 rewrite_url_helpers_absolute(default);
                 rewrite_helper_calls(

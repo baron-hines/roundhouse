@@ -33,6 +33,20 @@ class DefaultLinker
   end
 end
 
+class ParentUrls
+  include Rails.application.routes.url_helpers
+
+  def article_url(id)
+    "parent-#{id}"
+  end
+end
+
+class ChildUrls < ParentUrls
+  def links
+    [self.article_url(5), article_url(6)].join(" ")
+  end
+end
+
 class OverrideLinker < Linker
   def default_url_options
     { host: "override.example" }
@@ -64,7 +78,7 @@ class InstanceChild < InstanceLinker
 end
 "#;
 
-const EXPECTED: &str = "http://class.example/articles/1 https://class.example/articles/1 /articles/1\nhttp://class.example/articles/1 https://class.example/articles/1 /articles/1\nhttp://override.example/articles/1 https://override.example/articles/1 /articles/1\nhttp://class.example/articles/2 https://class.example/articles/2\nhttp://instance.example/articles/3 https://instance.example/articles/3\nhttp://class.example/articles/4";
+const EXPECTED: &str = "http://class.example/articles/1 https://class.example/articles/1 /articles/1\nhttp://class.example/articles/1 https://class.example/articles/1 /articles/1\nhttp://override.example/articles/1 https://override.example/articles/1 /articles/1\nhttp://class.example/articles/2 https://class.example/articles/2\nhttp://instance.example/articles/3 https://instance.example/articles/3\nhttp://class.example/articles/4\nparent-5 parent-6";
 
 fn app() -> emit_and_run::Overlay {
     emit_and_run::real_blog().write("lib/linker.rb", LINKER)
@@ -74,7 +88,7 @@ fn app() -> emit_and_run::Overlay {
 fn an_instance_url_reads_the_class_side_url_options() {
     app()
         .run_ruby(&format!(
-            r##"got = [Linker.new.links, SubLinker.new.links, OverrideLinker.new.links, ChildLinker.new.child_links, InstanceChild.new.child_links, DefaultLinker.new.link].join("\n")
+            r##"got = [Linker.new.links, SubLinker.new.links, OverrideLinker.new.links, ChildLinker.new.child_links, InstanceChild.new.child_links, DefaultLinker.new.link, ChildUrls.new.links].join("\n")
 raise "urls: #{{got.inspect}}" unless got == {EXPECTED:?}
 puts "class side url options passed"
 "##
@@ -87,7 +101,7 @@ puts "class side url options passed"
 fn an_instance_url_reads_the_class_side_url_options_on_spinel() {
     app()
         .run_spinel(&format!(
-            r##"got = [Linker.new.links, SubLinker.new.links, OverrideLinker.new.links, ChildLinker.new.child_links, InstanceChild.new.child_links, DefaultLinker.new.link].join("\n")
+            r##"got = [Linker.new.links, SubLinker.new.links, OverrideLinker.new.links, ChildLinker.new.child_links, InstanceChild.new.child_links, DefaultLinker.new.link, ChildUrls.new.links].join("\n")
 raise "urls: #{{got.inspect}}" unless got == {EXPECTED:?}
 puts "class side url options passed"
 "##
@@ -116,7 +130,7 @@ class ClassSideUrlOracle < Rails::Application
   routes.append {{ resources :articles, only: [:show] }}
 end
 ClassSideUrlOracle.initialize!
-{LINKER}print [Linker.new.links, SubLinker.new.links, OverrideLinker.new.links, ChildLinker.new.child_links, InstanceChild.new.child_links, DefaultLinker.new.link].join("\n")
+{LINKER}print [Linker.new.links, SubLinker.new.links, OverrideLinker.new.links, ChildLinker.new.child_links, InstanceChild.new.child_links, DefaultLinker.new.link, ChildUrls.new.links].join("\n")
 "##
     );
     let output = std::process::Command::new("ruby").args(["-e", &script]).output().expect("Rails oracle");
