@@ -12621,7 +12621,15 @@ fn walk_load_time_callee_paths(
         }
     }
 
-    // Not into a closure: stored, it runs later (one called now is the callee's own walk's).
+    // A closure called right there (`-> { … }.call`) runs now: its body is walked as the expression's.
+    if let Some(closure) = invoked_lambda(e) {
+        let body = match &*closure.node {
+            ExprNode::Lambda { body, .. } => body,
+            _ => closure,
+        };
+        walk_load_time_callee_paths(body, current, classes, visited, out, depth);
+    }
+    // Not into a closure otherwise: stored, it runs later.
     if matches!(&*e.node, ExprNode::Lambda { .. }) {
         return;
     }
