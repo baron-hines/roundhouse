@@ -5909,7 +5909,9 @@ fn rewrite_helper_calls(
     // an app helper of the `_url` name (`index`): Rails mixes the app's
     // helpers in above the url helpers, and the bare call takes case 3's
     // qualification to that module below.
-    if let ExprNode::Send { recv: None, method, args, block: None, .. } = &*expr.node
+    // `self.x_url`, as a parameter default's implicit self is spelled by then, is the same public helper.
+    if let ExprNode::Send { recv, method, args, block: None, .. } = &*expr.node
+        && recv.as_ref().is_none_or(|r| matches!(&*r.node, ExprNode::SelfRef))
         && !own_methods.contains(method)
         && !index.contains_key(method)
     {
@@ -6491,7 +6493,11 @@ fn class_url_options_reader(
     if !source_methods.class_method(&lc.name, "default_url_options")
         || source_methods.instance_method(&lc.name, "default_url_options")
         || lc.methods.iter().any(|m| m.name.as_str() == "default_url_options" && m.receiver == MethodReceiver::Instance)
-        || !lc.methods.iter().any(|m| m.receiver == MethodReceiver::Instance && calls_bare_url(&m.body, route_helpers))
+        || !lc.methods.iter().any(|m| {
+            m.receiver == MethodReceiver::Instance
+                && (calls_bare_url(&m.body, route_helpers)
+                    || m.params.iter().filter_map(|p| p.default.as_ref()).any(|d| calls_bare_url(d, route_helpers)))
+        })
     {
         return;
     }
@@ -6509,7 +6515,8 @@ fn class_url_options_reader(
 }
 
 fn calls_bare_url(e: &Expr, route_helpers: &crate::det::HashSet<Symbol>) -> bool {
-    if let ExprNode::Send { recv: None, method, .. } = &*e.node
+    if let ExprNode::Send { recv, method, .. } = &*e.node
+        && recv.as_ref().is_none_or(|r| matches!(&*r.node, ExprNode::SelfRef))
         && let Some(stem) = method.as_str().strip_suffix("_url")
         && route_helpers.contains(&Symbol::from(format!("{stem}_path")))
     {
