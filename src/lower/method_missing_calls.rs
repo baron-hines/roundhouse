@@ -154,9 +154,30 @@ pub fn apply_method_missing_calls(app: &mut App, registry: &HashMap<ClassId, cra
             .find(|candidate| candidate != name && parents.contains_key(candidate))
             .or(Some(parent))
     };
+    // (and those of the modules each includes, which its instances answer ahead of a parent's `method_missing`)
+    let module_methods = |lc: &crate::dialect::LibraryClass| -> Vec<String> {
+        let mut out = Vec::new();
+        let mut pending: Vec<&ClassId> = lc.includes.iter().collect();
+        let mut seen = crate::det::HashSet::default();
+        while let Some(m) = pending.pop() {
+            if !seen.insert(m.clone()) {
+                continue;
+            }
+            let Some(module) = app.library_classes.iter().find(|c| c.is_module && c.name == *m) else { continue };
+            out.extend(module.methods.iter().filter(|d| d.receiver == crate::dialect::MethodReceiver::Instance).map(|d| d.name.as_str().to_string()));
+            pending.extend(module.includes.iter());
+        }
+        out
+    };
     let mut below: HashMap<String, crate::det::HashSet<String>> = HashMap::default();
     for lc in app.library_classes.iter().filter(|c| !c.is_module) {
-        let names: Vec<String> = lc.methods.iter().filter(|m| m.receiver == crate::dialect::MethodReceiver::Instance).map(|m| m.name.as_str().to_string()).collect();
+        let names: Vec<String> = lc
+            .methods
+            .iter()
+            .filter(|m| m.receiver == crate::dialect::MethodReceiver::Instance)
+            .map(|m| m.name.as_str().to_string())
+            .chain(module_methods(lc))
+            .collect();
         let mut current = qualified_parent(lc.name.0.as_str());
         for _ in 0..32 {
             let Some(name) = current else { break };

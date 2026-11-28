@@ -167,10 +167,10 @@ end
 "#;
 
 // Not on Spinel: a class whose `method_missing` answers every name is refused there before this call matters.
-fn loose_app() -> emit_and_run::Overlay {
+fn loose_app(probe: &str) -> emit_and_run::Overlay {
     emit_and_run::real_blog()
         .edit("config/routes.rb", "  root \"articles#index\"\n", "  root \"articles#index\"\n  get \"/probe\", to: \"probes#index\"\n")
-        .write("lib/probe.rb", LOOSE)
+        .write("lib/probe.rb", probe)
         .write(
             "app/controllers/probes_controller.rb",
             "class ProbesController < ApplicationController\n  def index\n    render plain: Probe.new.both\n  end\nend\n",
@@ -179,7 +179,23 @@ fn loose_app() -> emit_and_run::Overlay {
 
 #[test]
 fn a_base_s_method_missing_and_the_subclasses_answers_are_both_taken() {
-    let run = loose_app().run_ruby(
+    loose_runs(LOOSE);
+}
+
+/// A subclass whose `root` comes from a module it includes: its answer is not known here, so the call is not typed
+/// by the `method_missing` alone.
+#[test]
+fn a_subclass_s_mixed_in_answer_beside_a_base_s_method_missing_is_not_left_out() {
+    let mixed = LOOSE.replace(
+        "class AtomGrammar < LooseGrammar\n  def root\n    Atom.new\n  end\nend\n",
+        "module AtomRoot\n  def root\n    Atom.new\n  end\nend\n\nclass AtomGrammar < LooseGrammar\n  include AtomRoot\nend\n",
+    );
+    assert_ne!(mixed, LOOSE);
+    loose_runs(&mixed);
+}
+
+fn loose_runs(probe: &str) {
+    let run = loose_app(probe).run_ruby(
             r##"response = Main.run_rack("REQUEST_METHOD" => "GET", "PATH_INFO" => "/probe", "QUERY_STRING" => "", "rack.input" => StringIO.new(""))
 text = +""
 response[2].each { |part| text << part }
