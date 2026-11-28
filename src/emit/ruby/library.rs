@@ -4636,13 +4636,14 @@ pub(crate) fn apply_helper_lowering(lcs: &mut [LibraryClass], app: &App) {
                 MethodReceiver::Class => inherited_class.iter().cloned(),
             });
             let url_options = Symbol::from("default_url_options");
-            // Not inherited_class: it holds only framework view helper names, so an ancestor's would be missed.
-            if m.receiver == MethodReceiver::Instance
-                && !own_methods.contains(&url_options)
-                && !source_methods.instance_method(&lc.name, "default_url_options")
-                && (declared_class.contains(&url_options) || source_methods.class_method(&lc.name, "default_url_options"))
-            {
-                own_methods.insert(Symbol::from(CLASS_URL_OPTIONS));
+            // Not inherited_*: they hold only framework view helper names, so an ancestor's would be missed. An
+            // instance side's own (an ancestor's too) wins over the class's.
+            if m.receiver == MethodReceiver::Instance && !own_methods.contains(&url_options) {
+                if source_methods.instance_method(&lc.name, "default_url_options") {
+                    own_methods.insert(url_options);
+                } else if declared_class.contains(&url_options) || source_methods.class_method(&lc.name, "default_url_options") {
+                    own_methods.insert(Symbol::from(CLASS_URL_OPTIONS));
+                }
             }
             for default in m.params.iter_mut().filter_map(|p| p.default.as_mut()) {
                 rewrite_url_helpers_absolute(default);
