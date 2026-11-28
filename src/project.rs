@@ -12872,7 +12872,7 @@ fn apply_test_gem_wiring(files: &mut Vec<(String, String)>) {
     // every understood `stub_request` chain to the slot by the time this
     // scan runs, so on the ruby family the slot's delegate is what reaches
     // the gem — and that is the demand.
-    const TEST_GEMS: [(Marker, &str, &str); 6] = [
+    const TEST_GEMS: [(Marker, &str, &str); 7] = [
         (Marker::AnyText(&["WebMock.", "WebMock::", "HttpStub."]), "webmock", "webmock/minitest"),
         // `MochaBridge.` is the lowering's own spelling of a chain it hands
         // back to the gem (`lower::mocha`), and the paren-less forms are
@@ -12894,6 +12894,7 @@ fn apply_test_gem_wiring(files: &mut Vec<(String, String)>) {
         (Marker::Constant("Retryable"), "retryable", "retryable"),
         (Marker::Constant("JWT"), "jwt", "jwt"),
         (Marker::Constant("RestClient"), "rest-client", "rest-client"),
+        (Marker::Constant("WebAuthn"), "webauthn", "webauthn"),
     ];
 
     let mut needed: Vec<(&str, &str)> = Vec::new();
@@ -13335,6 +13336,8 @@ fn runtime_gem_declaration(lock: Option<&crate::gems::Lockfile>, gem: &str, pin_
 }
 
 fn ensure_runtime_gem_declaration(gemfile: &mut String, gem: &str, declaration: &str) {
+    // Not rewritten where the test wiring put it: a `group :test` line is skipped by `bundle install --without test`.
+    lift_out_of_test_group(gemfile, gem);
     if gemfile.lines().any(|line| line.trim() == declaration)
         || rewrite_gemfile_declaration(gemfile, gem, declaration)
     {
@@ -13429,7 +13432,7 @@ fn apply_runtime_gem_wiring(files: &mut Vec<(String, String)>, app: &App) -> Res
             let declaration = runtime_gem_declaration(app.gem_lock.as_ref(), gem, false)?;
             if app.gem_lock.as_ref().is_some_and(|lock| lock.is_from_git(gem)) {
                 ensure_runtime_gem_declaration(gemfile, gem, &declaration);
-            } else if !gemfile.contains(&format!("gem {gem:?}")) {
+            } else if !gemfile_declares_outside_test_group(gemfile, gem) {
                 ensure_runtime_gem_declaration(gemfile, gem, &declaration);
             }
         }
@@ -13682,6 +13685,71 @@ fn apply_locked_external_gem_wiring(files: &mut Vec<(String, String)>, app: &App
         }
     }
     files.retain(|(path, _)| path != "Gemfile.lock");
+}
+
+/// The lines of `gemfile` with whether each sits inside a `group … :test … do` block.
+fn gemfile_lines_in_test_group(gemfile: &str) -> Vec<(&str, bool)> {
+    let mut depth = 0usize;
+    let mut out = Vec::new();
+    for line in gemfile.split_inclusive('\n') {
+        let t = line.trim();
+        let opens_test = t.starts_with("group ") && t.ends_with(" do") && t.contains(":test");
+        if opens_test {
+            depth += 1;
+            out.push((line, true));
+            continue;
+        }
+        if depth > 0 && t == "end" {
+            depth -= 1;
+            out.push((line, true));
+            continue;
+        }
+        out.push((line, depth > 0));
+    }
+    out
+}
+
+fn is_gem_line(line: &str, name: &str) -> bool {
+    let t = line.trim();
+    let marker = format!("gem {name:?}");
+    t == marker || t.starts_with(&format!("{marker},")) || t.starts_with(&format!("{marker} #"))
+}
+
+/// Whether `gemfile` declares `name` outside every `group :test` block.
+fn gemfile_declares_outside_test_group(gemfile: &str, name: &str) -> bool {
+    gemfile_lines_in_test_group(gemfile).iter().any(|(line, in_test)| !in_test && is_gem_line(line, name))
+}
+
+/// Drops `name` from the `group :test` blocks when nothing outside them declares it, and a block it empties.
+fn lift_out_of_test_group(gemfile: &mut String, name: &str) {
+    if gemfile_declares_outside_test_group(gemfile, name) {
+        return;
+    }
+    let lines = gemfile_lines_in_test_group(gemfile);
+    if !lines.iter().any(|(line, in_test)| *in_test && is_gem_line(line, name)) {
+        return;
+    }
+    let kept: Vec<&str> = lines.iter().filter(|(line, in_test)| !(*in_test && is_gem_line(line, name))).map(|(line, _)| *line).collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < kept.len() {
+        let t = kept[i].trim();
+        // A block left with no gem: the header, its `end`, and the comment the test wiring wrote above it go.
+        if t.starts_with("group ") && t.ends_with(" do") && t.contains(":test") && kept.get(i + 1).is_some_and(|l| l.trim() == "end") {
+            while out.ends_with("\n\n") || out.lines().last().is_some_and(|l| l.trim_start().starts_with('#')) {
+                let cut = out.trim_end_matches('\n').rfind('\n').map(|n| n + 1).unwrap_or(0);
+                if !out[cut..].trim_start().starts_with('#') && !out[cut..].trim().is_empty() {
+                    break;
+                }
+                out.truncate(cut);
+            }
+            i += 2;
+            continue;
+        }
+        out.push_str(kept[i]);
+        i += 1;
+    }
+    *gemfile = out;
 }
 
 /// True when `Gemfile` already has `gem "name"` or `gem "name", "= ver"`.
@@ -16984,6 +17052,54 @@ mod tests {
         assert!(names_constant("instrument(ElasticAPM)\n", "ElasticAPM"));
     }
 
+    /// A gem the app's code and its tests both name is declared at the top
+    /// level: the test wiring runs first and writes it under `group :test`,
+    /// which `bundle install --without test` skips, so the runtime wiring
+    /// lifts it out of the group rather than taking that line as the
+    /// declaration (ruby-vips, jwt and rest-client sit in both tables).
+    #[test]
+    fn a_gem_the_app_and_its_tests_both_name_is_declared_outside_the_test_group() {
+        for (body, gem) in [
+            ("Vips::Image.new_from_file(path)", "ruby-vips"),
+            ("JWT.encode({ a: 1 }, \"k\", \"HS256\")", "jwt"),
+            ("RestClient.get(\"http://example.test\")", "rest-client"),
+            ("WebAuthn.generate_user_id", "webauthn"),
+        ] {
+            let mut files = vec![
+                ("test/test_helper.rb".to_string(), "require_relative \"../boot\"\n".to_string()),
+                (
+                    "test/models/article_test.rb".to_string(),
+                    format!("class ArticleTest < TestBase\n  def test_x\n    {body}\n  end\nend\n"),
+                ),
+                ("app/models/article.rb".to_string(), format!("class Article\n  def x\n    {body}\n  end\nend\n")),
+                ("Gemfile".to_string(), "source \"https://rubygems.org\"\n".to_string()),
+            ];
+            apply_test_gem_wiring(&mut files);
+            let gemfile = &files.iter().find(|(p, _)| p == "Gemfile").unwrap().1;
+            assert!(!gemfile_declares_outside_test_group(gemfile, gem), "{gem}: the test wiring alone: {gemfile}");
+            apply_runtime_gem_wiring(&mut files, &App::new()).unwrap();
+            let gemfile = &files.iter().find(|(p, _)| p == "Gemfile").unwrap().1;
+            assert!(gemfile_declares_outside_test_group(gemfile, gem), "{gem}: {gemfile}");
+            assert_eq!(gemfile.matches(&format!("gem {gem:?}")).count(), 1, "{gem}: declared once: {gemfile}");
+            assert!(!gemfile.contains("group :test"), "{gem}: the emptied group stays: {gemfile}");
+            assert!(!gemfile.contains("Test-only gems"), "{gem}: its comment stays: {gemfile}");
+        }
+    }
+
+    /// Only a gem the test groups alone declare is lifted, and a group keeps
+    /// the gems the runtime does not take.
+    #[test]
+    fn lifting_a_gem_out_of_the_test_group_keeps_the_rest() {
+        let mut gemfile = "source \"https://rubygems.org\"\ngem \"rails\"\n\n# Test-only\ngroup :test do\n  gem \"webmock\"\n  gem \"jwt\"\nend\n".to_string();
+        assert!(!gemfile_declares_outside_test_group(&gemfile, "jwt"));
+        assert!(gemfile_declares_outside_test_group(&gemfile, "rails"));
+        lift_out_of_test_group(&mut gemfile, "jwt");
+        assert_eq!(gemfile, "source \"https://rubygems.org\"\ngem \"rails\"\n\n# Test-only\ngroup :test do\n  gem \"webmock\"\nend\n");
+        let mut both = "gem \"jwt\"\ngroup :development, :test do\n  gem \"jwt\"\nend\n".to_string();
+        lift_out_of_test_group(&mut both, "jwt");
+        assert_eq!(both, "gem \"jwt\"\ngroup :development, :test do\n  gem \"jwt\"\nend\n", "declared outside already: left as written");
+    }
+
     /// A test body that alone names a `lower::ruby_family_gems` gem declares
     /// and requires it.
     #[test]
@@ -16993,6 +17109,7 @@ mod tests {
             ("JWT.encode({ a: 1 }, \"k\", \"HS256\")", "jwt"),
             ("RestClient.get(\"http://example.test\")", "rest-client"),
             ("client = ::RestClient", "rest-client"),
+            ("WebAuthn.generate_user_id", "webauthn"),
         ] {
             let mut files = vec![
                 ("test/test_helper.rb".to_string(), "require_relative \"../boot\"\n".to_string()),
