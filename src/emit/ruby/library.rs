@@ -12641,6 +12641,35 @@ fn walk_load_time_callee_paths(
             _ => closure,
         };
         walk_load_time_callee_paths(body, current, classes, visited, out, depth);
+        // ...and the defaults the call leaves to run: an optional positional past what it passes (a closure fills
+        // its required ones first), a keyword it does not name
+        if let (ExprNode::Lambda { params, extra_params, .. }, ExprNode::Send { args, .. }) = (&*closure.node, &*e.node) {
+            let given = args.iter().filter(|a| !matches!(&*a.node, ExprNode::Hash { .. } | ExprNode::KeywordSplat { .. })).count();
+            let splat = args.iter().any(|a| matches!(&*a.node, ExprNode::Splat { .. }));
+            let named: Vec<&str> = match args.last().map(|a| &*a.node) {
+                Some(ExprNode::Hash { entries, kwargs: true }) if !entries.iter().any(|(k, _)| matches!(&*k.node, ExprNode::KeywordSplat { .. })) => entries
+                    .iter()
+                    .filter_map(|(k, _)| match &*k.node {
+                        ExprNode::Lit { value: Literal::Sym { value } } => Some(value.as_str()),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let mut optional = 0;
+            for p in extra_params {
+                let Some(default) = p.default.as_ref() else { continue };
+                let runs = if p.keyword {
+                    !named.contains(&p.name.as_str())
+                } else {
+                    optional += 1;
+                    splat || params.len() + optional > given
+                };
+                if runs {
+                    walk_load_time_callee_paths(default, current, classes, visited, out, depth);
+                }
+            }
+        }
     }
     // Not into a closure otherwise: stored, it runs later.
     if matches!(&*e.node, ExprNode::Lambda { .. }) {
