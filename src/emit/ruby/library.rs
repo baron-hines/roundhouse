@@ -4508,6 +4508,9 @@ pub(crate) fn apply_helper_lowering(lcs: &mut [LibraryClass], app: &App) {
         // that name — a renamed pair partial (`show_partial`) included.
         let is_template =
             lc.name.0.as_str() == "Views" || lc.name.0.as_str().starts_with("Views::");
+        if !is_helper_module && !is_template {
+            class_url_options_reader(lc, &source_methods, route_helpers);
+        }
         let declared_on = |class_side: bool| -> crate::det::HashSet<Symbol> {
             lc.methods
                 .iter()
@@ -4635,6 +4638,23 @@ pub(crate) fn apply_helper_lowering(lcs: &mut [LibraryClass], app: &App) {
                 MethodReceiver::Instance => inherited_instance.iter().cloned(),
                 MethodReceiver::Class => inherited_class.iter().cloned(),
             });
+            let url_options = Symbol::from("default_url_options");
+            // Not inherited_instance: it holds only framework view helper names, so an ancestor's would be missed.
+            if m.receiver == MethodReceiver::Instance && source_methods.instance_method(&lc.name, "default_url_options") {
+                own_methods.insert(url_options);
+            }
+            // An ancestor's own `x_url` is what a bare or `self.` call reaches, ahead of the generated helper.
+            for helper in route_helpers.iter() {
+                let Some(stem) = helper.as_str().strip_suffix("_path") else { continue };
+                let url = format!("{stem}_url");
+                let defines = match m.receiver {
+                    MethodReceiver::Instance => source_methods.instance_method(&lc.name, &url),
+                    MethodReceiver::Class => source_methods.class_method(&lc.name, &url),
+                };
+                if defines {
+                    own_methods.insert(Symbol::from(url));
+                }
+            }
             for default in m.params.iter_mut().filter_map(|p| p.default.as_mut()) {
                 rewrite_url_helpers_absolute(default);
                 rewrite_helper_calls(
@@ -5901,7 +5921,9 @@ fn rewrite_helper_calls(
     // an app helper of the `_url` name (`index`): Rails mixes the app's
     // helpers in above the url helpers, and the bare call takes case 3's
     // qualification to that module below.
-    if let ExprNode::Send { recv: None, method, args, block: None, .. } = &*expr.node
+    // `self.x_url`, as a parameter default's implicit self is spelled by then, is the same public helper.
+    if let ExprNode::Send { recv, method, args, block: None, .. } = &*expr.node
+        && recv.as_ref().is_none_or(|r| matches!(&*r.node, ExprNode::SelfRef))
         && !own_methods.contains(method)
         && !index.contains_key(method)
     {
@@ -6471,6 +6493,52 @@ fn typed_layout_expr(span: crate::span::Span, node: ExprNode, ty: crate::ty::Ty)
 ///     as Rails' `build_host_url` leaves it out.
 /// `ActionView::ViewHelpers.url_for_options(RouteHelpers.<stem>_path(args), default_url_options)`:
 /// a bare `<x>_url` in a class that defines its own `default_url_options`.
+/// Rails' `default_url_options` is a class_attribute: a class that defines only `self.default_url_options` answers it
+/// from an instance through the attribute's instance reader, and a subclass's instance method of the name overrides
+/// that reader. So the class gets the reader (`self.class.default_url_options`) when an instance method of its own
+/// calls a bare `_url` helper and no instance side on its chain defines one; the call then reads it by dispatch.
+fn class_url_options_reader(
+    lc: &mut LibraryClass,
+    source_methods: &crate::analyze::SourceMethodIndex,
+    route_helpers: &crate::det::HashSet<Symbol>,
+) {
+    if !source_methods.class_method(&lc.name, "default_url_options")
+        || source_methods.instance_method(&lc.name, "default_url_options")
+        || lc.methods.iter().any(|m| m.name.as_str() == "default_url_options" && m.receiver == MethodReceiver::Instance)
+        || !lc.methods.iter().any(|m| {
+            m.receiver == MethodReceiver::Instance
+                && (calls_bare_url(&m.body, route_helpers)
+                    || m.params.iter().filter_map(|p| p.default.as_ref()).any(|d| calls_bare_url(d, route_helpers)))
+        })
+    {
+        return;
+    }
+    let synth = |node: ExprNode| Expr::new(Span::synthetic(), node);
+    let class = synth(ExprNode::Send { recv: Some(synth(ExprNode::SelfRef)), method: Symbol::from("class"), args: vec![], block: None, parenthesized: false });
+    let body = synth(ExprNode::Send { recv: Some(class), method: Symbol::from("default_url_options"), args: vec![], block: None, parenthesized: false });
+    lc.methods.push(crate::dialect::MethodDef {
+        visibility: crate::dialect::MethodVisibility::Public, unsupported_formals: None,
+        has_anonymous_block: false, name_span: Span::synthetic(),
+        name: Symbol::from("default_url_options"), receiver: MethodReceiver::Instance,
+        params: vec![], body, signature: None,
+        effects: Default::default(), enclosing_class: Some(lc.name.0.clone()),
+        kind: crate::dialect::AccessorKind::Method, is_async: false, mutates_self: false, block_param: None,
+    });
+}
+
+fn calls_bare_url(e: &Expr, route_helpers: &crate::det::HashSet<Symbol>) -> bool {
+    if let ExprNode::Send { recv, method, .. } = &*e.node
+        && recv.as_ref().is_none_or(|r| matches!(&*r.node, ExprNode::SelfRef))
+        && let Some(stem) = method.as_str().strip_suffix("_url")
+        && route_helpers.contains(&Symbol::from(format!("{stem}_path")))
+    {
+        return true;
+    }
+    let mut found = false;
+    e.node.for_each_child(&mut |c| found = found || calls_bare_url(c, route_helpers));
+    found
+}
+
 fn url_for_own_options(stem: &str, mut args: Vec<Expr>) -> Expr {
     let synth = |node: ExprNode| Expr::new(crate::span::Span::synthetic(), node);
     // The call's own `protocol:` over the class's (Rails merges the call's options over `default_url_options`); the
