@@ -6851,11 +6851,16 @@ fn apply_postgresql_tree(files: &mut Vec<(String, String)>, app: &App, target: R
     gemfile.1 = gemfile.1.replace("gem \"sqlite3\"", "gem \"pg\"");
 
     const SERVER_POSTGRESQL: &str = "    # PostgreSQL: the server DATABASE_URL names, else libpq's PG*\n    # variables (apply_postgresql_tree).\n    path = ENV.fetch(\"DATABASE_URL\", \"\")\n";
+    // `SqliteAdapter.configure` creates a SQLite file's directory first, as Rails' SQLite3Adapter does; for a URL it
+    // would make one named after it. Rails' PostgreSQL adapter makes none, so the server opens the pool directly.
+    const CONNECT_SQLITE: &str = "    # SqliteAdapter.configure delegates to Db.configure (single shared\n    # connection); both the legacy AR-adapter dispatch path and the\n    # Level-3 lowerer-emitted `_adapter_*` path read through one handle.\n    SqliteAdapter.configure(path)\n";
+    const CONNECT_POSTGRESQL: &str = "    # Db.configure, not SqliteAdapter.configure: a server database has no\n    # file, so no directory to create (apply_postgresql_tree).\n    Db.configure(path)\n";
     // Both servers ask `Main.default_db_path`; the Spinel --help names the file.
     let server: &[(&str, &str)] = match target {
-        RequireTarget::RubyFamily => &[("    path = Main.default_db_path\n", SERVER_POSTGRESQL)],
+        RequireTarget::RubyFamily => &[("    path = Main.default_db_path\n", SERVER_POSTGRESQL), (CONNECT_SQLITE, CONNECT_POSTGRESQL)],
         RequireTarget::Spinel => &[
             ("    path = Main.default_db_path\n", SERVER_POSTGRESQL),
+            (CONNECT_SQLITE, CONNECT_POSTGRESQL),
             (
                 "    puts \"  SQLite file: BLOG_DB env, else config/database.yml for RAILS_ENV, else storage/development.sqlite3\"\n",
                 "    puts \"  PostgreSQL: DATABASE_URL env, else libpq's PG* variables\"\n",
