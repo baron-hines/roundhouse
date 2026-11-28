@@ -1112,6 +1112,11 @@ impl SpecConfig {
                         Some(b) => ingest_expr(&b, file)?,
                         None => nil(Span::synthetic()),
                     };
+                    // As a group hook's (`read_hook`): the body becomes setup/teardown, where a `next`/`break` does not parse.
+                    if jumps(&body) {
+                        self.refuse_helper(file, &format!("`next`, `break` or `return` in `{}`", first_line(&t)), filter)?;
+                        continue;
+                    }
                     // RSpec appends `before` hooks and prepends `after`
                     // hooks; the `prepend_` / `append_` forms say which.
                     match name {
@@ -1124,6 +1129,11 @@ impl SpecConfig {
                 "include" => {
                     let (modules, metadata): (Vec<&Node<'_>>, Vec<&Node<'_>>) =
                         args.iter().partition(|a| constant_path_of(a).is_some());
+                    // Not read as metadata: a computed module (`Module.new { … }`) is one the include would add.
+                    if metadata.iter().any(|m| m.as_keyword_hash_node().is_none() && m.as_hash_node().is_none() && m.as_symbol_node().is_none()) {
+                        self.refuse_helper(file, &format!("`{}` with a module the reader cannot name", first_line(&t)), TypeFilter(None))?;
+                        continue;
+                    }
                     if unreadable_metadata(&metadata) {
                         self.refuse_helper(file, &format!("`{}` with metadata the reader cannot evaluate", first_line(&t)), TypeFilter(None))?;
                         continue;
@@ -2275,6 +2285,8 @@ fn collection_with_patterns(e: &Expr) -> bool {
 
 fn plain_literal(e: &Expr) -> bool {
     match &*e.node {
+        // Not a plain value: RSpec matches a Regexp against the element (`to([/ready/])`), where `==` compares them.
+        ExprNode::Lit { value: crate::expr::Literal::Regex { .. } } => false,
         ExprNode::Lit { .. } => true,
         ExprNode::Array { elements, .. } => elements.iter().all(plain_literal),
         ExprNode::Hash { entries, .. } => entries.iter().all(|(k, v)| plain_literal(k) && plain_literal(v)),
@@ -2558,6 +2570,9 @@ end
             "expect { x }.to change { y }.by(1).from(0)",
             "expect { x }.to output(\"a\").to_stdout",
             "expect { next }.to change { y }",
+            // RSpec matches the Regexp against the element; `==` would compare the arrays.
+            "expect { list << \"ready\" }.to change { list }.to([/ready/])",
+            "expect { h[:a] = \"ready\" }.to change { h }.to({ a: /ready/ })",
             // `return` in a nested block leaves the example: LocalJumpError in RSpec.
             "expect { list.each { |i| return if i.nil? } }.to change { y }",
         ] {
@@ -2741,6 +2756,10 @@ end
             ("built-in metadata", b"RSpec.configure do |config|\n  config.before(file_path: /article_spec/) { setup }\nend\n"),
             ("a computed type", b"RSpec.configure do |config|\n  config.before(type: Config.spec_type) { setup }\nend\n"),
             ("a computed include filter", b"RSpec.configure do |config|\n  config.include Helpers, type: Config.spec_type\nend\n"),
+            ("a computed module", b"RSpec.configure do |config|\n  config.include Module.new { def label = 1 }\nend\n"),
+            ("a module held in a local", b"RSpec.configure do |config|\n  helpers = Helpers\n  config.include helpers, type: :model\nend\n"),
+            ("a `next` in a configured hook", b"RSpec.configure do |config|\n  config.before { next if ready? }\nend\n"),
+            ("a `return` in a configured hook", b"RSpec.configure do |config|\n  config.after { return unless ready? }\nend\n"),
             ("an interpolated matcher name", b"RSpec::Matchers.define(:\"be_#{:nil}\") { match { |_| false } }\n"),
         ];
         for (what, src) in cases {
