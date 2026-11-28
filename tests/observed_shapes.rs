@@ -200,6 +200,10 @@ fn an_app_whose_gems_shape_no_held_class_boots_nothing() {
 /// `Functions.name` as an XPath function) is named by `Module#name`, so the observed boot runs on.
 #[test]
 fn a_module_that_defines_its_own_name_does_not_stop_the_observed_boot() {
+    if !Command::new("ruby").args(["-e", "require 'prism'; require 'json'"]).output().is_ok_and(|o| o.status.success()) {
+        prerequisite::missing("ruby with prism");
+        return;
+    }
     let root = Scratch::new("own-name");
     let script = root.path().join("boot.rb");
     std::fs::write(
