@@ -12643,9 +12643,12 @@ fn walk_load_time_callee_paths(
         walk_load_time_callee_paths(body, current, classes, visited, out, depth);
         // ...and the defaults the call leaves to run: an optional positional past what it passes (a closure fills
         // its required ones first), a keyword it does not name
-        if let (ExprNode::Lambda { params, extra_params, .. }, ExprNode::Send { args, .. }) = (&*closure.node, &*e.node) {
+        if let (ExprNode::Lambda { params, extra_params, rest_param, .. }, ExprNode::Send { args, .. }) = (&*closure.node, &*e.node) {
             let given = args.iter().filter(|a| !matches!(&*a.node, ExprNode::Hash { .. } | ExprNode::KeywordSplat { .. })).count();
-            let splat = args.iter().any(|a| matches!(&*a.node, ExprNode::Splat { .. }));
+            // (a splat or a `...` passes a count not known here, and a rest parameter's trailing required ones take
+            // arguments ahead of an optional: every default may run)
+            let splat = rest_param.is_some()
+                || args.iter().any(|a| matches!(&*a.node, ExprNode::Splat { .. } | ExprNode::ForwardArgs));
             let named: Vec<&str> = match args.last().map(|a| &*a.node) {
                 Some(ExprNode::Hash { entries, kwargs: true }) if !entries.iter().any(|(k, _)| matches!(&*k.node, ExprNode::KeywordSplat { .. })) => entries
                     .iter()

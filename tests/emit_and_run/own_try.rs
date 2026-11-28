@@ -194,6 +194,18 @@ fn a_subclass_s_mixed_in_answer_beside_a_base_s_method_missing_is_not_left_out()
     loose_runs(&mixed);
 }
 
+/// The same where the subclass sits in a namespace and its include names the module from the top (`::AtomRoot`).
+#[test]
+fn a_nested_subclass_s_top_level_include_beside_a_base_s_method_missing_is_found() {
+    let nested = LOOSE.replace(
+        "class AtomGrammar < LooseGrammar\n  def root\n    Atom.new\n  end\nend\n",
+        "module AtomRoot\n  def root\n    Atom.new\n  end\nend\n\nmodule Grammars\n  class AtomGrammar < LooseGrammar\n    include ::AtomRoot\n  end\nend\n",
+    )
+    .replace("AtomGrammar.new.run", "Grammars::AtomGrammar.new.run");
+    assert_ne!(nested, LOOSE);
+    loose_runs(&nested);
+}
+
 fn loose_runs(probe: &str) {
     let run = loose_app(probe).run_ruby(
             r##"response = Main.run_rack("REQUEST_METHOD" => "GET", "PATH_INFO" => "/probe", "QUERY_STRING" => "", "rack.input" => StringIO.new(""))
