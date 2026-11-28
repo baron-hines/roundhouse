@@ -17,8 +17,6 @@
 mod emit_and_run;
 #[path = "support/pg_test_url.rs"]
 mod pg_test_url;
-#[path = "support/prerequisite.rs"]
-mod prerequisite;
 
 use roundhouse::project::BuildTarget;
 
@@ -43,7 +41,10 @@ fn a_postgresql_primary_ships_the_pg_tree() {
     let gemfile = read(&emitted, "Gemfile");
     assert!(gemfile.contains("gem \"pg\"") && !gemfile.contains("gem \"sqlite3\""), "{gemfile}");
     assert!(!emitted.join("Gemfile.lock").exists(), "the committed lock is SQLite's");
-    assert!(read(&emitted, "main.rb").contains("ENV.fetch(\"DATABASE_URL\", \"\")"));
+    let main = read(&emitted, "main.rb");
+    assert!(main.contains("ENV.fetch(\"DATABASE_URL\", \"\")"), "{main}");
+    // Through Db.configure: SqliteAdapter.configure would make a directory named after the URL (#867's SQLite step).
+    assert!(main.contains("    Db.configure(path)\n") && !main.contains("SqliteAdapter.configure(path)"), "{main}");
     assert!(read(&emitted, "test/test_helper.rb").contains("search_path"));
 
     // SQL lowered for PostgreSQL: its DDL, and a truncate that resets
@@ -111,16 +112,17 @@ end
 /// directory for it, as Rails' PostgreSQL adapter makes none: only
 /// SQLite's configure creates its file's directory (#867). Booted from a
 /// working directory the process cannot write, as in a container, and
-/// from one it can, which stays empty. Needs the pg gem, not a server:
-/// `Db.configure` records the URL instead of connecting.
+/// from one it can, which stays empty. Neither a server nor the pg gem
+/// is under test, so neither is needed: `Db.configure` records the URL
+/// instead of connecting, and a stand-in `pg` lets the tree load where
+/// the gem is not installed (the unit lanes).
 #[test]
 fn the_server_boot_makes_no_directory_for_a_database_url() {
-    if !std::process::Command::new("ruby").args(["-e", "require \"pg\""]).output().is_ok_and(|out| out.status.success()) {
-        prerequisite::missing("the pg gem");
-        return;
-    }
     let (emitted, errors) = postgresql_blog().emit(BuildTarget::Ruby);
     assert!(errors.is_empty(), "{errors:#?}");
+    let stub = std::env::temp_dir().join(format!("roundhouse-pg-boot-stub-{}", std::process::id()));
+    std::fs::create_dir_all(&stub).unwrap();
+    std::fs::write(stub.join("pg.rb"), "# The driver db_pg.rb requires; the boot under test never connects.\nmodule PG\nend\n").unwrap();
     let url = "postgres://app:secret@db:5432/app_production";
     let script = format!(
         "require {:?}\nmodule Db\n  def self.configure(path, **options)\n    puts \"configure \" + path\n  end\nend\n\
@@ -135,6 +137,8 @@ fn the_server_boot_makes_no_directory_for_a_database_url() {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
         // A deployment sets SECRET_KEY_BASE; without it LocalSecret writes a key under storage/, a directory of its own.
         let output = std::process::Command::new("ruby")
+            .arg("-I")
+            .arg(&stub)
             .args(["-e", &script])
             .current_dir(&dir)
             .env("DATABASE_URL", url)
@@ -147,6 +151,7 @@ fn the_server_boot_makes_no_directory_for_a_database_url() {
         assert!(output.status.success(), "{label}: {}", String::from_utf8_lossy(&output.stderr));
         assert_eq!(String::from_utf8_lossy(&output.stdout), format!("configure {url}\n[]\n"), "{label}");
     }
+    let _ = std::fs::remove_dir_all(&stub);
 }
 
 #[test]
