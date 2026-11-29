@@ -194,8 +194,8 @@ fn inject_offset_binding(block: &mut Expr, offset: Expr, span: crate::span::Span
     }
 }
 
-/// Prefer `__with_index_i`. If the block already binds or reads that
-/// name, bump the suffix so the injected param does not shadow it.
+/// Prefer `__with_index_i`. If the block already binds, reads or calls
+/// that name, bump the suffix so the injected param does not shadow it.
 fn unique_index_temp(params: &[Symbol], body: &Expr) -> Symbol {
     let mut n = 0usize;
     loop {
@@ -208,40 +208,12 @@ fn unique_index_temp(params: &[Symbol], body: &Expr) -> Symbol {
             .iter()
             .enumerate()
             .any(|(i, p)| i != 1 && p.as_str() == name)
-            || mentions_local(body, &name)
+            || super::view_to_library::view_uses_bare_name(body, &name)
             || super::rebinds_local(body, &name);
         if !taken {
             return Symbol::from(name);
         }
         n += 1;
-    }
-}
-
-fn mentions_local(expr: &Expr, name: &str) -> bool {
-    fn walk_lvalue(lv: &LValue, name: &str) -> bool {
-        match lv {
-            LValue::Var { name: n, .. } => n.as_str() == name,
-            LValue::Ivar { .. } | LValue::Const { .. } => false,
-            LValue::Attr { recv, .. } => mentions_local(recv, name),
-            LValue::Index { recv, index } => {
-                mentions_local(recv, name) || mentions_local(index, name)
-            }
-        }
-    }
-    match &*expr.node {
-        ExprNode::Var { name: n, .. } => n.as_str() == name,
-        ExprNode::Assign { target, value } => {
-            walk_lvalue(target, name) || mentions_local(value, name)
-        }
-        _ => {
-            let mut found = false;
-            expr.node.for_each_child(&mut |child| {
-                if !found && mentions_local(child, name) {
-                    found = true;
-                }
-            });
-            found
-        }
     }
 }
 
@@ -458,5 +430,20 @@ mod tests {
             };
             assert_eq!(params[1].as_str(), "__with_index_i1");
         }
+    }
+
+    #[test]
+    fn offset_temp_avoids_a_method_the_block_calls_bare() {
+        let each = send(Some(var("items")), "each", vec![], None);
+        let called = send(None, "__with_index_i", vec![], None);
+        let mut expr = send(Some(each), "with_index", vec![lit_int(1)], Some(lambda(&["item", "index"], called)));
+        rewrite(&mut expr);
+        let ExprNode::Send { block, .. } = &*expr.node else {
+            panic!("expected Send");
+        };
+        let ExprNode::Lambda { params, .. } = &*block.as_ref().unwrap().node else {
+            panic!("expected Lambda");
+        };
+        assert_eq!(params[1].as_str(), "__with_index_i1");
     }
 }
