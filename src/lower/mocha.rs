@@ -1350,16 +1350,33 @@ fn lower_app_answer(span: crate::span::Span, chain: &Chain, ctx: &mut AppMethods
         let holder = Expr::new(span, ExprNode::Const { path: vec![Symbol::from(SLOTS_CLASS), Symbol::from(format!("{stem}_{field}"))] });
         call(span, holder, "<<", vec![value])
     };
-    let mut stmts = vec![push("STUBS", stub)];
-    if !class_side {
-        stmts.push(push("OWNERS", chain.instance.clone().unwrap_or_else(nil)));
+    // The row's values first, in the chain's order (receiver, `with` keys, `returns`), each once: an argument that
+    // raises then files nothing, where pushing as each is read would leave the parallel arrays a row apart.
+    let mut stmts: Vec<Expr> = Vec::new();
+    let hold = |stmts: &mut Vec<Expr>, name: &str, value: Expr| {
+        let local = Symbol::from(format!("__mocha_{name}"));
+        stmts.push(Expr::new(span, ExprNode::Assign { target: LValue::Var { id: crate::ident::VarId(0), name: local.clone() }, value }));
+        Expr::new(span, ExprNode::Var { id: crate::ident::VarId(0), name: local })
+    };
+    let owner = (!class_side).then(|| hold(&mut stmts, "owner", chain.instance.clone().unwrap_or_else(nil)));
+    let keys: Vec<(Expr, bool)> = keys
+        .into_iter()
+        .enumerate()
+        .map(|(j, k)| {
+            let any = k.is_none();
+            (hold(&mut stmts, &format!("key{j}"), k.unwrap_or_else(nil)), any)
+        })
+        .collect();
+    let answer = hold(&mut stmts, "answer", returns.unwrap_or_else(nil));
+    stmts.push(push("STUBS", stub));
+    if let Some(owner) = owner {
+        stmts.push(push("OWNERS", owner));
     }
-    for (j, k) in keys.into_iter().enumerate() {
-        let any = k.is_none();
-        stmts.push(push(&format!("KEY{j}"), k.unwrap_or_else(nil)));
+    for (j, (k, any)) in keys.into_iter().enumerate() {
+        stmts.push(push(&format!("KEY{j}"), k));
         stmts.push(push(&format!("ANY{j}"), Expr::new(span, ExprNode::Lit { value: Literal::Bool { value: any } })));
     }
-    stmts.push(push("ANSWERS", returns.unwrap_or_else(nil)));
+    stmts.push(push("ANSWERS", answer));
     Some(Expr::new(span, ExprNode::Seq { exprs: stmts }))
 }
 

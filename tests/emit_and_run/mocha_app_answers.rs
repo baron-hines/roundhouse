@@ -3,6 +3,10 @@ use super::emit_and_run;
 // A plain class beside the blog's models: class and instance methods
 // with and without parameters, none of them a framework constant's.
 const GREETER: &str = r#"class Greeter
+  def self.boom
+    raise "boom"
+  end
+
   def self.current
     Greeter.new("real")
   end
@@ -99,6 +103,16 @@ class GreeterTest < ActiveSupport::TestCase
     article.stubs(:label)
     article.stubs(:label).returns("new")
     assert_equal "new", article.label
+  end
+
+  test "a stub whose receiver raises files nothing" do
+    begin
+      Article.new(title: Greeter.boom).stubs(:label).returns("x")
+    rescue RuntimeError
+      nil
+    end
+    article = Article.new(title: "t", body: "a body long enough")
+    assert_equal "t", article.label
   end
 
   test "a stub from an earlier test is gone" do
