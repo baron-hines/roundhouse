@@ -10,7 +10,7 @@
 //! errors while its behaviour was missing from the program (AGENTS.md
 //! invariant 6).
 //!
-//! Every receiverless call (and `self.x = …` setting) left here is an
+//! Every call on the model (implicit, `self`, or its own constant) left here is an
 //! error now ([`unclaimed_calls`] lists them), unless it is
 //! - claimed: a pass lowers exactly that shape ([`claimed`] names the
 //!   pass for each entry and asks it by span where it declines some
@@ -22,6 +22,9 @@
 //! `analyze::diagnostics::attribute_macro_refusals`) is not reported a
 //! second time.
 
+pub(crate) mod hooks;
+
+use crate::analyze::ConstResolver;
 use crate::app::App;
 use crate::diagnostic::Diagnostic;
 use crate::dialect::Model;
@@ -43,6 +46,14 @@ pub(crate) struct Unclaimed {
 
 /// The model's class-body statements no pass claims, in body order.
 pub(crate) fn unclaimed_calls(model: &Model, schema: &Schema) -> Vec<Unclaimed> {
+    calls(model, schema, None)
+}
+
+fn calls(
+    model: &Model,
+    schema: &Schema,
+    context: Option<(&ConstResolver, &crate::extensions::Extensions)>,
+) -> Vec<Unclaimed> {
     use crate::diagnostic::{Diagnostic, Severity};
     use crate::expr::LValue;
     let mut out = Vec::new();
@@ -80,17 +91,29 @@ pub(crate) fn unclaimed_calls(model: &Model, schema: &Schema) -> Vec<Unclaimed> 
             continue;
         };
         let name = method.as_str();
+        // The extension pass reports its receiverless declaration itself, even
+        // at a synthetic span, where the usual source-location dedup cannot help.
+        if recv.is_none() && context.is_some_and(|(_, extensions)| extensions.attribute_macro(name).is_some()) {
+            continue;
+        }
         // `KINDS.each { |k| define_method(…) }` that `define_method_loop` could not unroll: `check`'s error (`unrolled_loop_diagnostics`).
         if super::defines_methods_in_block(expr) {
             continue;
         }
         if let Some(recv) = recv {
-            // Class-body writes are sends too, and dropping an unclaimed
-            // setting must report just like dropping a receiver-less DSL.
-            if !matches!(&*recv.node, ExprNode::SelfRef)
-                || !name.ends_with('=')
-                || matches!(name, "==" | "!=" | "<=" | ">=" | "===")
-            {
+            // Ask the recognizers below about the actual expression. A claim
+            // based only on a method name must match its pass's receiver too.
+            let on_model = match &*recv.node {
+                ExprNode::SelfRef => true,
+                ExprNode::Const { path } => {
+                    context.and_then(|(r, _)| r.namespace(recv.span, path)) == Some(&model.name)
+                }
+                _ => false,
+            };
+            if !on_model {
+                continue;
+            }
+            if matches!(name, "==" | "!=" | "<=" | ">=" | "===") {
                 continue;
             }
             // `inheritance_column = nil` / `false` turns STI off, which
@@ -113,7 +136,8 @@ pub(crate) fn unclaimed_calls(model: &Model, schema: &Schema) -> Vec<Unclaimed> 
             }
             // Literal table settings are consumed by ingest::model's
             // explicit_class_setting; dynamic values remain unsupported.
-            if matches!(name, "table_name=" | "table_name_prefix=")
+            if matches!(&*recv.node, ExprNode::SelfRef)
+                && matches!(name, "table_name=" | "table_name_prefix=")
                 && args.len() == 1
                 && matches!(&*args[0].node, ExprNode::Lit { value: Literal::Str { .. } | Literal::Sym { .. } })
             {
@@ -122,7 +146,7 @@ pub(crate) fn unclaimed_calls(model: &Model, schema: &Schema) -> Vec<Unclaimed> 
         }
         // A bare visibility keyword is a marker for the `def`s after
         // it (the method walk reads it as one); it is not a DSL call.
-        if matches!(name, "private" | "protected" | "public") {
+        if recv.is_none() && matches!(name, "private" | "protected" | "public") {
             continue;
         }
         // `private_constant` restricts access from outside the class, which a program that runs on Rails never makes.
@@ -132,7 +156,7 @@ pub(crate) fn unclaimed_calls(model: &Model, schema: &Schema) -> Vec<Unclaimed> 
         // `attr_accessor`/`attr_reader`/`attr_writer` — claimed by
         // markers::push_attribute_api_methods, which synthesizes the
         // virtual attributes the permit filter counts as writers.
-        if matches!(name, "attr_accessor" | "attr_reader" | "attr_writer") {
+        if recv.is_none() && matches!(name, "attr_accessor" | "attr_reader" | "attr_writer") {
             continue;
         }
         // `has_one_attached` / `has_many_attached :name` (with or
@@ -144,17 +168,17 @@ pub(crate) fn unclaimed_calls(model: &Model, schema: &Schema) -> Vec<Unclaimed> 
             continue;
         }
         // `broadcasts_to` — claimed by lower::broadcasts.
-        if name == "broadcasts_to" && crate::lower::broadcasts::claims_broadcasts_to(args) {
+        if recv.is_none() && name == "broadcasts_to" && crate::lower::broadcasts::claims_broadcasts_to(args) {
             continue;
         }
         // `typed_store` — claimed by lower::typed_store's shared
         // method synthesis (all targets).
-        if name == "typed_store" {
+        if recv.is_none() && name == "typed_store" {
             continue;
         }
         // `has_secure_password` — claimed by lower::secure_password's
         // shared method synthesis (all targets).
-        if name == "has_secure_password" {
+        if recv.is_none() && name == "has_secure_password" {
             continue;
         }
         // `has_secure_token` — claimed by lower::secure_token, which
@@ -231,7 +255,7 @@ pub(crate) fn unclaimed_calls(model: &Model, schema: &Schema) -> Vec<Unclaimed> 
         // claimed by lower::default_scope (the runtime Relation applies
         // it; a target without one reports it per target). Other shapes
         // keep warning.
-        if name == "default_scope" && crate::lower::default_scope::default_scope(model).is_some() {
+        if name == "default_scope" && crate::lower::default_scope::claims(model, expr) {
             continue;
         }
         // Bare `has_rich_text :body` — claimed by lower::rich_text.
@@ -278,7 +302,7 @@ pub(crate) fn unclaimed_calls(model: &Model, schema: &Schema) -> Vec<Unclaimed> 
         // dropped) or beside the model's own writer
         // (`markers::default_beside_source_writer`) stays unclaimed and
         // warns, as other arities do.
-        if name == "attribute" {
+        if recv.is_none() && name == "attribute" {
             if let ExprNode::Send { args, .. } = &*expr.node {
                 if let Some(decl) = super::markers::attribute_api_decl(args)
                     && !(decl.options.is_some()
@@ -316,7 +340,9 @@ pub(crate) fn unclaimed_calls(model: &Model, schema: &Schema) -> Vec<Unclaimed> 
                 }
             }
         }
-        // `primary_abstract_class` — claimed by markers.rs.
+        // `primary_abstract_class` — claimed by markers.rs. The `self.` and
+        // own-class spellings keep the treatment they had before receivers
+        // were checked here.
         if name == "primary_abstract_class" {
             continue;
         }
@@ -330,7 +356,7 @@ pub(crate) fn unclaimed_calls(model: &Model, schema: &Schema) -> Vec<Unclaimed> 
         // includer's registry and lowered with its methods; nothing is
         // left for an emitter to lower. Framework marker includes are
         // dropped by `model_includes` for the same reason.
-        if name == "include" {
+        if recv.is_none() && name == "include" {
             continue;
         }
         // Block-form and lambda-argument lifecycle hooks
@@ -372,7 +398,7 @@ pub(crate) fn unclaimed_calls(model: &Model, schema: &Schema) -> Vec<Unclaimed> 
             }
         }
         // Reported once by the shared analysis diagnostic, on every target.
-        if name == "encrypts" {
+        if recv.is_none() && name == "encrypts" {
             continue;
         }
         let reason = match name {
@@ -387,20 +413,22 @@ pub(crate) fn unclaimed_calls(model: &Model, schema: &Schema) -> Vec<Unclaimed> 
 /// One error per unclaimed statement of every model.
 pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
     let mut out = Vec::new();
+    let resolver = app.const_resolver.for_sources(&app.sources);
     for model in &app.models {
-        out.extend(
-            model_diagnostics(model, &app.schema)
-                .into_iter()
-                .filter(|d| !matches!(&d.kind, crate::diagnostic::DiagnosticKind::Unsupported { construct, .. } if app.extensions.attribute_macro(construct.as_str()).is_some())),
-        );
+        out.extend(diagnostics_for_calls(model, calls(model, &app.schema, Some((&resolver, &app.extensions)))));
     }
+    // The caller keeps the earlier, more specific error at a declaration's span.
+    out.extend(hooks::diagnostics(app, None));
     out
 }
 
 /// One error per unclaimed statement of `model`.
 pub fn model_diagnostics(model: &Model, schema: &Schema) -> Vec<Diagnostic> {
-    unclaimed_calls(model, schema)
-        .into_iter()
+    diagnostics_for_calls(model, unclaimed_calls(model, schema))
+}
+
+fn diagnostics_for_calls(model: &Model, calls: Vec<Unclaimed>) -> Vec<Diagnostic> {
+    calls.into_iter()
         .map(|call| {
             let mut detail = format!(
                 "`{}` in the body of `{}` is not modelled, so its effect would be dropped from the output",
