@@ -216,10 +216,12 @@ pub(super) fn candidates_with_extensions<V: Vfs + ?Sized>(app: &App, vfs: &V, di
 }
 
 /// Whether an installed gem is one Spinel's C extension layer builds from its `ext/` (an `extconf.rb` over C sources)
-/// with its Ruby under `lib/`. Not a C++, Rust or assembly one: the layer compiles C against its own `ruby.h`. A JRuby
-/// half beside the C (ed25519's `ext/ed25519_jruby`) has no `extconf.rb`, and spin builds only what one names.
+/// with its Ruby under `lib/`. Not a C++, Rust or assembly one: the layer compiles C against its own `ruby.h`. Only the
+/// directories an `extconf.rb` builds are asked: a JRuby half beside the C (ed25519's `ext/ed25519_jruby`) has none,
+/// and spin builds only what one names.
 fn c_extension_package<V: Vfs + ?Sized>(vfs: &V, installed: &Path) -> bool {
-    let mut extconf = false;
+    let mut builds = Vec::new();
+    let mut files: Vec<std::path::PathBuf> = Vec::new();
     let mut dirs = vec![installed.join("ext")];
     let mut walked = 0;
     while let Some(dir) = dirs.pop() {
@@ -234,19 +236,21 @@ fn c_extension_package<V: Vfs + ?Sized>(vfs: &V, installed: &Path) -> bool {
             }
             if vfs.is_dir(&entry) {
                 dirs.push(entry);
-                continue;
-            }
-            let name = entry.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if name == "extconf.rb" {
-                extconf = true;
-            }
-            let ext = entry.extension().and_then(|e| e.to_str()).unwrap_or("");
-            if name == "Cargo.toml" || matches!(ext, "cc" | "cpp" | "cxx" | "C" | "rs" | "S" | "s" | "asm" | "m") {
-                return false;
+            } else {
+                if entry.file_name().is_some_and(|n| n == "extconf.rb") {
+                    builds.push(dir.clone());
+                }
+                files.push(entry);
             }
         }
     }
-    extconf && vfs.is_dir(&installed.join("lib"))
+    let foreign = |file: &Path| {
+        let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("");
+        file.file_name().is_some_and(|n| n == "Cargo.toml") || matches!(ext, "cc" | "cpp" | "cxx" | "C" | "rs" | "S" | "s" | "asm" | "m")
+    };
+    !builds.is_empty()
+        && !files.iter().any(|file| foreign(file) && builds.iter().any(|build| file.starts_with(build)))
+        && vfs.is_dir(&installed.join("lib"))
 }
 
 /// Whether a `.rb` file under `lib` (a gem's) declares `path` as a class or

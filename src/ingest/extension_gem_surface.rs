@@ -63,7 +63,9 @@ fn files<V: Vfs + ?Sized>(vfs: &V, root: &Path, extension: &str) -> Vec<(std::pa
 /// variable a `rb_define_class`/`rb_define_module` call was assigned to, or `rb_cObject`/`rb_mKernel`; a call on a
 /// receiver the scan cannot name is left out.
 fn c_surface(c: &str) -> String {
+    // Not one map: a variable a later call reassigns (`m = rb_define_module("A"); m = rb_define_module("B")`) still declared the first.
     let mut names: HashMap<String, (String, bool)> = HashMap::default();
+    let mut declared: Vec<(String, bool)> = Vec::new();
     names.insert("rb_cObject".into(), (String::new(), false));
     let mut methods: Vec<(String, String, bool)> = Vec::new();
     let mut constants: Vec<(String, String)> = Vec::new();
@@ -74,14 +76,20 @@ fn c_surface(c: &str) -> String {
         let quoted = |s: &str| s.strip_prefix('"').and_then(|s| s.strip_suffix('"')).map(str::to_string);
         match function.as_str() {
             "rb_define_module" | "rb_define_class" => {
-                if let (Some(var), Some(name)) = (assigned, quoted(arg(0))) {
-                    names.insert(var, (name, function == "rb_define_module"));
+                if let Some(name) = quoted(arg(0)) {
+                    declared.push((name.clone(), function == "rb_define_module"));
+                    if let Some(var) = assigned {
+                        names.insert(var, (name, function == "rb_define_module"));
+                    }
                 }
             }
             "rb_define_module_under" | "rb_define_class_under" => {
-                if let (Some(var), Some(outer), Some(name)) = (assigned, owner(arg(0)), quoted(arg(1))) {
+                if let (Some(outer), Some(name)) = (owner(arg(0)), quoted(arg(1))) {
                     let path = if outer.is_empty() { name } else { format!("{outer}::{name}") };
-                    names.insert(var, (path, function == "rb_define_module_under"));
+                    declared.push((path.clone(), function == "rb_define_module_under"));
+                    if let Some(var) = assigned {
+                        names.insert(var, (path, function == "rb_define_module_under"));
+                    }
                 }
             }
             "rb_define_method" | "rb_define_private_method" | "rb_define_protected_method" => {
@@ -109,10 +117,12 @@ fn c_surface(c: &str) -> String {
         }
     }
     let mut rbi = String::new();
-    let mut declared: Vec<(&String, bool)> = names.values().filter(|(p, _)| !p.is_empty()).map(|(p, m)| (p, *m)).collect();
     declared.sort();
     declared.dedup();
-    for (path, is_module) in declared {
+    methods.sort();
+    methods.dedup();
+    for (path, is_module) in &declared {
+        let is_module = *is_module;
         rbi.push_str(&format!("{} {path}\n", if is_module { "module" } else { "class" }));
         for (_, name, singleton) in methods.iter().filter(|(owner, _, _)| owner == path) {
             if ruby_method_name(name) {
@@ -226,5 +236,17 @@ void Init_x(void) {
         assert!(rbi.contains("class Dicer::Key\n  def sign("), "{rbi}");
         assert!(rbi.contains("def self.generate("), "{rbi}");
         assert!(!rbi.contains("lost"), "{rbi}");
+    }
+
+    #[test]
+    fn a_reassigned_variable_keeps_what_it_declared_first() {
+        let rbi = c_surface(
+            r#"VALUE m = rb_define_module("Dicer");
+rb_define_module_function(m, "roll", roll, 0);
+m = rb_define_module("DicerExtras");
+rb_define_module_function(m, "spare", spare, 0);"#,
+        );
+        assert!(rbi.contains("module Dicer\n  def self.roll("), "{rbi}");
+        assert!(rbi.contains("module DicerExtras\n  def self.spare("), "{rbi}");
     }
 }

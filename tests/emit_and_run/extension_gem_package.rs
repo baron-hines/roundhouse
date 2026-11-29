@@ -70,6 +70,7 @@ fn a_c_extension_gem_is_carried_as_a_spin_package() {
 }
 
 #[test]
+#[ignore = "requires the Spinel toolchain"]
 fn a_c_extension_gem_runs_on_spinel() {
     app("dicer_native.c", C).run_spin_test("test/dicer_test.rb").assert_passes();
 }
@@ -79,4 +80,13 @@ fn a_cpp_extension_gem_keeps_the_unknown_gem_error() {
     let (tree, errors) = app("dicer_native.cc", C).emit(BuildTarget::Spinel);
     assert!(errors.iter().any(|e| e.contains("constant of an unknown gem") && e.contains("dicer")), "{errors:#?}");
     assert!(!tree.join("vendor/cext/dicer").exists());
+}
+
+#[test]
+fn a_source_no_extconf_builds_does_not_count_against_the_gem() {
+    let (tree, errors) = app("dicer_native.c", C)
+        .write(&format!("{GEM_DIR}/ext/dicer_jruby/Helper.cc"), "int helper(void) { return 0; }\n")
+        .emit(BuildTarget::Spinel);
+    assert!(!errors.iter().any(|e| e.contains("unknown gem")), "{errors:#?}");
+    assert!(tree.join("vendor/cext/dicer/ext/dicer_native/dicer_native.c").is_file());
 }

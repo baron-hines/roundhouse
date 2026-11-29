@@ -4370,6 +4370,8 @@ fn target_files_inner(
                     if postgresql {
                         apply_postgresql_tree(&mut files, app, RequireTarget::Spinel)?;
                     }
+                    // Not in spinel_files, which the ruby family's tree is built from too: CRuby loads the installed gem. Last, so the generated files that name the gem are there to require it.
+                    carry_extension_gems(app, fixture, &mut files)?;
                     let mut files = spin_shape(files)?;
                     apply_spinel_int_overflow(&mut files, app);
                     Ok(files)
@@ -12440,7 +12442,6 @@ fn spinel_files(app: &App, fixture: &Path, param_binds: bool) -> Result<(Vec<(St
     // A PATH gem's own data, beside its compiled code.
     carry_path_gem_data(fixture, &mut files)?;
     carry_source_gem_data(app, fixture, &mut files)?;
-    carry_extension_gems(app, fixture, &mut files)?;
     // `test/fixtures/files` — `file_fixture_path`, which `file_fixture`,
     // `fixture_file_upload` and an `ActiveStorage::FixtureSet.blob`
     // fixture row read. The same blind spot again: the binary files
@@ -14535,6 +14536,10 @@ fn names_constant(src: &str, konst: &str) -> bool {
         if line.trim_start().starts_with('#') {
             return false;
         }
+        // A line that is the constant alone (a method body answering it) is a use: no definition or assignment is written so.
+        if line.trim().trim_start_matches("::") == konst {
+            return true;
+        }
         // SUPERCLASS position — `class ApplicationPlatform <
         // PlatformAgent`. The only place a used constant stands at end
         // of line with no trailing `.`/`(`/`::` to prove it is a use
@@ -16199,11 +16204,11 @@ fn carry_extension_gems(app: &App, fixture: &Path, out: &mut Vec<(String, String
             if !path.ends_with(".rb") || path.starts_with(EXTENSION_GEM_DIR) || !namespaces.iter().any(|ns| names_constant(content, ns)) {
                 continue;
             }
-            for feature in &features {
-                let line = format!("require {feature:?}");
-                if !requires_feature(content, &line) {
-                    insert_require_line(content, &line);
-                }
+            // One block, not a line each: each insertion lands at the same place, which would reverse them.
+            let missing: Vec<String> =
+                features.iter().map(|f| format!("require {f:?}")).filter(|line| !requires_feature(content, line)).collect();
+            if !missing.is_empty() {
+                insert_require_line(content, &missing.join("\n"));
             }
         }
     }
@@ -16705,6 +16710,9 @@ mod tests {
         assert!(names_constant("  rescue Timeout::Error,SocketError\n", "SocketError"));
         assert!(names_constant("  raise SocketError, \"down\"\n", "SocketError"));
         assert!(names_constant("  raise SocketError\n", "SocketError"));
+        assert!(names_constant("  def codec\n    Dicer\n  end\n", "Dicer"));
+        assert!(names_constant("    ::Dicer\n", "Dicer"));
+        assert!(!names_constant("  # Dicer\n", "Dicer"));
         assert!(!names_constant("  raise \"Timeout waiting for pool tasks\"\n", "Timeout"));
         assert!(!names_constant("  rescue => e # SocketError here\n", "SocketError"));
         assert!(!names_constant("  raise Error, \"SocketError down\"\n", "SocketError"));
