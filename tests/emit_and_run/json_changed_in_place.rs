@@ -4,8 +4,7 @@
 //! mutation of the Hash it answered makes the record `changed?`, and
 //! `save!` writes it, as Rails asks the type's `changed_in_place?` with
 //! the row's value.
-//! Ignored as a fork spec until the compiler does; the expected values
-//! are ActiveRecord 8.1.4's answers.
+//! The expected values are ActiveRecord 8.1.4's answers.
 
 use super::emit_and_run;
 
@@ -48,7 +47,6 @@ end
 const SCRIPT: &str = "Probe.run\nputs \"probe passed\"\n";
 
 #[test]
-#[ignore = "fork spec: attribute types"]
 fn json_changed_in_place_is_saved() {
     let run = app().run_ruby(SCRIPT);
     run.assert_passes();
@@ -56,7 +54,6 @@ fn json_changed_in_place_is_saved() {
 }
 
 #[test]
-#[ignore = "fork spec: attribute types"]
 fn json_changed_in_place_is_saved_on_spinel() {
     let run = app().run_spinel_with_db(SCRIPT);
     run.assert_passes();

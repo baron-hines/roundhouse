@@ -24,12 +24,44 @@ module RoundhouseJsonColumn
   end
 
   # Not Rails' indifferent Hash: this runtime has none, so its keys stay Strings and check refuses `store` here.
-  def self.load_store(serialized, owner = nil, writer = nil)
+  def self.load_store(serialized)
     decoded = serialized.nil? || serialized.empty? ? nil : JSON.parse(serialized)
     decoded.is_a?(Hash) ? decoded : {}
   end
 
   def self.dump_store(value)
     ActiveSupport::JSON.encode_without_escape(value.is_a?(Hash) ? value : {})
+  end
+
+  # The value a record's reads answer, as Rails keeps one per attribute: the same object until the stored text is
+  # replaced, so a change made in place on it is the attribute's value. `from` is the text it was decoded from.
+  class Held
+    attr_reader :value
+    attr_accessor :from
+
+    def initialize(from, value)
+      @from = from
+      @value = value
+    end
+  end
+
+  # Not `==` on the text: a write or a reload of the same text replaces the value a change in place was made to.
+  def self.hold(serialized, held)
+    return held if held && held.from.equal?(serialized)
+    Held.new(serialized, load(serialized))
+  end
+
+  # The stored text a save writes. Each is the type's `changed_in_place?`: a json column compares the decoded value
+  # (a row's own spelling of the same JSON is no change), `serialize` compares the dump.
+  def self.settle(serialized, held)
+    return serialized unless held && held.from.equal?(serialized)
+    return serialized if load(serialized) == held.value
+    held.from = dump(held.value)
+  end
+
+  def self.settle_serialized(serialized, held)
+    return serialized unless held && held.from.equal?(serialized)
+    return serialized if held.value.nil? || dump(held.value) == serialized
+    held.from = dump(held.value)
   end
 end

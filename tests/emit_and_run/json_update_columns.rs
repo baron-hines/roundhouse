@@ -2,8 +2,7 @@
 //! the written value becomes the original, so the record is not
 //! `changed?` and a later `update!` doesn't write it again;
 //! `clear_attribute_changes` forgets an in-place change the same way, as
-//! Rails' `forget_change` does. Ignored as a fork spec until the compiler
-//! does; the expected values are ActiveRecord 8.1.4's answers.
+//! Rails' `forget_change` does. The expected values are ActiveRecord 8.1.4's answers.
 
 use super::emit_and_run;
 
@@ -51,7 +50,6 @@ end
 const SCRIPT: &str = "Probe.run\nputs \"probe passed\"\n";
 
 #[test]
-#[ignore = "fork spec: attribute types"]
 fn update_columns_forgets_an_in_place_change() {
     let run = app().run_ruby(SCRIPT);
     run.assert_passes();
@@ -59,7 +57,6 @@ fn update_columns_forgets_an_in_place_change() {
 }
 
 #[test]
-#[ignore = "fork spec: attribute types"]
 fn update_columns_forgets_an_in_place_change_on_spinel() {
     let run = app().run_spinel_with_db(SCRIPT);
     run.assert_passes();
