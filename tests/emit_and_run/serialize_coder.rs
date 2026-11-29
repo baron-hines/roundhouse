@@ -1,0 +1,94 @@
+//! `serialize :col, coder: Coder, default: …` with a coder class of the app's or a gem's (solid_queue's
+//! `RecurringTask`, `serialize :arguments, coder: Arguments, default: []`): Rails reads the column through
+//! `Coder.load` (a NULL too, a new record's through `default:`), writes it through `Coder.dump`, a value the coder reads
+//! NULL as written NULL, and keeps a change made in place. It was dropped, so the column read its raw text.
+//! `WANT` is Rails 8.1.4's answer.
+
+use super::emit_and_run;
+
+const ARGS: &str = r#"class Args
+  def self.load(data)
+    data.nil? ? [] : JSON.parse(data)
+  end
+
+  def self.dump(data)
+    JSON.generate(Array(data))
+  end
+end
+"#;
+
+const TASK: &str = r#"class Task < ApplicationRecord
+  serialize :arguments, coder: Args, default: []
+end
+"#;
+
+const SEEDED: &str = r#"class Seeded < ApplicationRecord
+  self.table_name = "tasks"
+  serialize :arguments, coder: Args, default: [9]
+end
+"#;
+
+const APPLICATION_RECORD: &str = "class ApplicationRecord < ActiveRecord::Base\n  self.abstract_class = true\nend\n";
+
+const SCHEMA: &str = r#"ActiveRecord::Schema.define do
+  create_table "tasks", force: :cascade do |t|
+    t.text "arguments"
+    t.string "name"
+  end
+end
+"#;
+
+const SCRIPT: &str = r#"def raw(id)
+  ActiveRecord::Base.connection.select_value("select arguments from tasks where id = #{id}")
+end
+got = []
+t = Task.new(name: "a")
+got << t.arguments
+t.save!
+got << raw(t.id)
+t2 = Task.create!(name: "b", arguments: [1, "x"])
+got << raw(t2.id)
+got << Task.find(t2.id).arguments
+r = Task.find(t2.id)
+r.arguments << 2
+r.save!
+got << Task.find(t2.id).arguments
+n = Task.new(name: "n", arguments: nil)
+got << n.arguments
+n.save!
+got << raw(n.id)
+e = Seeded.new(name: "e")
+got << e.arguments
+e.save!
+got << raw(e.id)
+got << Seeded.find(n.id).arguments
+"#;
+
+const WANT: &str = r#"[[], nil, "[1,\"x\"]", [1, "x"], [1, "x", 2], [], nil, [9], "[9]", []]"#;
+
+fn app() -> emit_and_run::Overlay {
+    emit_and_run::empty_app()
+        .write("app/models/application_record.rb", APPLICATION_RECORD)
+        .write("db/schema.rb", SCHEMA)
+        .write("app/models/args.rb", ARGS)
+        .write("app/models/task.rb", TASK)
+        .write("app/models/seeded.rb", SEEDED)
+}
+
+#[test]
+fn a_coder_class_serializes_its_column_as_rails_does() {
+    app().run_ruby(&format!("{SCRIPT}raise \"got: #{{got.inspect}}\" unless got.inspect == {WANT:?}\nputs \"serialize coder passed\"\n")).assert_passes();
+}
+
+#[test]
+#[ignore = "requires the Spinel toolchain"]
+fn a_coder_class_serializes_its_column_as_rails_does_on_spinel() {
+    app().run_spinel_with_db(&format!("{SCRIPT}raise \"got: #{{got.inspect}}\" unless got.inspect == {WANT:?}\nputs \"serialize coder passed\"\n")).assert_passes();
+}
+
+/// A target without the Ruby family's runtime refuses the declaration rather than read the column's stored text.
+#[test]
+fn a_strict_target_refuses_a_coder_class() {
+    let (_tree, errors) = app().emit(roundhouse::project::BuildTarget::Typescript);
+    assert!(errors.iter().any(|e| e.contains("through a coder class")), "{errors:?}");
+}

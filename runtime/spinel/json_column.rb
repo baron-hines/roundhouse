@@ -64,4 +64,28 @@ module RoundhouseJsonColumn
     return serialized if held.value.nil? || dump(held.value) == serialized
     held.from = dump(held.value)
   end
+
+  # `serialize :col, coder: Coder`: Rails' ColumnSerializer over the app's coder. A NULL reads `Coder.load(nil)` (a new
+  # record's, the declaration's `default:`), and a value the coder reads NULL as is written NULL, so `[]` over an
+  # Array coder is NULL as in Rails.
+  def self.load_coded(coder, serialized)
+    coder.load(serialized)
+  end
+
+  def self.dump_coded(coder, value)
+    return nil if value.nil? || value == coder.load(nil)
+    coder.dump(value)
+  end
+
+  def self.hold_coded(coder, serialized, held, fresh, default, has_default)
+    return held if held && held.from.equal?(serialized)
+    Held.new(serialized, fresh && has_default && serialized.nil? ? default : coder.load(serialized))
+  end
+
+  def self.settle_coded(coder, serialized, held)
+    return serialized unless held && held.from.equal?(serialized)
+    dumped = dump_coded(coder, held.value)
+    return serialized if dumped == serialized
+    held.from = dumped
+  end
 end

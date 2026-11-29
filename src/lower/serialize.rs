@@ -7,7 +7,8 @@
 //!
 //! Claimed spellings: `coder: JSON`, positional `JSON`, and toplevel
 //! `::JSON` (Const path `["", "JSON"]`). Bare YAML `serialize :prefs`,
-//! custom coders, and Array/Hash positional classes stay unclaimed.
+//! Array/Hash positional classes stay unclaimed. A custom coder class (`coder: Arguments`) is
+//! [`coded_serialize_decls`]'s, through the same held value with the class's `load` and `dump`.
 
 use crate::det::HashSet;
 
@@ -24,6 +25,72 @@ pub struct SerializeDecl {
     /// `store :col, coder: JSON`: Rails' `IndifferentCoder` over the JSON coder, a Hash read by a String or a
     /// Symbol, `{}` for nil.
     pub store: bool,
+}
+
+/// `serialize :col, coder: Coder` (with `default:` or not), a coder class of the program's or a gem's: the column's
+/// text read through `Coder.load` and written through `Coder.dump`, as Rails' `ColumnSerializer` does. Not JSON (that
+/// is [`serialize_decls`]'s), YAML (no YAML coder here) or a coder written any other way.
+#[derive(Clone, Debug)]
+pub struct CodedSerializeDecl {
+    pub span: Span,
+    pub column: Symbol,
+    pub coder: Vec<Symbol>,
+    pub default: Option<crate::expr::Expr>,
+}
+
+pub fn coded_serialize_decls(model: &Model) -> Vec<CodedSerializeDecl> {
+    let json_shadowed = model.lexical_json_shadow || body_defines_json_const(&model.body, model.name.0.as_str());
+    let mut out = Vec::new();
+    for item in &model.body {
+        let ModelBodyItem::Unknown { expr, .. } = item else { continue };
+        let ExprNode::Send { recv: None, method, args, block: None, .. } = &*expr.node else { continue };
+        if method.as_str() != "serialize" {
+            continue;
+        }
+        let (Some(column), [options]) = (args.first().and_then(sym_lit), &args[1..]) else { continue };
+        let ExprNode::Hash { entries, .. } = &*options.node else { continue };
+        let mut coder = None;
+        let mut default = None;
+        let mut other = false;
+        for (key, value) in entries {
+            match &*key.node {
+                ExprNode::Lit { value: Literal::Sym { value: k } } if k.as_str() == "coder" => match &*value.node {
+                    ExprNode::Const { path } if !is_json_const(value, json_shadowed) => coder = Some(path.clone()),
+                    _ => other = true,
+                },
+                ExprNode::Lit { value: Literal::Sym { value: k } } if k.as_str() == "default" => default = Some(value.clone()),
+                _ => other = true,
+            }
+        }
+        let Some(coder) = coder.filter(|_| !other) else { continue };
+        if matches!(coder.last().map(|s| s.as_str()), Some("JSON" | "YAML" | "Psych")) {
+            continue;
+        }
+        out.push(CodedSerializeDecl { span: expr.span, column, coder, default });
+    }
+    out
+}
+
+/// A coded `serialize` on a target whose runtime has no `RoundhouseJsonColumn` (every one but the ruby family): the
+/// column would read its stored text, so each declaration is an error there.
+pub(crate) fn refuse_coded(app: &crate::App, target: &str) -> Vec<crate::diagnostic::Diagnostic> {
+    app.models
+        .iter()
+        .flat_map(|model| {
+            coded_serialize_decls(model).into_iter().map(move |decl| {
+                crate::diagnostic::Diagnostic::unsupported(
+                    decl.span,
+                    Some(Symbol::from(target)),
+                    "serialize",
+                    format!(
+                        "`serialize :{}` through a coder class in the body of `{}` is read and written through the coder only on the Ruby family",
+                        decl.column.as_str(),
+                        model.name.0.as_str()
+                    ),
+                )
+            })
+        })
+        .collect()
 }
 
 /// Every claimed JSON `serialize` in a model body.

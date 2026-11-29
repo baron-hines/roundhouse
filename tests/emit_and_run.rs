@@ -23360,3 +23360,5 @@ fn only_kernel_s_require_of_a_built_name_is_reported_on_spinel() {
 mod url_class_side_options;
 #[path = "emit_and_run/validate_blocks.rs"]
 mod validate_blocks;
+#[path = "emit_and_run/serialize_coder.rs"]
+mod serialize_coder;
