@@ -28,6 +28,18 @@ const SEEDED: &str = r#"class Seeded < ApplicationRecord
 end
 "#;
 
+const COUNTED: &str = r#"class Counted < ApplicationRecord
+  self.table_name = "tasks"
+  serialize :arguments, coder: Args, default: 9
+end
+"#;
+
+const LAZY: &str = r#"class Lazy < ApplicationRecord
+  self.table_name = "tasks"
+  serialize :arguments, coder: Args, default: -> { [7] }
+end
+"#;
+
 const APPLICATION_RECORD: &str = "class ApplicationRecord < ActiveRecord::Base\n  self.abstract_class = true\nend\n";
 
 const SCHEMA: &str = r#"ActiveRecord::Schema.define do
@@ -62,9 +74,18 @@ got << e.arguments
 e.save!
 got << raw(e.id)
 got << Seeded.find(n.id).arguments
+g = Seeded.new(name: "g")
+g.save!
+got << raw(g.id)
+h = Seeded.new(name: "h", arguments: nil)
+got << h.arguments
+h.save!
+got << raw(h.id)
+got << Counted.new.arguments
+got << Lazy.new.arguments
 "#;
 
-const WANT: &str = r#"[[], nil, "[1,\"x\"]", [1, "x"], [1, "x", 2], [], nil, [9], "[9]", []]"#;
+const WANT: &str = r#"[[], nil, "[1,\"x\"]", [1, "x"], [1, "x", 2], [], nil, [9], "[9]", [], "[9]", [], nil, [9], [7]]"#;
 
 fn app() -> emit_and_run::Overlay {
     emit_and_run::empty_app()
@@ -73,6 +94,8 @@ fn app() -> emit_and_run::Overlay {
         .write("app/models/args.rb", ARGS)
         .write("app/models/task.rb", TASK)
         .write("app/models/seeded.rb", SEEDED)
+        .write("app/models/counted.rb", COUNTED)
+        .write("app/models/lazy.rb", LAZY)
 }
 
 #[test]
@@ -91,4 +114,15 @@ fn a_coder_class_serializes_its_column_as_rails_does_on_spinel() {
 fn a_strict_target_refuses_a_coder_class() {
     let (_tree, errors) = app().emit(roundhouse::project::BuildTarget::Typescript);
     assert!(errors.iter().any(|e| e.contains("through a coder class")), "{errors:?}");
+}
+
+/// A `serialize` with no column stays the reported gap rather than stopping the build.
+#[test]
+fn a_bare_serialize_stays_reported() {
+    let errors = emit_and_run::empty_app()
+        .write("app/models/application_record.rb", APPLICATION_RECORD)
+        .write("db/schema.rb", SCHEMA)
+        .write("app/models/task.rb", "class Task < ApplicationRecord\n  serialize\nend\n")
+        .check_errors();
+    assert!(errors.iter().any(|e| e.contains("serialize")), "{errors:?}");
 }

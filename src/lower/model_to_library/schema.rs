@@ -3239,6 +3239,13 @@ fn synth_initialize(
             continue;
         }
 
+        // A coded `serialize` column: only a supplied value reaches its writer, which notes it assigned; one not
+        // given keeps the NULL its reads and save answer with the declaration's `default:`.
+        if column.is_coded() {
+            stmts.push(given_value_assign(col, &attrs, lookup.clone()));
+            continue;
+        }
+
         if column.is_temporal() {
             // The Ruby-family runtime calls the typed raw writer before
             // normalizing a supplied Date/Time below. Seed only its stored

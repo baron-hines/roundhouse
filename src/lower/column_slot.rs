@@ -120,6 +120,11 @@ impl<'a> ColumnSlot<'a> {
         matches!(self.codec, Some(Codec::Temporal { .. }))
     }
 
+    /// A `serialize` column through a coder class ([`super::serialize::coded_serialize_decls`]).
+    pub fn is_coded(&self) -> bool {
+        self.coded.is_some()
+    }
+
     pub fn is_json(&self) -> bool {
         matches!(self.codec, Some(Codec::Json))
     }
@@ -222,7 +227,13 @@ impl<'a> ColumnSlot<'a> {
         }
         let slot_ty = super::model_to_library::ty_of_column_slot(self.col);
         if let Some(coded) = &self.coded {
-            return Some(json_column(value.span, "dump_coded", vec![coder_ref(coded), value], slot_ty));
+            // (noted as assigned: a new record given a value, nil too, no longer reads or writes its `default:`)
+            let mark = with_ty(
+                Expr::new(Span::synthetic(), ExprNode::Assign { target: LValue::Ivar { name: assigned_name(self.col) }, value: with_ty(Expr::new(Span::synthetic(), ExprNode::Lit { value: crate::expr::Literal::Bool { value: true } }), Ty::Bool) }),
+                Ty::Bool,
+            );
+            let dump = json_column(value.span, "dump_coded", vec![coder_ref(coded), value], slot_ty.clone());
+            return Some(with_ty(Expr::new(Span::synthetic(), ExprNode::Seq { exprs: vec![mark, dump] }), slot_ty));
         }
         let dump = if self.store { "dump_store" } else { "dump" };
         Some(json_column(value.span, dump, vec![value], slot_ty))
@@ -276,16 +287,10 @@ impl<'a> ColumnSlot<'a> {
     /// answers the object an earlier one did while the stored text stays the one it was decoded from.
     fn json_load(&self) -> Expr {
         let held = match &self.coded {
-            // (a new record's read of its NULL is the declaration's `default:`, a loaded one's the coder's own)
             Some(coded) => {
-                let fresh = with_ty(
-                    Expr::new(Span::synthetic(), ExprNode::Send { recv: None, method: Symbol::from("new_record?"), args: Vec::new(), block: None, parenthesized: false }),
-                    Ty::Bool,
-                );
-                let lit = |value: crate::expr::Literal, ty: Ty| with_ty(Expr::new(Span::synthetic(), ExprNode::Lit { value }), ty);
-                let default = coded.default.clone().unwrap_or_else(|| lit(crate::expr::Literal::Nil, Ty::Nil));
-                let has_default = lit(crate::expr::Literal::Bool { value: coded.default.is_some() }, Ty::Bool);
-                json_column(Span::synthetic(), "hold_coded", vec![coder_ref(coded), self.stored(), self.held(), fresh, default, has_default], held_ty())
+                let mut args = vec![coder_ref(coded), self.stored(), self.held()];
+                args.extend(coded_default_args(coded, self.col));
+                json_column(Span::synthetic(), "hold_coded", args, held_ty())
             }
             None => {
                 let hold = if self.store { "hold_store" } else { "hold" };
@@ -322,7 +327,9 @@ impl<'a> ColumnSlot<'a> {
         }
         if let Some(coded) = &self.coded {
             let slot_ty = super::model_to_library::ty_of_column_slot(self.col);
-            let settled = json_column(Span::synthetic(), "settle_coded", vec![coder_ref(coded), self.stored(), self.held()], slot_ty.clone());
+            let mut args = vec![coder_ref(coded), self.stored(), self.held()];
+            args.extend(coded_default_args(coded, self.col));
+            let settled = json_column(Span::synthetic(), "settle_coded", args, slot_ty.clone());
             return Some(with_ty(
                 Expr::new(Span::synthetic(), ExprNode::Assign { target: LValue::Ivar { name: self.storage_name() }, value: settled }),
                 slot_ty,
@@ -342,6 +349,11 @@ impl<'a> ColumnSlot<'a> {
             slot_ty,
         ))
     }
+}
+
+/// Set by a coded column's writer: a new record given a value no longer takes its `default:`.
+fn assigned_name(col: &Column) -> Symbol {
+    Symbol::from(format!("__{}_assigned", col.name.as_str()))
 }
 
 /// Not an attribute of the record's: a name no column or method takes.
@@ -469,6 +481,36 @@ fn active_support(span: Span, method: &str, args: Vec<Expr>, ty: Ty) -> Expr {
         ),
         ty,
     )
+}
+
+/// `new_record? && !@__<col>_assigned, <default>, <has default>`: a new record's NULL, unless something was assigned,
+/// is the declaration's `default:` (a Proc's, called),
+/// which the runtime casts through the coder; a loaded record's is the coder's own.
+fn coded_default_args(coded: &super::serialize::CodedSerializeDecl, col: &Column) -> Vec<Expr> {
+    let new_record = with_ty(
+        Expr::new(Span::synthetic(), ExprNode::Send { recv: None, method: Symbol::from("new_record?"), args: Vec::new(), block: None, parenthesized: false }),
+        Ty::Bool,
+    );
+    let assigned = with_ty(Expr::new(Span::synthetic(), ExprNode::Ivar { name: assigned_name(col) }), Ty::Union { variants: vec![Ty::Bool, Ty::Nil].into() });
+    let unassigned = with_ty(
+        Expr::new(Span::synthetic(), ExprNode::Send { recv: Some(assigned), method: Symbol::from("!"), args: Vec::new(), block: None, parenthesized: false }),
+        Ty::Bool,
+    );
+    let fresh = with_ty(
+        Expr::new(Span::synthetic(), ExprNode::BoolOp { op: crate::expr::BoolOpKind::And, surface: Default::default(), left: new_record, right: unassigned }),
+        Ty::Bool,
+    );
+    let lit = |value: crate::expr::Literal, ty: Ty| with_ty(Expr::new(Span::synthetic(), ExprNode::Lit { value }), ty);
+    let default = match coded.default.clone() {
+        Some(d) if matches!(&*d.node, ExprNode::Lambda { .. }) => with_ty(
+            Expr::new(Span::synthetic(), ExprNode::Send { recv: Some(d), method: Symbol::from("call"), args: Vec::new(), block: None, parenthesized: false }),
+            Ty::Untyped,
+        ),
+        Some(d) => d,
+        None => lit(crate::expr::Literal::Nil, Ty::Nil),
+    };
+    let has_default = lit(crate::expr::Literal::Bool { value: coded.default.is_some() }, Ty::Bool);
+    vec![fresh, default, has_default]
 }
 
 /// The coder class a coded `serialize` names, as written.

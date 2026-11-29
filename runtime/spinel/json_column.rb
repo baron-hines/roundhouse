@@ -77,13 +77,18 @@ module RoundhouseJsonColumn
     coder.dump(value)
   end
 
+  # A new record's NULL holds the declaration's default cast as Rails casts it, through the coder's dump and load.
   def self.hold_coded(coder, serialized, held, fresh, default, has_default)
     return held if held && held.from.equal?(serialized)
-    Held.new(serialized, fresh && has_default && serialized.nil? ? default : coder.load(serialized))
+    Held.new(serialized, fresh && has_default && serialized.nil? ? coder.load(dump_coded(coder, default)) : coder.load(serialized))
   end
 
-  def self.settle_coded(coder, serialized, held)
-    return serialized unless held && held.from.equal?(serialized)
+  # Not only a held value's: a new record saved before a read writes its default, as Rails writes the attribute's.
+  def self.settle_coded(coder, serialized, held, fresh, default, has_default)
+    unless held && held.from.equal?(serialized)
+      return dump_coded(coder, default) if held.nil? && fresh && has_default && serialized.nil?
+      return serialized
+    end
     dumped = dump_coded(coder, held.value)
     return serialized if dumped == serialized
     held.from = dumped

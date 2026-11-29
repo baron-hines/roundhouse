@@ -9,7 +9,7 @@ module RoundhouseJsonColumn
   def self.load_coded: (untyped coder, String? serialized) -> untyped
   def self.dump_coded: (untyped coder, untyped value) -> String?
   def self.hold_coded: (untyped coder, String? serialized, Held? held, bool fresh, untyped default, bool has_default) -> Held
-  def self.settle_coded: (untyped coder, String? serialized, Held? held) -> String?
+  def self.settle_coded: (untyped coder, String? serialized, Held? held, bool fresh, untyped default, bool has_default) -> String?
 
   class Held
     attr_reader value: untyped

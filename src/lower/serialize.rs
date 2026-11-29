@@ -47,7 +47,8 @@ pub fn coded_serialize_decls(model: &Model) -> Vec<CodedSerializeDecl> {
         if method.as_str() != "serialize" {
             continue;
         }
-        let (Some(column), [options]) = (args.first().and_then(sym_lit), &args[1..]) else { continue };
+        let Some((first, rest)) = args.split_first() else { continue };
+        let (Some(column), [options]) = (sym_lit(first), rest) else { continue };
         let ExprNode::Hash { entries, .. } = &*options.node else { continue };
         let mut coder = None;
         let mut default = None;
