@@ -135,6 +135,7 @@ pub fn analyze_and_lower_for(app: &mut App, target: crate::build_target::BuildTa
         found
     } else {
         let mut found = crate::ingest::each_validator::refuse(app, target.as_str());
+        found.extend(crate::ingest::sitemap_config::refuse(app, target.as_str()));
         found.extend(crate::ingest::mailer_callbacks::refuse(app, target.as_str()));
         found.extend(crate::ingest::has_one_write::refuse(app, false));
         found

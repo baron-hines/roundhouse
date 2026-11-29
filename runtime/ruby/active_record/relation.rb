@@ -2309,12 +2309,13 @@ module ActiveRecord
       h
     end
 
-    # `find_each` — Rails batches; corpus sizes make one load the same
-    # answer. Loop duplicated from `each`: a nested `{ |x| yield x }`
-    # left `x` as TyVar under Bar A.
-    def find_each
+    # `find_each` — Rails batches in primary-key order, the scope's own
+    # order ignored (8.1 `batches.rb`, `order:` :asc or :desc); one load
+    # in that order walks the same rows. Loop duplicated from `each`: a
+    # nested `{ |x| yield x }` left `x` as TyVar under Bar A.
+    def find_each(order: :asc)
       return self unless block_given?
-      records = loaded_records
+      records = batch_ordered(order).loaded_records
       i = 0
       n = records.length
       while i < n
@@ -2324,14 +2325,33 @@ module ActiveRecord
       self
     end
 
-    # `find_in_batches` — Rails yields successive Arrays of rows.
-    # Corpus sizes make one load the same answer as find_each; yield
-    # the whole page as a single batch. Campfire's unread fanout /
-    # push paths call this on memberships.
-    def find_in_batches
-      records = loaded_records
-      yield records
+    # `find_in_batches` — Rails yields successive Arrays of `batch_size`
+    # rows in primary-key order, as `find_each` walks them. Campfire's
+    # unread fanout / push paths call this on memberships.
+    def find_in_batches(batch_size: 1000, order: :asc)
+      records = batch_ordered(order).loaded_records
+      i = 0
+      n = records.length
+      while i < n
+        batch = []
+        j = i
+        while j < n && j < i + batch_size
+          batch << records[j]
+          j += 1
+        end
+        yield batch
+        i = j
+      end
       self
+    end
+
+    # The relation Rails' batches walk: its rows by primary key, whatever order the scope gave (it logs that it
+    # ignores it), within the scope's limit.
+    def batch_ordered(order)
+      rel = spawn
+      rel.clear_ordering
+      rel.reordered!
+      rel.order_parts!([@model.primary_key.to_s + (order == :desc ? " DESC" : " ASC")])
     end
 
     # Not split into `of:`-row relations: one batch is the same answer at corpus sizes (as `find_in_batches`), so the block and the enumerator are this relation.

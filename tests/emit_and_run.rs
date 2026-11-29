@@ -23366,3 +23366,7 @@ mod enumerable_many;
 mod validate_blocks;
 #[path = "emit_and_run/nested_record_form.rs"]
 mod nested_record_form;
+#[path = "emit_and_run/sitemap_generator.rs"]
+mod sitemap_generator;
+#[path = "emit_and_run/batches_order.rs"]
+mod batches_order;

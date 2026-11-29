@@ -3122,6 +3122,14 @@ end
         }
     }
 
+    // `config/sitemap.rb`, which sitemap_generator evaluates as text: compiled into its Interpreter.
+    let sitemap_path = dir.join(super::sitemap_config::CONFIG);
+    if app.gem_lock.as_ref().is_some_and(|l| l.has("sitemap_generator")) && vfs.exists(&sitemap_path) {
+        if let Some(source) = read_to_string_or_ledger(vfs, &sitemap_path)? {
+            super::sitemap_config::ingest(&mut app, &source, &sitemap_path.display().to_string());
+        }
+    }
+
     // `config/importmap.rb` — tiny DSL of `pin` + `pin_all_from`
     // calls. Evaluated at ingest time to build an explicit
     // name→path list; `pin_all_from` expands by walking the
