@@ -24,7 +24,13 @@ use crate::gems::GemFate;
 use crate::vfs::Vfs;
 
 pub(super) fn candidates<V: Vfs + ?Sized>(app: &App, vfs: &V, dir: &Path) -> Vec<String> {
-    let Some(lock) = app.gem_lock.as_ref() else { return Vec::new() };
+    candidates_with_extensions(app, vfs, dir).0
+}
+
+/// [`candidates`], and the gems the same search finds with a C extension that Spinel's C extension layer can build
+/// as they are installed (`c_extension_package`).
+pub(super) fn candidates_with_extensions<V: Vfs + ?Sized>(app: &App, vfs: &V, dir: &Path) -> (Vec<String>, Vec<String>) {
+    let Some(lock) = app.gem_lock.as_ref() else { return Default::default() };
     let roots = crate::i18n::gems::gem_roots(vfs, dir);
     let own: HashSet<&str> = app
         .models
@@ -41,6 +47,7 @@ pub(super) fn candidates<V: Vfs + ?Sized>(app: &App, vfs: &V, dir: &Path) -> Vec
     let mounted = mounted_gems(app, lock);
     let sourced: Vec<&str> = lock.source.iter().map(String::as_str).chain(mounted.iter().map(String::as_str)).collect();
     let mut out: BTreeSet<String> = BTreeSet::new();
+    let mut extensions: BTreeSet<String> = BTreeSet::new();
     // Whether a gem's `lib/` declares a constant, per gem and path: asked only for a name the app declares too.
     let mut declared: crate::det::HashMap<(String, String), bool> = Default::default();
     let mut consider = |path: &str, from_gem: bool, required: bool| {
@@ -75,8 +82,12 @@ pub(super) fn candidates<V: Vfs + ?Sized>(app: &App, vfs: &V, dir: &Path) -> Vec
         }
         let Some(version) = lock.version_of(gem) else { return };
         let Some(installed) = crate::i18n::gems::installed_gem(vfs, &roots, gem, version) else { return };
-        // Not a gem with a native extension: its Ruby calls into C the Spinel tree cannot build.
+        // Not compiled from source: its Ruby calls into C, so the tree carries the gem as it is installed, or not at all.
         if vfs.is_dir(&installed.join("ext")) {
+            let free = lock.spec_deps.get(*gem).is_none_or(|deps| deps.is_empty());
+            if free && !required && c_extension_package(vfs, &installed) {
+                extensions.insert(gem.to_string());
+            }
             return;
         }
         let lib = installed.join("lib");
@@ -201,7 +212,41 @@ pub(super) fn candidates<V: Vfs + ?Sized>(app: &App, vfs: &V, dir: &Path) -> Vec
         }
     }
     out.extend(extenders);
-    out.into_iter().collect()
+    (out.into_iter().collect(), extensions.into_iter().collect())
+}
+
+/// Whether an installed gem is one Spinel's C extension layer builds from its `ext/` (an `extconf.rb` over C sources)
+/// with its Ruby under `lib/`. Not a C++, Rust or assembly one: the layer compiles C against its own `ruby.h`. A JRuby
+/// half beside the C (ed25519's `ext/ed25519_jruby`) has no `extconf.rb`, and spin builds only what one names.
+fn c_extension_package<V: Vfs + ?Sized>(vfs: &V, installed: &Path) -> bool {
+    let mut extconf = false;
+    let mut dirs = vec![installed.join("ext")];
+    let mut walked = 0;
+    while let Some(dir) = dirs.pop() {
+        walked += 1;
+        if walked > 256 {
+            return false;
+        }
+        let Ok(entries) = vfs.read_dir(&dir) else { continue };
+        for entry in entries {
+            if vfs.is_symlink(&entry) {
+                continue;
+            }
+            if vfs.is_dir(&entry) {
+                dirs.push(entry);
+                continue;
+            }
+            let name = entry.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if name == "extconf.rb" {
+                extconf = true;
+            }
+            let ext = entry.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if name == "Cargo.toml" || matches!(ext, "cc" | "cpp" | "cxx" | "C" | "rs" | "S" | "s" | "asm" | "m") {
+                return false;
+            }
+        }
+    }
+    extconf && vfs.is_dir(&installed.join("lib"))
 }
 
 /// Whether a `.rb` file under `lib` (a gem's) declares `path` as a class or

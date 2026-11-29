@@ -47,6 +47,7 @@ mod multi_json;
 mod oj;
 pub(crate) mod source_gems;
 mod auto_source_gems;
+mod extension_gem_surface;
 mod aliased_includes;
 mod forwardable;
 mod railtie_middleware;

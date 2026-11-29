@@ -3444,6 +3444,7 @@ fn report_spinel_unknown_gem_constants(app: &App, target: BuildTarget) {
         .unknown()
         .filter(|gem| !lock.is_from_git(&gem.name) && !app.extensions.is_rails_dependent(&gem.name))
         .filter(|gem| !carried.contains(&crate::gems::namespace_of(&gem.name)))
+        .filter(|gem| !app.extension_gems.contains(&gem.name))
         .map(|gem| gem.name.as_str())
         .collect();
     if unknown.is_empty() {
@@ -12439,6 +12440,7 @@ fn spinel_files(app: &App, fixture: &Path, param_binds: bool) -> Result<(Vec<(St
     // A PATH gem's own data, beside its compiled code.
     carry_path_gem_data(fixture, &mut files)?;
     carry_source_gem_data(app, fixture, &mut files)?;
+    carry_extension_gems(app, fixture, &mut files)?;
     // `test/fixtures/files` — `file_fixture_path`, which `file_fixture`,
     // `fixture_file_upload` and an `ActiveStorage::FixtureSet.blob`
     // fixture row read. The same blind spot again: the binary files
@@ -15631,6 +15633,19 @@ fn spin_shape(files: Vec<(String, String)>) -> Result<Vec<(String, String)>, Str
              pg = { git = \"https://github.com/roundhouse-rb/spinel-pg\", ref = \"v0.2.0\" }\n",
         );
     }
+    let extension_packages: Vec<String> = files
+        .iter()
+        .filter_map(|(p, _)| p.strip_prefix(&format!("{EXTENSION_GEM_DIR}/"))?.strip_suffix("/spin.toml").filter(|n| !n.contains('/')).map(str::to_string))
+        .collect();
+    if !extension_packages.is_empty() {
+        if !manifest.lines().any(|l| l.trim() == "[dependencies]") {
+            manifest.push_str("\n[dependencies]\n");
+        }
+        manifest.push_str("# Gems with a C extension, carried as installed: spin builds each `ext/` through Spinel's C extension layer.\n");
+        for name in &extension_packages {
+            manifest.push_str(&format!("{name} = {{ path = \"{EXTENSION_GEM_DIR}/{name}\" }}\n"));
+        }
+    }
     files.push(("spin.toml".to_string(), manifest));
     // Not the tag alone: spinel-webauthn is outside roundhouse-rb, so its commit is pinned where spin can pin
     // one (spin.lock; the manifest's `ref` takes a tag, never a SHA) and spin checks the fetch against it.
@@ -15767,7 +15782,7 @@ fn spin_shape(files: Vec<(String, String)>) -> Result<Vec<(String, String)>, Str
             for (from, to) in dep_patches {
                 makefile.1 = makefile.1.replacen(from, to, 1);
             }
-        } else if needs_bcrypt || needs_vips || needs_rqrcode || needs_nokogiri || needs_webauthn || needs_commonmarker || needs_redis {
+        } else if needs_bcrypt || needs_vips || needs_rqrcode || needs_nokogiri || needs_webauthn || needs_commonmarker || needs_redis || !extension_packages.is_empty() {
             return Err(
                 "spin_shape: Makefile dep-patch anchors not found (scaffold \
                  Makefile changed?) and this tree carries a package"
@@ -16135,6 +16150,62 @@ fn carry_source_gem_data(app: &App, fixture: &Path, out: &mut Vec<(String, Strin
             !linked && !rel.ends_with(".rb") && !rel.ends_with(".rbs") && !secret(file)
         });
         out.extend(found);
+    }
+    Ok(())
+}
+
+/// Where an extension gem's spin package sits in the Spinel tree.
+const EXTENSION_GEM_DIR: &str = "vendor/cext";
+
+/// Each gem with a C extension the app needs (`App::extension_gems`), as a spin path package at
+/// `vendor/cext/<gem>/`: its `lib/` at the package root, where its `require`s resolve, and its `ext/` beside it,
+/// which spin builds through Spinel's C extension layer. Each emitted file naming one of its constants requires it,
+/// as Bundler requires the gem.
+// Not the gem's built `.so`/`.bundle`, nor `ext/`'s Makefile or objects: those are CRuby's build, not sources.
+fn carry_extension_gems(app: &App, fixture: &Path, out: &mut Vec<(String, String)>) -> Result<(), String> {
+    if app.extension_gems.is_empty() {
+        return Ok(());
+    }
+    let Some(lock) = app.gem_lock.as_ref() else { return Ok(()) };
+    let vfs = crate::vfs::FsVfs;
+    let roots = crate::i18n::gems::gem_roots(&vfs, fixture);
+    let built = |rel: &str| {
+        let file = rel.rsplit('/').next().unwrap_or(rel);
+        file == "Makefile" || file == "mkmf.log" || [".o", ".so", ".bundle", ".dll", ".dylib"].iter().any(|ext| file.ends_with(ext))
+    };
+    for name in &app.extension_gems {
+        let Some(version) = lock.version_of(name) else { continue };
+        let Some(installed) = crate::i18n::gems::installed_gem_locked(&vfs, &roots, lock, name, version) else { continue };
+        let root = format!("{EXTENSION_GEM_DIR}/{name}/");
+        let mut found = Vec::new();
+        walk_dir_into_skipping(&installed.join("lib"), &root, &[], &mut found)?;
+        walk_dir_into_skipping(&installed.join("ext"), &format!("{root}ext/"), &[], &mut found)?;
+        found.retain(|(rel, _)| !built(rel));
+        out.extend(found);
+        out.push((format!("{root}spin.toml"), format!("[package]\nname = {name:?}\nversion = {version:?}\n")));
+        let features: Vec<String> = match lock.gemfile_requires.get(name).filter(|f| !f.is_empty()) {
+            Some(features) => features.iter().map(|f| f.trim_end_matches(".rb").to_string()).collect(),
+            None => [name.clone(), name.replace('-', "/")]
+                .into_iter()
+                .find(|f| installed.join("lib").join(format!("{f}.rb")).is_file())
+                .into_iter()
+                .collect(),
+        };
+        let namespaces: Vec<String> = match app.gem_boundary.namespaces.get(name) {
+            Some(owned) => owned.iter().cloned().collect(),
+            None => vec![crate::gems::namespace_of(name)],
+        };
+        for (path, content) in out.iter_mut() {
+            if !path.ends_with(".rb") || path.starts_with(EXTENSION_GEM_DIR) || !namespaces.iter().any(|ns| names_constant(content, ns)) {
+                continue;
+            }
+            for feature in &features {
+                let line = format!("require {feature:?}");
+                if !requires_feature(content, &line) {
+                    insert_require_line(content, &line);
+                }
+            }
+        }
     }
     Ok(())
 }
