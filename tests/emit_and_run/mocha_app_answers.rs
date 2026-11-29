@@ -230,6 +230,28 @@ end
         .assert_passes();
 }
 
+// `FooBar` and `Foo::Bar` read the same stem, `FOO_BAR`: each method keeps its own slot, so each answers its own stub.
+#[test]
+fn classes_whose_names_differ_only_in_a_namespace_keep_their_own_slots() {
+    let test = r#"require "test_helper"
+
+class StemTest < ActiveSupport::TestCase
+  test "each class answers its own stub" do
+    FooBar.stubs(:current).returns("one")
+    Foo::Bar.stubs(:current).returns("two")
+    assert_equal "one", FooBar.current
+    assert_equal "two", Foo::Bar.current
+  end
+end
+"#;
+    emit_and_run::real_blog()
+        .write("app/models/foo_bar.rb", "class FooBar\n  def self.current\n    \"real\"\n  end\nend\n")
+        .write("app/models/foo/bar.rb", "module Foo\n  class Bar\n    def self.current\n      \"real\"\n    end\n  end\nend\n")
+        .write("test/models/stem_test.rb", test)
+        .run_test("test/models/stem_test.rb")
+        .assert_passes();
+}
+
 // Each of these must fail: an expectation met once instead of twice, a
 // call no stub admits, a stub that leaked into another object.
 #[test]

@@ -52,6 +52,9 @@ pub enum GemTy {
     /// resolve. (`.new` is already universal, so this is only for
     /// non-`new` constructors.)
     Instance(&'static str),
+    /// A method that yields an instance of the named class to its block and answers untyped: a gem's
+    /// `configure { |config| ... }`, so `config.<setting> =` is read against that class.
+    Yields(&'static str),
 }
 
 impl GemTy {
@@ -68,6 +71,12 @@ impl GemTy {
                 id: ClassId(Symbol::from(path)),
                 args: vec![].into(),
             },
+            GemTy::Yields(path) => Ty::Fn(Box::new(crate::ty::FnTy {
+                params: Vec::new().into(),
+                block: Some(std::sync::Arc::new(Ty::Class { id: ClassId(Symbol::from(path)), args: vec![].into() })),
+                ret: std::sync::Arc::new(Ty::Untyped),
+                effects: Default::default(),
+            })),
         }
     }
 }
@@ -645,7 +654,7 @@ pub const GEM_CATALOG: &[GemClass] = &[
         name: "WebAuthn",
         class_methods: &[
             ("generate_user_id", GemTy::Str),
-            ("configure", GemTy::Untyped),
+            ("configure", GemTy::Yields("WebAuthn::Configuration")),
             ("configuration", GemTy::Instance("WebAuthn::Configuration")),
         ],
         instance_methods: &[],
@@ -674,6 +683,19 @@ pub const GEM_CATALOG: &[GemClass] = &[
             ("verify_attestation_statement=", GemTy::Untyped),
             ("acceptable_attestation_types", GemTy::Untyped),
             ("acceptable_attestation_types=", GemTy::Untyped),
+            // The rest of the gem's settings (webauthn 3.x `Configuration`'s delegators): `configure`'s block reads
+            // them typed, so one left out here would be a check error on an app the real gem runs.
+            ("allowed_top_origins", GemTy::Untyped),
+            ("allowed_top_origins=", GemTy::Untyped),
+            ("verify_cross_origin", GemTy::Untyped),
+            ("verify_cross_origin=", GemTy::Untyped),
+            ("attestation_root_certificates_finders", GemTy::Untyped),
+            ("attestation_root_certificates_finders=", GemTy::Untyped),
+            ("encoder", GemTy::Untyped),
+            ("encoder=", GemTy::Untyped),
+            ("legacy_u2f_appid", GemTy::Untyped),
+            ("legacy_u2f_appid=", GemTy::Untyped),
+            ("relying_party", GemTy::Untyped),
         ],
     },
     GemClass {

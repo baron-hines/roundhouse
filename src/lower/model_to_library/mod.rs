@@ -1032,9 +1032,64 @@ pub(crate) fn encrypts_diagnostics(app: &crate::App) -> Vec<crate::diagnostic::D
         return out;
     }
     let mut seen = HashSet::default();
+    let resolver = app.const_resolver.for_sources(&app.sources);
+    let methods = crate::analyze::SourceMethodIndex::new(app);
+    // A module defined more than once may gain or lose its class methods
+    // after the model's include, so it admits nothing.
+    let mut openings = HashMap::<Box<str>, usize>::default();
+    for (name, _) in resolver.class_bodies() {
+        *openings.entry(name).or_default() += 1;
+    }
     for model in &app.models {
+        let refuse = |span: crate::span::Span| crate::diagnostic::Diagnostic::unsupported(
+            span, None, "encrypts",
+            format!(
+                "`encrypts` in the body of `{}` is not modelled, so its effect would be dropped from the output",
+                model.name.0.as_str()
+            ),
+        );
+        // The app's own `encrypts` admits a statement only where Ruby has
+        // already defined it: the parent's, or a `def self.encrypts` or an
+        // `include` of the concern that defines it earlier in the same file.
+        // Another file's opening may load before or after it. A concern's own
+        // dependencies are not followed: `extend ActiveSupport::Concern` run
+        // again, or another opening, can change them.
+        let spliced = app.concern_spliced_class_methods.get(&model.name);
+        let parent_defines = model.parent.as_ref().is_some_and(|p| methods.class_method(p, "encrypts"));
+        let app_defined = |at: crate::span::Span| {
+            let before = |span: crate::span::Span| span.file == at.file && span.start < at.start;
+            let includes = |owner: &crate::ident::ClassId| model.body.iter().any(|item| matches!(item,
+                crate::dialect::ModelBodyItem::Unknown { expr, .. } if before(expr.span)
+                    && matches!(&*expr.node, ExprNode::Send { recv: None, method, args, .. } if method.as_str() == "include"
+                        && args.iter().any(|a| matches!(&*a.node, ExprNode::Const { path } if resolver.namespace(a.span, path) == Some(owner))))));
+            parent_defines
+                || model.methods().any(|m| m.receiver == crate::dialect::MethodReceiver::Class
+                    && m.name.as_str() == "encrypts"
+                    && !spliced.is_some_and(|names| names.contains_key(&m.name))
+                    && before(m.name_span))
+                || spliced
+                    .and_then(|names| names.get(&crate::ident::Symbol::from("encrypts")))
+                    .is_some_and(|owner| openings.get(owner.0.as_str()).is_none_or(|&n| n == 1) && includes(owner))
+        };
         for item in &model.body {
             let crate::dialect::ModelBodyItem::Unknown { expr, .. } = item else { continue };
+            // A body-level `if`, `unless` or `case` runs its condition and a
+            // branch as the class loads, so `encrypts` there declares encryption too.
+            if matches!(&*expr.node, ExprNode::If { .. } | ExprNode::Case { .. } | ExprNode::CaseMatch { .. })
+                && expr.decisions & (crate::expr::REPLAYED_CLASS_BODY | crate::expr::INHERITED_VISIBILITY) == 0
+                && expr.diagnostic().is_none()
+                && !app_defined(expr.span)
+            {
+                let on_model = |recv: &crate::expr::Expr| match &*recv.node {
+                    ExprNode::SelfRef => true,
+                    ExprNode::Const { path } => resolver.namespace(recv.span, path) == Some(&model.name),
+                    _ => false,
+                };
+                let mut calls = Vec::new();
+                conditional_encrypts(expr, &on_model, &mut calls);
+                out.extend(calls.into_iter().filter(|span| seen.insert(*span)).map(&refuse));
+                continue;
+            }
             let ExprNode::Send { recv: None, method, .. } = &*expr.node else { continue };
             if method.as_str() != "encrypts"
                 || expr.decisions & (crate::expr::REPLAYED_CLASS_BODY | crate::expr::INHERITED_VISIBILITY) != 0
@@ -1042,16 +1097,29 @@ pub(crate) fn encrypts_diagnostics(app: &crate::App) -> Vec<crate::diagnostic::D
             {
                 continue;
             }
-            out.push(crate::diagnostic::Diagnostic::unsupported(
-                expr.span, None, "encrypts",
-                format!(
-                    "`encrypts` in the body of `{}` is not modelled, so its effect would be dropped from the output",
-                    model.name.0.as_str()
-                ),
-            ));
+            out.push(refuse(expr.span));
         }
     }
     out
+}
+
+/// The `encrypts` calls on the model that a conditional makes as the class
+/// loads: in its condition, scrutinee, `when` values, guards and branches,
+/// directly or nested. A block or lambda body runs later, if at all.
+fn conditional_encrypts(
+    expr: &crate::expr::Expr,
+    on_model: &dyn Fn(&crate::expr::Expr) -> bool,
+    out: &mut Vec<crate::span::Span>,
+) {
+    match &*expr.node {
+        ExprNode::Lambda { .. } => {}
+        ExprNode::Send { recv, method, .. }
+            if method.as_str() == "encrypts" && recv.as_ref().is_none_or(|r| on_model(r)) =>
+        {
+            out.push(expr.span);
+        }
+        _ => expr.node.for_each_child(&mut |child| conditional_encrypts(child, on_model, out)),
+    }
 }
 
 /// A model-body block that runs `define_method`, `define_singleton_method`
