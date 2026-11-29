@@ -347,9 +347,7 @@ fn ground_index_with(expr: &mut Expr) -> bool {
         {
             let key = match params.first() {
                 Some(param) => param.clone(),
-                None => super::each_with_index::unused_local("__index_with_key", |name| {
-                    super::view_to_library::view_uses_bare_name(body, name) || super::rebinds_local(body, name)
-                }),
+                None => super::each_with_index::unused_local("__index_with_key", |name| super::uses_name(body, name)),
             };
             (lambda(vec![key.clone()], pair(key_read(&key), body.clone()), *block_style), None)
         }
@@ -1016,6 +1014,15 @@ mod tests {
         let called = Expr::new(Span::synthetic(), ExprNode::Send {
             recv: None, method: Symbol::from("__index_with_key"), args: Vec::new(), block: None, parenthesized: false,
         });
+        let pattern_bound = Expr::new(Span::synthetic(), ExprNode::MatchRequired {
+            value: int(1), pattern: crate::expr::MatchPattern::Bind { name: Symbol::from("__index_with_key") },
+        });
+        let queried = Expr::new(Span::synthetic(), ExprNode::Defined {
+            operand: Expr::new(Span::synthetic(), ExprNode::Send {
+                recv: Some(var("__index_with_key")), method: Symbol::from("even?"), args: Vec::new(), block: None,
+                parenthesized: false,
+            }),
+        });
         for (body, key) in [
             (int(0), "__index_with_key"),
             (var("__index_with_key"), "__index_with_key1"),
@@ -1023,6 +1030,8 @@ mod tests {
             (or_assigned, "__index_with_key1"),
             (multi_assigned, "__index_with_key1"),
             (called, "__index_with_key1"),
+            (pattern_bound, "__index_with_key1"),
+            (queried, "__index_with_key1"),
         ] {
             let block = Expr::new(Span::synthetic(), ExprNode::Lambda {
                 params: Vec::new(), rest_param: None, extra_params: Vec::new(), block_param: None,

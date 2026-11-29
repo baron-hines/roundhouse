@@ -2026,3 +2026,26 @@ pub(crate) fn rebinds_local(expr: &crate::expr::Expr, name: &str) -> bool {
     expr.node.for_each_child(&mut |c| found |= rebinds_local(c, name));
     found
 }
+
+/// Does `expr` use `name` in any way a new binding of it would change: a
+/// read, a receiverless call, an assignment, a parameter, a pattern or
+/// rescue binding, also inside a `defined?` operand?
+pub(crate) fn uses_name(expr: &crate::expr::Expr, name: &str) -> bool {
+    use crate::expr::ExprNode;
+    let here = match &*expr.node {
+        ExprNode::Var { name: n, .. } | ExprNode::Send { recv: None, method: n, .. } => n.as_str() == name,
+        ExprNode::Defined { operand } => uses_name(operand, name),
+        _ => false,
+    };
+    if here {
+        return true;
+    }
+    let mut bound = Vec::new();
+    crate::analyze::rebound_names(expr, &mut bound);
+    if bound.iter().any(|n| n.as_str() == name) {
+        return true;
+    }
+    let mut found = false;
+    expr.node.for_each_child(&mut |c| found |= uses_name(c, name));
+    found
+}

@@ -63,6 +63,17 @@ pub fn overlay() -> super::emit_and_run::Overlay {
     seen = %w[x].index_with { _, __index_with_key = "unused", "new"; "seen" }
     __index_with_key + " " + seen.to_a.flatten.join(",")
   end
+
+  def self.pattern_bound_outer
+    __index_with_key = "old"
+    seen = %w[x].index_with { "new" => __index_with_key; "seen" }
+    __index_with_key + " " + seen.to_a.flatten.join(",")
+  end
+
+  def self.queried_outer
+    __index_with_key = "old"
+    [1].index_with { defined?(__index_with_key.even?) }
+  end
 "#,
     )
 }
@@ -78,5 +89,7 @@ raise "frozen constant: #{Article.stages_seen.inspect}" unless Article.stages_se
 raise "captured locals: #{Article.captured_names.inspect}" unless Article.captured_names == { "x" => "leftright" }
 raise "multiple assignment to an outer local: #{Article.reassigned_outer.inspect}" unless Article.reassigned_outer == "new x,seen"
 raise "a method called like the key: #{Article.called_key.inspect}" unless Article.called_key == { "x" => "method" }
+raise "a pattern binding an outer local: #{Article.pattern_bound_outer.inspect}" unless Article.pattern_bound_outer == "new x,seen"
+raise "an outer local inside defined?: #{Article.queried_outer.inspect}" unless Article.queried_outer == { 1 => nil }
 puts "index_with contract passed"
 "#;
