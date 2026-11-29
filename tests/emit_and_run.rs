@@ -23029,12 +23029,20 @@ mod nested_validate_new_children;
 mod decimal_before_type_cast;
 #[path = "emit_and_run/declared_type_read_after_save.rs"]
 mod declared_type_read_after_save;
+#[path = "support/json_changed_in_place_app.rs"]
+mod json_changed_in_place_app;
 #[path = "emit_and_run/json_changed_in_place.rs"]
 mod json_changed_in_place;
+#[path = "support/json_update_columns_app.rs"]
+mod json_update_columns_app;
 #[path = "emit_and_run/json_update_columns.rs"]
 mod json_update_columns;
+#[path = "support/extension_gem_package_app.rs"]
+mod extension_gem_package_app;
 #[path = "emit_and_run/extension_gem_package.rs"]
 mod extension_gem_package;
+#[path = "support/json_held_values_app.rs"]
+mod json_held_values_app;
 #[path = "emit_and_run/json_held_values.rs"]
 mod json_held_values;
 
@@ -23366,7 +23374,11 @@ mod enumerable_many;
 mod validate_blocks;
 #[path = "emit_and_run/serialize_coder.rs"]
 mod serialize_coder;
+#[path = "support/nested_record_form_app.rs"]
+mod nested_record_form_app;
 #[path = "emit_and_run/nested_record_form.rs"]
 mod nested_record_form;
+#[path = "support/command_argument_parens_app.rs"]
+mod command_argument_parens_app;
 #[path = "emit_and_run/command_argument_parens.rs"]
 mod command_argument_parens;
