@@ -24,6 +24,9 @@ class ActiveSupportMessageVerifierTest < Minitest::Test
   RAILS_EXPIRED_2001 =
     "eyJfcmFpbHMiOnsiZGF0YSI6MSwiZXhwIjoiMjAwMS0wMS0wMlQwMzowNDowNS4wMDBaIiwicHVyIjoieCJ9fQ==" \
     "--8718278b0604a9c61e9e3e4ee5151e9c492f8ffe"
+  # Signed by Rails 8.1.4.1 over text that is not valid UTF-8
+  # (`encoded + "--" + verifier.send(:generate_digest, encoded)`).
+  INVALID_ENCODING = "Ij8/PyI\xFF--c4ba75a1e0b175509a89eef38a8074d17730ccaa"
 
   def setup
     Rails.secret_key_base = "test-secret"
@@ -55,6 +58,7 @@ class ActiveSupportMessageVerifierTest < Minitest::Test
     assert_nil verifier.verified(RAILS_INVITATION + "x", purpose: :invitation)
     assert_nil verifier.verified("abc")
     assert_nil verifier.verified(nil)
+    assert_nil verifier.verified(INVALID_ENCODING)
     assert_nil Rails.application.message_verifier("other").verified(RAILS_PLAIN)
   end
 
@@ -66,6 +70,8 @@ class ActiveSupportMessageVerifierTest < Minitest::Test
       [RAILS_EXPIRED_2001, "x", "expired"],
       ["abc", nil, "mismatched digest"],
       [nil, nil, "invalid message string"],
+      ["\xFF", nil, "invalid message string"],
+      [INVALID_ENCODING, nil, "invalid message string"],
     ].each do |token, purpose, reason|
       error = assert_raises(ActiveSupport::MessageVerifier::InvalidSignature) { verifier.verify(token, purpose: purpose) }
       assert_equal reason, error.message
@@ -98,6 +104,13 @@ class ActiveSupportMessageVerifierTest < Minitest::Test
       error = assert_raises(ActiveSupport::MessageVerifier::InvalidSignature) { verifier.verify(token) }
       assert_equal "invalid base64", error.message
     end
+  end
+
+  # Rails 8.1.4.1's MessageVerifier#inspect, which leaves out the secret:
+  # "#<#{self.class.name}:#{'%#016x' % (object_id << 1)}>".
+  def test_inspect_shows_the_class_and_address_as_rails_does
+    verifier = Rails.application.message_verifier("invitations")
+    assert_equal "#<ActiveSupport::MessageVerifier:#{'%#016x' % (verifier.object_id << 1)}>", verifier.inspect
   end
 
   def test_one_verifier_per_name

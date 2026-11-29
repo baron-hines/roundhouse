@@ -9,5 +9,6 @@ module ActiveSupport
     def verify: (String? message, ?purpose: (String | Symbol)?) -> untyped
     def decode: (String encoded) -> String
     def url_safe_as_strict: (String encoded) -> String
+    def inspect: () -> String
   end
 end

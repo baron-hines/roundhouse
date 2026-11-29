@@ -46,6 +46,10 @@ pub const SOURCE: &str = r#"module Invitation
     error.message
   end
 
+  def self.shown
+    verifier.inspect
+  end
+
   def self.verifier
     Rails.application.message_verifier("invitations")
   end
@@ -55,7 +59,7 @@ end
 // Rails 8.1.4: `Rails.application.message_verifier("invitations")
 // .generate({ "team_ids" => [3, 5], "inviter_id" => 7, "note" =>
 // "FYI <b> & \"q\"\né" }, purpose: :invitation)`, and the same without the note.
-pub const ASSERTIONS: &str = r#"
+pub const ASSERTIONS: &str = r##"
 Rails.secret_key_base = "test-secret"
 with_note = "eyJfcmFpbHMiOnsiZGF0YSI6eyJ0ZWFtX2lkcyI6WzMsNV0sImludml0ZXJfaWQiOjcsIm5vdGUiOiJGWUkgXHUwMDNjYlx1MDAzZSBcdTAwMjYgXCJxXCJcbsOpIn0sInB1ciI6Imludml0YXRpb24ifX0=--5c3f8358e0ce6eb4ee8fadb58d2acef3278cbf1a"
 without_note = "eyJfcmFpbHMiOnsiZGF0YSI6eyJ0ZWFtX2lkcyI6WzNdLCJpbnZpdGVyX2lkIjo3fSwicHVyIjoiaW52aXRhdGlvbiJ9fQ==--cfd4ba7997c8c4dd3ee59290c7547d29c00bd46d"
@@ -85,5 +89,13 @@ raise "url-safe envelope" unless Invitation.inviter(url_safe_envelope, :invitati
 raise "url-safe envelope note" unless Invitation.note(url_safe_envelope) == "???"
 raise "malformed" unless Invitation.text_checked("M!Q==--11c6b0d00c3b1f5bc3286e63b6258ced9cfcddee") == "invalid base64"
 raise "padding" unless Invitation.text_checked("Ij8/PyI==--f05d8aa0772035406d5caeb414b635b558f3a9ed") == "invalid base64"
+# Rails 8.1.4.1's MessageVerifier#inspect shows the class and an address, not the key.
+shown = Invitation.shown
+raise "inspect: #{shown}" unless shown.start_with?("#<ActiveSupport::MessageVerifier:0x") && shown.end_with?(">") && !shown.include?("@")
+# Signed by Rails 8.1.4.1 over text that is not valid UTF-8. Rails rejects the
+# message's encoding before it reads the digest.
+invalid_encoding = "Ij8/PyI\xFF--c4ba75a1e0b175509a89eef38a8074d17730ccaa"
+raise "invalid encoding: #{Invitation.text_checked(invalid_encoding)}" unless Invitation.text_checked(invalid_encoding) == "invalid message string"
+raise "invalid encoding verified" unless Invitation.text(invalid_encoding) == "none"
 puts "message_verifier passed"
-"#;
+"##;

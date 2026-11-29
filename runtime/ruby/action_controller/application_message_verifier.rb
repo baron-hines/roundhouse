@@ -29,7 +29,7 @@ module ActiveSupport
     end
 
     def verify(message, purpose: nil)
-      raise InvalidSignature, "invalid message string" if message.nil?
+      raise InvalidSignature, "invalid message string" if message.nil? || !message.valid_encoding?
       separator_at = message.length - SHA1_HEX_LENGTH - 2
       raise InvalidSignature, "mismatched digest" if separator_at < 1 || message[separator_at, 2] != "--"
       encoded = message[0, separator_at]
@@ -62,6 +62,10 @@ module ActiveSupport
       strict = encoded.tr("-_", "+/")
       return strict if encoded.end_with?("=") || strict.length % 4 == 0
       strict + "=" * (4 - strict.length % 4)
+    end
+
+    def inspect
+      "#<#{self.class.name}:#{'%#016x' % (object_id << 1)}>"
     end
   end
 end
