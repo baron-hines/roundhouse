@@ -23368,3 +23368,5 @@ mod validate_blocks;
 mod serialize_coder;
 #[path = "emit_and_run/nested_record_form.rs"]
 mod nested_record_form;
+#[path = "emit_and_run/command_argument_parens.rs"]
+mod command_argument_parens;
