@@ -482,6 +482,8 @@ pub fn stub_clear_lines(indent: &str) -> String {
         out.push_str(&format!("{indent}{}.{}\n", konst, s.clear));
     }
     out.push_str(&format!("{indent}MochaStub.clear!\n"));
+    // Only an app whose tests stub an app method has the class (`lower_app_method_slots`).
+    out.push_str(&format!("{indent}MochaSlots.clear! if defined?(MochaSlots)\n"));
     out
 }
 
@@ -1606,6 +1608,33 @@ fn guard_answer_slots(app: &mut App, slots: &BTreeMap<(String, String, bool), An
             }
         }
     }
+    // Not only a new generation: `MochaStub.clear!` makes an earlier test's entries ineligible, but each slot's
+    // arrays would keep them, and their owners and answers, for the whole run, and every guard would scan them.
+    let mut clears: Vec<Expr> = constants
+        .iter()
+        .map(|(name, _)| {
+            let holder = Expr::new(sp(), ExprNode::Const { path: vec![Symbol::from(SLOTS_CLASS), name.clone()] });
+            Expr::new(sp(), ExprNode::Send { recv: Some(holder), method: Symbol::from("clear"), args: Vec::new(), block: None, parenthesized: false })
+        })
+        .collect();
+    clears.push(Expr::new(sp(), ExprNode::Lit { value: Literal::Nil }));
+    let clear = MethodDef {
+        visibility: crate::dialect::MethodVisibility::Public,
+        unsupported_formals: None,
+        has_anonymous_block: false,
+        name_span: sp(),
+        name: Symbol::from("clear!"),
+        receiver: MethodReceiver::Class,
+        params: Vec::new(),
+        body: Expr::new(sp(), ExprNode::Seq { exprs: clears }),
+        signature: Some(crate::lower::typing::fn_sig(Vec::new(), Ty::Nil)),
+        effects: EffectSet::default(),
+        enclosing_class: Some(Symbol::from(SLOTS_CLASS)),
+        kind: AccessorKind::Method,
+        is_async: false,
+        mutates_self: false,
+        block_param: None,
+    };
     app.library_classes.push(crate::dialect::LibraryClass {
         name: ClassId(Symbol::from(SLOTS_CLASS)),
         is_module: false,
@@ -1614,7 +1643,7 @@ fn guard_answer_slots(app: &mut App, slots: &BTreeMap<(String, String, bool), An
         includes: Vec::new(),
         include_spans: Vec::new(),
         include_statements: Vec::new(),
-        methods: Vec::new(),
+        methods: vec![clear],
         nullable_columns: Vec::new(),
         origin: None,
         constants,

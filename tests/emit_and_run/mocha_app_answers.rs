@@ -123,6 +123,32 @@ end
         .assert_passes();
 }
 
+// The slots hold nothing an earlier test filed: `MochaSlots.clear!` empties them in setup, after the teardown
+// verified the counts, so a guard scans only this test's entries and an earlier test's owners and answers are free.
+#[test]
+fn the_next_test_starts_with_empty_answer_slots() {
+    let test = r#"require "test_helper"
+
+class GreeterSlotTest < ActiveSupport::TestCase
+  test "a test files entries" do
+    Greeter.stubs(:current).returns(Greeter.new("one"))
+    Greeter.any_instance.stubs(:name).returns("all")
+    assert_equal "all", Greeter.current.name
+  end
+
+  test "the next test starts with no entries" do
+    assert MochaSlots.constants.all? { |c| MochaSlots.const_get(c).empty? }
+    assert_equal "real", Greeter.current.name
+  end
+end
+"#;
+    emit_and_run::real_blog()
+        .write("app/models/greeter.rb", GREETER)
+        .write("test/models/greeter_slot_test.rb", test)
+        .run_test("test/models/greeter_slot_test.rb")
+        .assert_passes();
+}
+
 // Each of these must fail: an expectation met once instead of twice, a
 // call no stub admits, a stub that leaked into another object.
 #[test]
