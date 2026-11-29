@@ -100,15 +100,16 @@ pub(crate) fn diagnostics(app: &App, target: Option<BuildTarget>) -> Vec<Diagnos
             let mut seen = HashSet::default();
             while let Some((module, run_hook)) = pending.pop() {
                 if run_hook {
-                    if let Some(hook) = included.get(module) {
-                        let answers = |name: &str| defined.contains(name) || parent_answers(name);
-                        check(hook, &model.name, &answers, &mut extensions);
-                    }
-                    // The splice removes a complete ClassMethods bridge hook and
-                    // copies its methods. They are available after this include.
+                    // The splice copies the module's ClassMethods onto the model and
+                    // drops the hook's `base.extend ClassMethods`, so the rest of
+                    // the hook, and the model body after this include, can call them.
                     if let Some(names) = spliced {
                         defined
                             .extend(names.iter().filter(|(_, owner)| *owner == module).map(|(name, _)| name.as_str()));
+                    }
+                    if let Some(hook) = included.get(module) {
+                        let answers = |name: &str| defined.contains(name) || parent_answers(name);
+                        check(hook, &model.name, &answers, &mut extensions);
                     }
                 } else if seen.insert(module) {
                     pending.push((module, true));

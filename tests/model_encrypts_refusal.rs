@@ -37,6 +37,9 @@ impl App {
             .0
             .join(if permissive { "permissive" } else { "strict" })
             .join(target);
+        // The writer leaves files it did not write, so a reused path would
+        // let a later check read an earlier emit's output.
+        let _ = std::fs::remove_dir_all(&out);
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_roundhouse"));
         cmd.args(["--target", target])
             .arg(&self.0)
@@ -267,8 +270,8 @@ fn a_hook_uses_the_class_methods_installed_when_it_runs() {
 
 #[test]
 fn a_hook_can_call_a_method_extended_into_an_ancestor_or_by_an_earlier_hook() {
-    let helpers = "module TokenMethods\n  def encrypts(field) = field\nend\n";
-    let installer = "module TokenInstaller\n  module ClassMethods\n    def encrypts(field) = field\n  end\n  def self.included(base)\n    base.extend ClassMethods\n  end\nend\n";
+    let helpers = "module TokenMethods\n  def encrypts(field)\n    @encrypted = field\n  end\n\n  def encrypted = @encrypted\nend\n";
+    let installer = "module TokenInstaller\n  module ClassMethods\n    def encrypts(field)\n      @encrypted = field\n    end\n\n    def encrypted = @encrypted\n  end\n  def self.included(base)\n    base.extend ClassMethods\n  end\nend\n";
     let uses = "module TokenEncryption\n  def self.included(base)\n    base.encrypts :token\n  end\nend\n";
     for (parent, child) in [("  extend TokenMethods", ""), ("", "  include TokenInstaller")] {
         let app = App::new("");
@@ -281,11 +284,28 @@ fn a_hook_can_call_a_method_extended_into_an_ancestor_or_by_an_earlier_hook() {
             "class Credential < ParentRecord\n  self.table_name = \"credentials\"\n{child}\n  include TokenEncryption\nend\n"));
         let (ok, err, out) = app.emit("ruby", false);
         assert!(ok, "{err}");
+        // Loading the model runs the hook, which records its argument.
         let run = Command::new("ruby").current_dir(out).args(["-e",
-            r#"require File.expand_path("app/models/credential"); abort unless Credential.encrypts(:token) == :token"#])
+            r#"require File.expand_path("app/models/credential"); abort Credential.encrypted.inspect unless Credential.encrypted == :token"#])
             .output().unwrap();
         assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
     }
+}
+
+#[test]
+fn a_hook_calls_the_class_methods_its_own_extend_installs() {
+    let module = |call: &str| format!(
+        "module FeatureHook\n  module ClassMethods\n    def declare_feature(name)\n      (@features ||= []) << name\n    end\n\n    def features = @features\n  end\n\n  def self.included(base)\n    base.extend ClassMethods\n    base.{call}\n  end\nend\n");
+    let app = App::new("  include FeatureHook");
+    app.write("app/models/concerns/feature_hook.rb", &module("declare_feature(:enabled)"));
+    assert_eq!(run_model(&app, "p Credential.features"), "[:enabled]\n");
+
+    // A declaration that ClassMethods does not supply is still refused at its line.
+    app.write("app/models/concerns/feature_hook.rb", &module("encrypts :token"));
+    let (ok, err, out) = app.emit("spinel", false);
+    assert!(!ok && !out.exists(), "{err}");
+    assert_eq!(encryption_errors(&err).len(), 1, "{err}");
+    assert!(err.contains("concerns/feature_hook.rb:12:5: error[unsupported]: encrypts "), "{err}");
 }
 
 #[test]
