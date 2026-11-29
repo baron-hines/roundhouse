@@ -268,6 +268,41 @@ fn a_later_singleton_definition_cannot_claim_an_earlier_declaration() {
 }
 
 #[test]
+fn another_openings_definition_cannot_admit_a_conditional_declaration() {
+    let conditional = "  if ENV[\"SKIP_ENCRYPTION\"].nil?\n    self.encrypts :token\n  end";
+    let definition = "  def self.encrypts(*names)\n    names\n  end";
+    let opening = |body: &str| format!("class Credential < ApplicationRecord\n{body}\nend\n");
+    // Either opening may load first, so neither file's definition admits the other's call.
+    for reopening in ["app/models/credential_ext.rb", "lib/credential_ext.rb"] {
+        for (model_body, reopened, at) in [
+            (conditional, definition, "/credential.rb:3:5"),
+            (definition, conditional, "/credential_ext.rb:3:5"),
+        ] {
+            let app = App::new(model_body);
+            app.write(reopening, &opening(reopened));
+            let (ok, err, out) = app.emit("spinel", false);
+            assert!(!ok && !out.exists(), "{reopening}, call at {at}: {err}");
+            let errors = encryption_errors(&err);
+            assert_eq!(errors.len(), 1, "{err}");
+            assert!(errors[0].contains(&format!("{at}: error[unsupported]")), "{err}");
+        }
+    }
+    // A concern's `encrypts` exists once its `include` has run.
+    let concern = "module TokenEncryption\n  extend ActiveSupport::Concern\n  class_methods do\n    def encrypts(*names)\n      names\n    end\n  end\nend\n";
+    for (body, refused) in [
+        (format!("  include TokenEncryption\n{conditional}"), false),
+        (format!("{conditional}\n  include TokenEncryption"), true),
+    ] {
+        let app = App::new(&body);
+        app.write("app/models/concerns/token_encryption.rb", concern);
+        let (ok, err, out) = app.emit("spinel", false);
+        assert_eq!(ok, !refused, "{body}\n{err}");
+        assert_eq!(out.exists(), ok);
+        assert_eq!(encryption_errors(&err).len(), usize::from(refused), "{err}");
+    }
+}
+
+#[test]
 fn a_hook_uses_the_class_methods_installed_when_it_runs() {
     let declaration = "  def self.encrypts(_name) = nil";
     let include = "  include TokenEncryption";

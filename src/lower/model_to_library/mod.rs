@@ -1042,17 +1042,24 @@ pub(crate) fn encrypts_diagnostics(app: &crate::App) -> Vec<crate::diagnostic::D
                 model.name.0.as_str()
             ),
         );
-        // The app's own `encrypts` admits a statement once Ruby has defined
-        // it: a `def self.encrypts` later in the file runs after the statement.
-        let own: Vec<_> = model
-            .methods()
-            .filter(|m| m.receiver == crate::dialect::MethodReceiver::Class && m.name.as_str() == "encrypts")
-            .collect();
+        // The app's own `encrypts` admits a statement only where Ruby has
+        // already defined it: the parent's, or a `def self.encrypts` or a
+        // concern's `include` earlier in the same file. Another file's opening
+        // may load before or after it.
+        let spliced = app.concern_spliced_class_methods.get(&model.name);
+        let parent_defines = model.parent.as_ref().is_some_and(|p| methods.class_method(p, "encrypts"));
         let app_defined = |at: crate::span::Span| {
-            methods.class_method(&model.name, "encrypts")
-                && (own.is_empty()
-                    || own.iter().any(|m| m.name_span.file != at.file || m.name_span.start < at.start)
-                    || model.parent.as_ref().is_some_and(|p| methods.class_method(p, "encrypts")))
+            let before = |span: crate::span::Span| span.file == at.file && span.start < at.start;
+            let includes = |owner: &crate::ident::ClassId| model.body.iter().any(|item| matches!(item,
+                crate::dialect::ModelBodyItem::Unknown { expr, .. } if before(expr.span)
+                    && matches!(&*expr.node, ExprNode::Send { recv: None, method, args, .. } if method.as_str() == "include"
+                        && args.iter().any(|a| matches!(&*a.node, ExprNode::Const { path } if resolver.namespace(a.span, path) == Some(owner))))));
+            parent_defines
+                || model.methods().any(|m| m.receiver == crate::dialect::MethodReceiver::Class
+                    && m.name.as_str() == "encrypts"
+                    && !spliced.is_some_and(|names| names.contains_key(&m.name))
+                    && before(m.name_span))
+                || spliced.and_then(|names| names.get(&crate::ident::Symbol::from("encrypts"))).is_some_and(includes)
         };
         for item in &model.body {
             let crate::dialect::ModelBodyItem::Unknown { expr, .. } = item else { continue };
