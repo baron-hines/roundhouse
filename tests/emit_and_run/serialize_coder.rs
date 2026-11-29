@@ -197,7 +197,7 @@ fn a_proc_default_that_reads_its_self_stays_reported() {
         .emit(roundhouse::project::BuildTarget::Ruby);
     assert!(errors.iter().any(|e| e.contains("serialize")), "{errors:?}");
     // ...nor a `proc { … }` one, nor one that keeps state on its self (`@seed ||= …`)
-    for default in ["proc { initial }", "-> { @seed ||= [3] }"] {
+    for default in ["proc { initial }", "-> { @seed ||= [3] }", "->(seed = initial) { seed }"] {
         let (_tree, errors) = emit_and_run::empty_app()
             .write("app/models/application_record.rb", APPLICATION_RECORD)
             .write("db/schema.rb", SCHEMA)

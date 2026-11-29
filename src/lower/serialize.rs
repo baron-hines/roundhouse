@@ -70,7 +70,7 @@ pub fn coded_serialize_decls(model: &Model) -> Vec<CodedSerializeDecl> {
             continue;
         }
         // Not a Proc default that reads its self: Rails calls it with the class as self, the reader here has the record.
-        if default.as_ref().is_some_and(|d| proc_body(d).is_some_and(reads_self)) {
+        if default.as_ref().is_some_and(|d| proc_reads_self(d)) {
             continue;
         }
         out.push(CodedSerializeDecl { span: expr.span, column, coder, default });
@@ -227,20 +227,24 @@ fn sym_lit(expr: &crate::expr::Expr) -> Option<Symbol> {
     }
 }
 
-/// The body of a Proc default: `-> { … }`, `proc { … }` or `lambda { … }`.
-pub(crate) fn proc_body(e: &crate::expr::Expr) -> Option<&crate::expr::Expr> {
+/// The Lambda of a Proc default: `-> { … }`, `proc { … }` or `lambda { … }`.
+pub(crate) fn proc_lambda(e: &crate::expr::Expr) -> Option<&crate::expr::Expr> {
     match &*e.node {
-        ExprNode::Lambda { body, .. } => Some(body),
+        ExprNode::Lambda { .. } => Some(e),
         ExprNode::Send { recv: None, method, args, block: Some(block), .. }
-            if args.is_empty() && matches!(method.as_str(), "proc" | "lambda") =>
+            if args.is_empty() && matches!(method.as_str(), "proc" | "lambda") && matches!(&*block.node, ExprNode::Lambda { .. }) =>
         {
-            match &*block.node {
-                ExprNode::Lambda { body, .. } => Some(body),
-                _ => None,
-            }
+            Some(block)
         }
         _ => None,
     }
+}
+
+/// Does a Proc default read its self, in its body or a parameter's default?
+fn proc_reads_self(e: &crate::expr::Expr) -> bool {
+    let Some(lambda) = proc_lambda(e) else { return false };
+    let ExprNode::Lambda { body, extra_params, .. } = &*lambda.node else { return false };
+    reads_self(body) || extra_params.iter().filter_map(|p| p.default.as_ref()).any(reads_self)
 }
 
 /// Does the expression call a method without a receiver, or read or write `self`'s state (`self`, an ivar)?

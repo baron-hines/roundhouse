@@ -523,16 +523,12 @@ fn coded_default_args(coded: &super::serialize::CodedSerializeDecl, col: &Column
         Ty::Bool,
     );
     let lit = |value: crate::expr::Literal, ty: Ty| with_ty(Expr::new(Span::synthetic(), ExprNode::Lit { value }), ty);
-    let default = match coded.default.clone() {
-        Some(d) if super::serialize::proc_body(&d).is_some() => with_ty(
-            Expr::new(Span::synthetic(), ExprNode::Send { recv: Some(d), method: Symbol::from("call"), args: Vec::new(), block: None, parenthesized: false }),
-            Ty::Untyped,
-        ),
-        Some(d) => d,
-        None => lit(crate::expr::Literal::Nil, Ty::Nil),
-    };
+    // (a Proc goes as it is, called by the runtime only where the default is taken)
+    let is_proc = coded.default.as_ref().is_some_and(|d| super::serialize::proc_lambda(d).is_some());
+    let default = coded.default.clone().unwrap_or_else(|| lit(crate::expr::Literal::Nil, Ty::Nil));
     let has_default = lit(crate::expr::Literal::Bool { value: coded.default.is_some() }, Ty::Bool);
-    vec![fresh, default, has_default]
+    let is_proc = lit(crate::expr::Literal::Bool { value: is_proc }, Ty::Bool);
+    vec![fresh, default, has_default, is_proc]
 }
 
 /// The coder class a coded `serialize` names, as written.

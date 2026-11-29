@@ -9,8 +9,8 @@ module RoundhouseJsonColumn
   def self.settle_serialized: (String? serialized, Held? held) -> String?
   def self.load_coded: (untyped coder, String? serialized) -> untyped
   def self.dump_coded: (untyped coder, untyped value) -> String?
-  def self.hold_coded: (untyped coder, String? serialized, Held? held, bool fresh, untyped default, bool has_default) -> Held
-  def self.settle_coded: (untyped coder, String? serialized, Held? held, bool fresh, untyped default, bool has_default) -> String?
+  def self.hold_coded: (untyped coder, String? serialized, Held? held, bool fresh, untyped default, bool has_default, bool default_proc) -> Held
+  def self.settle_coded: (untyped coder, String? serialized, Held? held, bool fresh, untyped default, bool has_default, bool default_proc) -> String?
   def self.settle_store: (String? serialized, Held? held) -> String?
 
   class Held
