@@ -4069,6 +4069,9 @@ module ActiveRecord
     def column_predicate(col, val)
       col = sql_ident(col)
       qcol = col.include?(".") ? quote_qualified_ident(col) : "#{@table}.#{ActiveRecord.adapter.quote_column_name(col)}"
+      # A coded column's value, or each of an Array's (an `IN` list), is what the coder dumps, as Rails' serialized type
+      # casts it for the database.
+      return coded_predicate(col, qcol, val) if coded_column?(col) && !val.is_a?(Relation)
       if val.is_a?(Relation)
         # A relation value is Rails' subquery form —
         # `where(story_id: Tagging.where(...).select(:story_id))` →
@@ -4311,6 +4314,21 @@ module ActiveRecord
       return 1 if val == true && integer_column?(col)
       return 0 if val == false && integer_column?(col)
       val
+    end
+
+    # Rails' ArrayHandler over a serialized column: one element is that element's predicate (an Array again, so a
+    # nested one-element Array unwraps), several an `IN` list of what the coder dumps each to.
+    def coded_predicate(col, qcol, val)
+      if val.is_a?(Array)
+        return coded_predicate(col, qcol, val[0]) if val.length == 1
+        return list_predicate(col, qcol, val.map { |v| @model._coded_where_value(col, v) })
+      end
+      dumped = @model._coded_where_value(col, val)
+      dumped.nil? ? "#{qcol} IS NULL" : "#{qcol} = #{bind_literal(dumped)}"
+    end
+
+    def coded_column?(col)
+      !col.include?(".") && @model.schema_coded_columns.include?(col.to_sym)
     end
 
     def enum_column?(col)

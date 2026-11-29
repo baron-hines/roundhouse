@@ -1405,7 +1405,11 @@ fn every_runtime_method_body_concretely_typed() {
     // MEASURED 1015 on the webauthn façade (1014): `WebAuthn.configure`'s
     // yield is its block's value (+1 in webauthn_facade.rb), as `set` and
     // `transaction` are; the method itself answers nil and adds none.
-    const CEILING: usize = 1015;
+    // MEASURED 1018 on a coded column's `where` (1015): the value a coder
+    // dumps is whatever the app gives it, so `coded_predicate`'s value,
+    // its Array elements and `_coded_where_value`'s parameter stay untyped
+    // (+3 in active_record/relation.rb and base.rb), as the coder's own are.
+    const CEILING: usize = 1018;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"
