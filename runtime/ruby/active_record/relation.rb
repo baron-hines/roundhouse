@@ -2353,9 +2353,11 @@ module ActiveRecord
     # The rows Rails' batches walk: by primary key, whatever order the scope gave (it logs that it ignores it), within
     # the scope's limit; a loaded relation's own records, sorted so, with what was changed on them.
     def batch_records(order)
-      term = order_term(@model.primary_key.to_s + (order == :desc ? " DESC" : " ASC"))
+      # (the query's term quotes the key, as `order(id: :asc)` does: a key named after an SQL keyword reads bare as syntax)
+      term = @model.primary_key.to_s + (order == :desc ? " DESC" : " ASC")
+      query = format_order_hash({ @model.primary_key.to_s.to_sym => (order == :desc ? :desc : :asc) })
       loaded = @records
-      return batch_query(term) if loaded.nil?
+      return batch_query(query) if loaded.nil?
       # (copied as `order_parts!` copies its loaded cache: built by pushes, the copy has the records' own type)
       sorted = []
       i = 0
@@ -2363,14 +2365,14 @@ module ActiveRecord
         sorted << loaded[i]
         i += 1
       end
-      sort_in_place!(sorted, [term]) ? sorted : batch_query(term)
+      sort_in_place!(sorted, [term]) ? sorted : batch_query(query)
     end
 
     def batch_query(term)
       rel = spawn
       rel.clear_ordering
       rel.reordered!
-      rel.order_parts!([term]).loaded_records
+      rel.order_sql!(term).loaded_records
     end
 
     # Not split into `of:`-row relations: one batch is the same answer at corpus sizes (as `find_in_batches`), so the block and the enumerator are this relation.

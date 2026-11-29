@@ -60,7 +60,7 @@ pub(super) fn ingest(app: &mut App, source: &str, path: &str) {
         app.sitemap_gaps.push(gap(Span { file: file_id, start: 0, end: 0 }, "config/sitemap.rb did not parse once its `create` block was rewritten"));
         return;
     };
-    let skeleton = "class SitemapGenerator::Interpreter\n  include Rails.application.routes.url_helpers\n\n  def self.run(opts = {})\n    opts = opts.dup\n    config_file = opts.delete(:config_file)\n    raise SitemapGenerator::SitemapError, \"only config/sitemap.rb is compiled into this build, not #{config_file}\" unless config_file.nil?\n    interpreter = new(opts)\n    interpreter.roundhouse_sitemap_config\n    interpreter\n  end\n\n  def roundhouse_sitemap_config\n    nil\n  end\nend\n";
+    let skeleton = "class SitemapGenerator::Interpreter\n  include Rails.application.routes.url_helpers\n\n  def self.run(opts = {})\n    opts = opts.dup\n    config_file = opts.delete(:config_file)\n    raise SitemapGenerator::SitemapError, \"only config/sitemap.rb is compiled into this build, not #{config_file}\" unless config_file.nil? || config_file.to_s == \"config/sitemap.rb\" || config_file.to_s.end_with?(\"/config/sitemap.rb\")\n    interpreter = new(opts)\n    interpreter.roundhouse_sitemap_config\n    interpreter\n  end\n\n  def roundhouse_sitemap_config\n    nil\n  end\nend\n";
     let parsed = super::prism::scope(|| super::ingest_library_classes(skeleton.as_bytes(), "<sitemap_generator config>")).0;
     let Ok(mut classes) = parsed else {
         app.sitemap_gaps.push(gap(Span { file: file_id, start: 0, end: 0 }, "the compiled sitemap config did not parse"));
@@ -150,7 +150,11 @@ fn rewrite(source: &str) -> (String, Vec<(u32, u32, String)>) {
                     return;
                 }
                 let Some(message) = node.message_loc() else { return };
-                self.edits.push((message.end_offset(), message.end_offset(), "(yield_sitemap: true)".to_string()));
+                // (inside `create()`'s own parentheses when it has them)
+                match node.opening_loc() {
+                    Some(open) => self.edits.push((open.end_offset(), open.end_offset(), "yield_sitemap: true".to_string())),
+                    None => self.edits.push((message.end_offset(), message.end_offset(), "(yield_sitemap: true)".to_string())),
+                }
                 let opening = block.opening_loc().end_offset();
                 self.edits.push((opening, opening, format!(" |{}|", self.param)));
                 self.depth += 1;
@@ -170,7 +174,9 @@ fn rewrite(source: &str) -> (String, Vec<(u32, u32, String)>) {
                     }
                     "sitemap" if node.arguments().is_none() && node.block().is_none() => {
                         if let Some(message) = node.message_loc() {
-                            self.edits.push((message.start_offset(), message.end_offset(), self.param.clone()));
+                            // (`sitemap()` too: its parentheses would call the parameter)
+                            let end = node.closing_loc().map_or(message.end_offset(), |close| close.end_offset());
+                            self.edits.push((message.start_offset(), end, self.param.clone()));
                         }
                     }
                     "group" | "add_to_index" => {
@@ -246,6 +252,13 @@ mod tests {
             text,
             "__sitemap = \"/archive\"\nSitemapGenerator::Sitemap.create(yield_sitemap: true) do |__sitemap_|\n  __sitemap_.add __sitemap, host: __sitemap_.default_host\nend\n"
         );
+    }
+
+    #[test]
+    fn empty_parentheses_are_kept_apart_from_the_rewrite() {
+        let src = "SitemapGenerator::Sitemap.create() do\n  add \"/a\", host: sitemap().default_host\nend\n";
+        let (text, _) = rewrite(src);
+        assert_eq!(text, "SitemapGenerator::Sitemap.create(yield_sitemap: true) do |__sitemap|\n  __sitemap.add \"/a\", host: __sitemap.default_host\nend\n");
     }
 
     #[test]
