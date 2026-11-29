@@ -23,19 +23,10 @@ module RoundhouseJsonColumn
     ActiveSupport::JSON.encode_without_escape(value)
   end
 
-  # `store :col, coder: JSON`: Rails' `IndifferentCoder`, whose Hash reads by a Symbol too and stands in for nil. As
-  # Rails keeps one Hash per attribute value, a record's reads answer the same Hash while the stored text is the one it
-  # came from; a change made in place on it, or on a Hash nested in it, is written back through the record's writer.
-  def self.load_store(serialized, owner = nil, writer = nil)
-    if owner && writer
-      held = owner.instance_variable_get(store_slot(writer))
-      return held[1] if held && held[0] == serialized
-    end
+  # `store :col, coder: JSON`: Rails' `IndifferentCoder`, whose Hash reads by a Symbol too and stands in for nil.
+  def self.load_store(serialized)
     decoded = serialized.nil? || serialized.empty? ? nil : JSON.parse(serialized)
-    store = Store.new(decoded.is_a?(Hash) ? decoded : {})
-    store.bind(owner, writer, store)
-    owner.instance_variable_set(store_slot(writer), [serialized, store]) if owner && writer
-    store
+    ActiveSupport::HashWithIndifferentAccess.new(decoded.is_a?(Hash) ? decoded : {})
   end
 
   def self.dump_store(value)
@@ -43,83 +34,50 @@ module RoundhouseJsonColumn
     ActiveSupport::JSON.encode_without_escape(hash)
   end
 
-  # Not an attribute of the record's: a name no column or method can take.
-  def self.store_slot(writer)
-    :"@__roundhouse_store_#{writer.delete_suffix("=")}"
+  # The value a record's reads answer, as Rails keeps one per attribute: the same object until the stored text is
+  # replaced, so a change made in place on it is the attribute's value. `from` is the text it was decoded from.
+  class Held
+    attr_reader :value
+    attr_accessor :from
+
+    def initialize(from, value)
+      @from = from
+      @value = value
+    end
   end
 
-  def self.remember(owner, writer, store)
-    owner.instance_variable_set(store_slot(writer), [dump_store(store), store])
+  # Not `==` on the text: a write or a reload of the same text replaces the value a change in place was made to.
+  def self.hold(serialized, held)
+    return held if held && held.from.equal?(serialized)
+    Held.new(serialized, load(serialized))
   end
 
-  class Store < ActiveSupport::HashWithIndifferentAccess
-    def bind(owner, writer, root)
-      @owner = owner
-      @writer = writer
-      @root = root
-      each_value { |value| bind_nested(value) }
-      self
-    end
+  def self.hold_store(serialized, held)
+    return held if held && held.from.equal?(serialized)
+    Held.new(serialized, load_store(serialized))
+  end
 
-    def []=(key, value)
-      super
-      write_back
-      value
-    end
+  # The stored text a save writes. Each is the type's `changed_in_place?`: a json column compares the decoded value
+  # (a row's own spelling of the same JSON is no change), `serialize` and `store` compare the dump.
+  def self.settle(serialized, held)
+    return serialized unless held && held.from.equal?(serialized)
+    return serialized if load(serialized) == held.value
+    held.from = dump(held.value)
+  end
 
-    def store(key, value)
-      self[key] = value
-    end
+  def self.settle_serialized(serialized, held)
+    return serialized unless held && held.from.equal?(serialized)
+    return serialized if held.value.nil? || dump(held.value) == serialized
+    held.from = dump(held.value)
+  end
 
-    def delete(key)
-      removed = super
-      write_back
-      removed
-    end
-
-    def update(*others, &block)
-      super
-      write_back
-      self
-    end
-
-    # Not Hash's: the indifferent `update` converts the keys.
-    def merge!(*others, &block)
-      update(*others, &block)
-    end
-
-    def replace(other)
-      super
-      write_back
-      self
-    end
-
-    def clear
-      super
-      write_back
-      self
-    end
-
-    private
-
-    def convert_value(value)
-      converted = super
-      bind_nested(converted)
-      converted
-    end
-
-    def bind_nested(value)
-      case value
-      when Store then value.bind(@owner, @writer, @root || self)
-      when Array then value.each { |item| bind_nested(item) }
-      end
-    end
-
-    def write_back
-      return unless @owner && @writer
-      root = @root || self
-      @owner.public_send(@writer, root)
-      RoundhouseJsonColumn.remember(@owner, @writer, root)
-    end
+  # Not Rails' NULL for an empty Hash: the store's writer here writes `{}`, and an empty store over NULL is no change.
+  def self.settle_store(serialized, held)
+    return serialized unless held && held.from.equal?(serialized)
+    value = held.value
+    return serialized if serialized.nil? && value.empty?
+    dumped = dump_store(value)
+    return serialized if dumped == serialized
+    held.from = dumped
   end
 end

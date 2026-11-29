@@ -12581,6 +12581,19 @@ fn walk_load_time_callee_paths(
         // (a `**opts` binds no positional: Ruby 3 keeps keywords apart)
         let given = args.iter().filter(|a| !matches!(&*a.node, ExprNode::Hash { .. } | ExprNode::Splat { .. } | ExprNode::KeywordSplat { .. })).count();
         let splat = args.iter().any(|a| matches!(&*a.node, ExprNode::Splat { .. }));
+        // (the keywords the call names: their defaults do not run; a `**opts` may name any, so none is known)
+        let mut supplied: Vec<String> = Vec::new();
+        if let Some(last) = args.last()
+            && let ExprNode::Hash { entries, kwargs: true } = &*last.node
+            && !entries.iter().any(|(k, _)| matches!(&*k.node, ExprNode::KeywordSplat { .. }))
+        {
+            for (k, _) in entries {
+                if let ExprNode::Lit { value: Literal::Sym { value } } = &*k.node {
+                    supplied.push(value.as_str().to_string());
+                }
+            }
+        }
+        supplied.sort();
         let target: Option<(&LibraryClass, MethodReceiver)> = match recv.as_ref().map(|r| &*r.node) {
             Some(ExprNode::Const { path }) => {
                 let name = path.iter().map(|p| p.as_str()).filter(|p| !p.is_empty()).collect::<Vec<_>>().join("::");
@@ -12613,15 +12626,60 @@ fn walk_load_time_callee_paths(
             } else {
                 (method.as_str(), side)
             };
-            walk_load_time_method(class, called, on, if splat { 0 } else { given }, classes, visited, out, depth);
+            walk_load_time_method(class, called, on, if splat { 0 } else { given }, &supplied, classes, visited, out, depth);
             // (a `new` whose `super` reaches Class#new runs `initialize` too)
             if method.as_str() == "new" && side == MethodReceiver::Class && new_supers {
-                walk_load_time_method(class, "initialize", MethodReceiver::Instance, 0, classes, visited, out, depth);
+                walk_load_time_method(class, "initialize", MethodReceiver::Instance, 0, &[], classes, visited, out, depth);
             }
         }
     }
 
-    // Not into a closure: stored, it runs later (one called now is the callee's own walk's).
+    // A closure called right there (`-> { … }.call`) runs now: its body is walked as the expression's.
+    if let Some(closure) = invoked_lambda(e) {
+        let body = match &*closure.node {
+            ExprNode::Lambda { body, .. } => body,
+            _ => closure,
+        };
+        walk_load_time_callee_paths(body, current, classes, visited, out, depth);
+        // ...and the defaults the call leaves to run: an optional positional past what it passes (a closure fills
+        // its required ones first), a keyword it does not name
+        if let (ExprNode::Lambda { params, extra_params, rest_param, .. }, ExprNode::Send { args, .. }) = (&*closure.node, &*e.node) {
+            let given = args.iter().filter(|a| !matches!(&*a.node, ExprNode::Hash { .. } | ExprNode::KeywordSplat { .. })).count();
+            // (a splat or a `...` passes a count not known here, and a rest parameter's trailing required ones take
+            // arguments ahead of an optional: every default may run)
+            // (nor does one argument to a proc, which unpacks an Array over several parameters)
+            let proc_one = given == 1
+                && params.len() + extra_params.iter().filter(|p| !p.keyword).count() > 1
+                && matches!(&*e.node, ExprNode::Send { recv: Some(r), .. } if matches!(&*r.node, ExprNode::Send { method, .. } if method.as_str() == "proc"));
+            let splat = rest_param.is_some()
+                || proc_one
+                || args.iter().any(|a| matches!(&*a.node, ExprNode::Splat { .. } | ExprNode::ForwardArgs));
+            let named: Vec<&str> = match args.last().map(|a| &*a.node) {
+                Some(ExprNode::Hash { entries, kwargs: true }) if !entries.iter().any(|(k, _)| matches!(&*k.node, ExprNode::KeywordSplat { .. })) => entries
+                    .iter()
+                    .filter_map(|(k, _)| match &*k.node {
+                        ExprNode::Lit { value: Literal::Sym { value } } => Some(value.as_str()),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let mut optional = 0;
+            for p in extra_params {
+                let Some(default) = p.default.as_ref() else { continue };
+                let runs = if p.keyword {
+                    !named.contains(&p.name.as_str())
+                } else {
+                    optional += 1;
+                    splat || params.len() + optional > given
+                };
+                if runs {
+                    walk_load_time_callee_paths(default, current, classes, visited, out, depth);
+                }
+            }
+        }
+    }
+    // Not into a closure otherwise: stored, it runs later.
     if matches!(&*e.node, ExprNode::Lambda { .. }) {
         return;
     }
@@ -12664,6 +12722,7 @@ fn walk_load_time_method(
     called: &str,
     on: MethodReceiver,
     given: usize,
+    supplied: &[String],
     classes: &[LibraryClass],
     visited: &mut BTreeSet<String>,
     out: &mut BTreeSet<Vec<String>>,
@@ -12672,13 +12731,14 @@ fn walk_load_time_method(
     let mut owner = Some(class);
     let mut steps = 0;
     let mut given = given;
+    let mut supplied = supplied;
     while let Some(c) = owner {
         let defs: Vec<&MethodDef> = c.methods.iter().filter(|m| m.name.as_str() == called && m.receiver == on).collect();
         if !defs.is_empty() {
             // The receiver's class too: an inherited method's receiverless calls reach each receiver's overrides.
             // (and the count it is given, fewer arguments running more defaults, and the depth left: a shallower visit
             // stops before calls a deeper one follows)
-            let key = format!("{}>{}{}{called}/{given}/{depth}", class.name.0.as_str(), c.name.0.as_str(), if on == MethodReceiver::Class { "." } else { "#" });
+            let key = format!("{}>{}{}{called}/{given}/{depth}/{}", class.name.0.as_str(), c.name.0.as_str(), if on == MethodReceiver::Class { "." } else { "#" }, supplied.join(","));
             if !visited.insert(key) {
                 return;
             }
@@ -12690,7 +12750,9 @@ fn walk_load_time_method(
                 let required = m.params.iter().filter(positional).filter(|p| p.default.is_none()).count();
                 let defaults: Vec<&Expr> = m.params.iter().filter(positional).filter(|p| p.default.is_some()).enumerate()
                     .filter(|(i, _)| required + *i >= given).filter_map(|(_, p)| p.default.as_ref())
-                    .chain(m.params.iter().filter(|p| !positional(p)).filter_map(|p| p.default.as_ref()))
+                    .chain(m.params.iter().filter(|p| !positional(p))
+                        .filter(|p| !(p.keyword && supplied.iter().any(|k| k == p.name.as_str())))
+                        .filter_map(|p| p.default.as_ref()))
                     .collect();
                 for e in std::iter::once(&m.body).chain(defaults) {
                     walk_load_time_const_paths(e, out);
@@ -12706,6 +12768,8 @@ fn walk_load_time_method(
             // The ancestor's defaults are the ones its `super` leaves out: `super()` gives none, a bare one forwards.
             let Some(n) = supers else { return };
             given = n;
+            // (what keywords a `super` passes on is not tracked: the ancestor's defaults all count)
+            supplied = &[];
         }
         steps += 1;
         if steps > 32 {

@@ -23033,6 +23033,10 @@ mod declared_type_read_after_save;
 mod json_changed_in_place;
 #[path = "emit_and_run/json_update_columns.rs"]
 mod json_update_columns;
+#[path = "emit_and_run/extension_gem_package.rs"]
+mod extension_gem_package;
+#[path = "emit_and_run/json_held_values.rs"]
+mod json_held_values;
 
 // Concern shapes: an `included do` block's class/instance attributes.
 #[path = "emit_and_run/concern_included_cattr.rs"]
@@ -23356,6 +23360,12 @@ fn only_kernel_s_require_of_a_built_name_is_reported_on_spinel() {
 }
 #[path = "emit_and_run/url_class_side_options.rs"]
 mod url_class_side_options;
+#[path = "emit_and_run/enumerable_many.rs"]
+mod enumerable_many;
+#[path = "emit_and_run/validate_blocks.rs"]
+mod validate_blocks;
+#[path = "emit_and_run/nested_record_form.rs"]
+mod nested_record_form;
 #[path = "support/application_message_verifier.rs"]
 mod application_message_verifier;
 #[path = "emit_and_run/application_message_verifier.rs"]
