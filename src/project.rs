@@ -16182,19 +16182,12 @@ fn carry_extension_gems(app: &App, fixture: &Path, out: &mut Vec<(String, String
         let Some(version) = lock.version_of(name) else { continue };
         let Some(installed) = crate::i18n::gems::installed_gem_locked(&vfs, &roots, lock, name, version) else { continue };
         let root = format!("{EXTENSION_GEM_DIR}/{name}/");
-        let mut found = Vec::new();
-        walk_dir_into_skipping(&installed.join("lib"), &root, &[], &mut found)?;
-        walk_dir_into_skipping(&installed.join("ext"), &format!("{root}ext/"), &[], &mut found)?;
-        // Not a file reached through a symlink out of the gem: its target may be the host's.
+        // Not a file reached through a symlink out of the gem, nor read before that is known: its target may be the host's.
         let real_root = fs::canonicalize(&installed).unwrap_or_else(|_| installed.clone());
-        let source_of = |rel: &str| {
-            let inside = rel.strip_prefix(&root).unwrap_or(rel);
-            match inside.strip_prefix("ext/") {
-                Some(rest) => installed.join("ext").join(rest),
-                None => installed.join("lib").join(inside),
-            }
-        };
-        found.retain(|(rel, _)| !built(rel) && fs::canonicalize(source_of(rel)).is_ok_and(|real| real.starts_with(&real_root)));
+        let mut found = Vec::new();
+        walk_gem_files(&installed.join("lib"), &root, &real_root, &mut found);
+        walk_gem_files(&installed.join("ext"), &format!("{root}ext/"), &real_root, &mut found);
+        found.retain(|(rel, _)| !built(rel));
         out.extend(found);
         out.push((format!("{root}spin.toml"), format!("[package]\nname = {name:?}\nversion = {version:?}\n")));
         let features: Vec<String> = match lock.gemfile_requires.get(name).filter(|f| !f.is_empty()) {
@@ -16212,15 +16205,65 @@ fn carry_extension_gems(app: &App, fixture: &Path, out: &mut Vec<(String, String
             if !path.ends_with(".rb") || path.starts_with(EXTENSION_GEM_DIR) || !namespaces.iter().any(|ns| names_constant(content, ns)) {
                 continue;
             }
-            // One block, not a line each: each insertion lands at the same place, which would reverse them.
-            let missing: Vec<String> =
-                features.iter().map(|f| format!("require {f:?}")).filter(|line| !requires_feature(content, line)).collect();
-            if !missing.is_empty() {
-                insert_require_line(content, &missing.join("\n"));
-            }
+            insert_requires_in_order(content, &features.iter().map(|f| format!("require {f:?}")).collect::<Vec<_>>());
         }
     }
     Ok(())
+}
+
+/// Each text file under `dir` at `prefix`, whose real path lies under `real_root`: a symlink out of it is not read.
+fn walk_gem_files(dir: &Path, prefix: &str, real_root: &Path, out: &mut Vec<(String, String)>) {
+    let mut stack = vec![(dir.to_path_buf(), prefix.to_string())];
+    let mut walked = 0;
+    while let Some((dir, sub)) = stack.pop() {
+        walked += 1;
+        if walked > 512 {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            if !fs::canonicalize(&path).is_ok_and(|real| real.starts_with(real_root)) {
+                continue;
+            }
+            if path.is_dir() {
+                stack.push((path, format!("{sub}{name}/")));
+            } else if let Ok(text) = fs::read_to_string(&path) {
+                out.push((format!("{sub}{name}"), text));
+            }
+        }
+    }
+}
+
+/// The `require` lines a file lacks, in their listed order: those before the first one present go in as one block at the
+/// top, and each after one present goes below the one listed before it, so the file loads them as listed.
+fn insert_requires_in_order(content: &mut String, lines: &[String]) {
+    if lines.iter().all(|line| requires_feature(content, line)) {
+        return;
+    }
+    let first_present = lines.iter().position(|line| requires_feature(content, line));
+    let lead: Vec<&String> = lines[..first_present.unwrap_or(lines.len())].iter().filter(|line| !requires_feature(content, line)).collect();
+    for (i, line) in lines.iter().enumerate().skip(first_present.unwrap_or(lines.len())) {
+        if requires_feature(content, line) {
+            continue;
+        }
+        let previous = &lines[i - 1];
+        let at = content
+            .match_indices(previous.as_str())
+            .find(|(at, _)| content[..*at].ends_with('\n') || *at == 0)
+            .and_then(|(at, _)| content[at..].find('\n').map(|end| at + end + 1));
+        match at {
+            Some(at) => content.insert_str(at, &format!("{line}\n")),
+            None => insert_require_line(content, line),
+        }
+    }
+    if !lead.is_empty() {
+        insert_require_line(content, &lead.iter().map(|l| l.as_str()).collect::<Vec<_>>().join("\n"));
+    }
 }
 
 /// [`walk_dir_into`] with the directory names to skip given explicitly.
@@ -16719,6 +16762,12 @@ mod tests {
         assert!(names_constant("  raise SocketError, \"down\"\n", "SocketError"));
         assert!(names_constant("  raise SocketError\n", "SocketError"));
         assert!(names_constant("  def codec\n    Dicer\n  end\n", "Dicer"));
+        let mut file = String::from("require \"dicer/bootstrap\"\nclass A\nend\n");
+        insert_requires_in_order(&mut file, &["require \"dicer/bootstrap\"".into(), "require \"dicer/plugin\"".into()]);
+        assert_eq!(file, "require \"dicer/bootstrap\"\nrequire \"dicer/plugin\"\nclass A\nend\n");
+        let mut file = String::from("class A\nend\n");
+        insert_requires_in_order(&mut file, &["require \"a\"".into(), "require \"b\"".into()]);
+        assert_eq!(file, "require \"a\"\nrequire \"b\"\nclass A\nend\n");
         assert!(names_constant("    ::Dicer\n", "Dicer"));
         assert!(!names_constant("  # Dicer\n", "Dicer"));
         assert!(!names_constant("  raise \"Timeout waiting for pool tasks\"\n", "Timeout"));
