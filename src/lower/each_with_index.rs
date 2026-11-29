@@ -218,7 +218,7 @@ pub(super) fn unused_local(base: &str, taken: impl Fn(&str) -> bool) -> Symbol {
     }
 }
 
-pub(super) fn mentions_local(expr: &Expr, name: &str) -> bool {
+fn mentions_local(expr: &Expr, name: &str) -> bool {
     fn walk_lvalue(lv: &LValue, name: &str) -> bool {
         match lv {
             LValue::Var { name: n, .. } => n.as_str() == name,

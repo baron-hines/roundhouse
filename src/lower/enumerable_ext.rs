@@ -348,7 +348,7 @@ fn ground_index_with(expr: &mut Expr) -> bool {
             let key = match params.first() {
                 Some(param) => param.clone(),
                 None => super::each_with_index::unused_local("__index_with_key", |name| {
-                    super::each_with_index::mentions_local(body, name) || super::rebinds_local(body, name)
+                    super::view_to_library::view_uses_bare_name(body, name) || super::rebinds_local(body, name)
                 }),
             };
             (lambda(vec![key.clone()], pair(key_read(&key), body.clone()), *block_style), None)
@@ -1013,12 +1013,16 @@ mod tests {
         let multi_assigned = Expr::new(Span::synthetic(), ExprNode::MultiAssign {
             targets: vec![key_target()], value: int(1),
         });
+        let called = Expr::new(Span::synthetic(), ExprNode::Send {
+            recv: None, method: Symbol::from("__index_with_key"), args: Vec::new(), block: None, parenthesized: false,
+        });
         for (body, key) in [
             (int(0), "__index_with_key"),
             (var("__index_with_key"), "__index_with_key1"),
             (both, "__index_with_key2"),
             (or_assigned, "__index_with_key1"),
             (multi_assigned, "__index_with_key1"),
+            (called, "__index_with_key1"),
         ] {
             let block = Expr::new(Span::synthetic(), ExprNode::Lambda {
                 params: Vec::new(), rest_param: None, extra_params: Vec::new(), block_param: None,

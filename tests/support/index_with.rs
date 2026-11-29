@@ -50,6 +50,14 @@ pub fn overlay() -> super::emit_and_run::Overlay {
     %w[x].index_with { __index_with_key + __index_with_elem }
   end
 
+  def self.__index_with_key
+    "method"
+  end
+
+  def self.called_key
+    %w[x].index_with { __index_with_key }
+  end
+
   def self.reassigned_outer
     __index_with_key = "old"
     seen = %w[x].index_with { _, __index_with_key = "unused", "new"; "seen" }
@@ -69,5 +77,6 @@ raise "block without a parameter: #{Article.unset_rules.inspect}" unless Article
 raise "frozen constant: #{Article.stages_seen.inspect}" unless Article.stages_seen.to_a == [["history", true], ["checkout", true]]
 raise "captured locals: #{Article.captured_names.inspect}" unless Article.captured_names == { "x" => "leftright" }
 raise "multiple assignment to an outer local: #{Article.reassigned_outer.inspect}" unless Article.reassigned_outer == "new x,seen"
+raise "a method called like the key: #{Article.called_key.inspect}" unless Article.called_key == { "x" => "method" }
 puts "index_with contract passed"
 "#;
