@@ -54,6 +54,12 @@ pub(crate) fn diagnostics(app: &App, target: Option<BuildTarget>) -> Vec<Diagnos
             }
         }
     }
+    // A library class between a model and its base replays its `extend` too.
+    for class in app.library_classes.iter().filter(|class| !class.is_module) {
+        for expr in &class.unknown_calls {
+            record_extend(expr, &resolver, extended_by.entry(class.name.0.as_str()).or_default());
+        }
+    }
     let mut check =
         |hook: &MethodDef, model: &ClassId, answers: &dyn Fn(&str) -> bool, extensions: &mut Vec<ClassId>| {
             let Some(param) = hook.params.first().filter(|p| !p.keyword && !p.rest && !p.forwarding) else { return };
@@ -134,6 +140,16 @@ fn namespace<'a>(expr: &Expr, resolver: &'a ConstResolver) -> Option<&'a ClassId
     resolver.namespace(expr.span, path)
 }
 
+/// A `return`, a sequence that reaches one, or an `if` whose branches both do.
+fn always_returns(expr: &Expr) -> bool {
+    match &*expr.node {
+        ExprNode::Return { .. } => true,
+        ExprNode::Seq { exprs } => exprs.iter().any(always_returns),
+        ExprNode::If { then_branch, else_branch, .. } => always_returns(then_branch) && always_returns(else_branch),
+        _ => false,
+    }
+}
+
 /// Only an extend that the model lowering replays can supply a hook method.
 fn record_extend(expr: &Expr, resolver: &ConstResolver, modules: &mut Vec<ClassId>) {
     if expr.decisions & crate::expr::REPLAYED_CLASS_BODY != 0
@@ -167,8 +183,8 @@ impl Hook<'_> {
             ExprNode::Seq { exprs } => {
                 for stmt in exprs {
                     self.body(stmt, binding, value_used);
-                    // Ruby never runs the statements after an unconditional `return`.
-                    if matches!(&*stmt.node, ExprNode::Return { .. }) {
+                    // Ruby never runs the statements after one that always returns.
+                    if always_returns(stmt) {
                         break;
                     }
                 }

@@ -985,3 +985,44 @@ fn encryption_in_a_model_body_conditional_is_refused_at_its_line() {
     let (ok, err, _) = app.emit("spinel", false);
     assert!(ok && encryption_errors(&err).is_empty(), "{err}");
 }
+
+#[test]
+fn a_hook_can_call_a_method_a_library_class_ancestor_extends() {
+    let app = App::new("");
+    app.write(
+        "app/models/concerns/feature_methods.rb",
+        "module FeatureMethods\n  def install_feature(name) = (@features ||= []) << name\n  def features = @features\nend\n",
+    );
+    app.write(
+        "app/models/concerns/feature_hook.rb",
+        "module FeatureHook\n  def self.included(base)\n    base.install_feature(:enabled)\n  end\nend\n",
+    );
+    app.write("app/models/base_record.rb", "class BaseRecord < ApplicationRecord\n  self.abstract_class = true\nend\n");
+    // An intermediate class in a support file is indexed as a library class.
+    app.write(
+        "lib/registration.rb",
+        "class Registration\nend\nclass MidRecord < BaseRecord\n  self.abstract_class = true\n  extend FeatureMethods\nend\n",
+    );
+    app.write(
+        "app/models/credential.rb",
+        "class Credential < MidRecord\n  self.table_name = \"credentials\"\n  include FeatureHook\nend\n",
+    );
+    assert_eq!(run_model(&app, "p Credential.features"), "[:enabled]\n");
+}
+
+#[test]
+fn a_hook_declaration_after_a_conditional_that_always_returns_does_not_run() {
+    let app = App::new("  include TokenEncryption");
+    let hook = |other: &str| format!(
+        "module TokenEncryption\n  def self.included(base)\n    if base.name.nil?\n      return\n    else\n      {other}\n    end\n    base.encrypts :token\n  end\nend\n");
+    app.write("app/models/concerns/token_encryption.rb", &hook("return"));
+    let (ok, err, _) = app.emit("spinel", false);
+    assert!(ok, "{err}");
+    assert_eq!(run_model(&app, "puts Credential.table_name"), "credentials\n");
+
+    // One branch reaches the declaration, so it is still checked.
+    app.write("app/models/concerns/token_encryption.rb", &hook("nil"));
+    let (ok, err, out) = app.emit("spinel", false);
+    assert!(!ok && !out.exists(), "{err}");
+    assert!(err.contains("concerns/token_encryption.rb:8:5: error[unsupported]: encrypts "), "{err}");
+}
