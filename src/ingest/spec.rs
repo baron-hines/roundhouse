@@ -745,7 +745,7 @@ impl Reader<'_> {
         loop {
             let before = module.helpers.len();
             super::app::splice_test_helpers(&mut module, &included);
-            splice_helper_defs(&mut module, &self.config.helper_defs);
+            splice_helper_defs(&mut module, &self.config.helper_defs, &included);
             if module.helpers.len() == before {
                 break;
             }
@@ -1247,7 +1247,7 @@ fn first_line(text: &str) -> &str {
 
 /// Add the helper files' top-level `def`s a module reaches (its own code
 /// names them, or a def it took names them) and does not define itself.
-fn splice_helper_defs(module: &mut TestModule, defs: &[MethodDef]) {
+fn splice_helper_defs(module: &mut TestModule, defs: &[MethodDef], included: &[LibraryClass]) {
     let mut names = crate::det::HashSet::default();
     for t in &module.tests {
         referenced_names(&t.body, &mut names);
@@ -1262,6 +1262,11 @@ fn splice_helper_defs(module: &mut TestModule, defs: &[MethodDef]) {
         let mut grew = false;
         for def in defs {
             if !names.contains(def.name.as_str()) || module.helpers.iter().any(|h| h.name == def.name) {
+                continue;
+            }
+            // Not Object's where an included module defines the name: Ruby finds the module first, and the next
+            // round of `splice_test_helpers` takes its method.
+            if included.iter().any(|lc| lc.methods.iter().any(|m| m.receiver == MethodReceiver::Instance && m.name == def.name)) {
                 continue;
             }
             referenced_names(&def.body, &mut names);
