@@ -39,7 +39,10 @@ impl App {
             .join(target);
         // The writer leaves files it did not write, so a reused path would
         // let a later check read an earlier emit's output.
-        let _ = std::fs::remove_dir_all(&out);
+        match std::fs::remove_dir_all(&out) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => panic!("remove {}: {e}", out.display()),
+            _ => {}
+        }
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_roundhouse"));
         cmd.args(["--target", target])
             .arg(&self.0)
