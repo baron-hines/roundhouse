@@ -16555,14 +16555,23 @@ pub(super) fn splice_test_helpers(tm: &mut TestModule, helpers: &[LibraryClass])
     // body beats an included module).
     let mut pool: Vec<&crate::dialect::MethodDef> = Vec::new();
     for lc in helpers {
-        for m in &lc.methods {
+        for (i, m) in lc.methods.iter().enumerate() {
             if m.receiver != MethodReceiver::Instance {
+                continue;
+            }
+            // Not an earlier definition a later one in the same module body replaces, as Ruby's last `def` does.
+            if lc.methods[i + 1..].iter().any(|later| later.receiver == MethodReceiver::Instance && later.name == m.name) {
                 continue;
             }
             if tm.helpers.iter().any(|h| h.name == m.name) {
                 continue;
             }
             if tm.tests.iter().any(|t| t.name == m.name.as_str()) {
+                continue;
+            }
+            // Not every module's definition of a name: the one that answers first (`helpers` is in lookup order)
+            // is the method, so a call reached through another helper cannot take a later module's.
+            if pool.iter().any(|p| p.name == m.name) {
                 continue;
             }
             pool.push(m);
