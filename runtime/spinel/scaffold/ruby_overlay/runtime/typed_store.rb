@@ -53,17 +53,25 @@ module TypedStore
   # The gem's TypedHash over the stored text: the declared defaults in
   # declaration order, then what is stored (a stored key keeps a
   # default's place, another follows in stored order).
-  def self.normalized(serialized, defaults)
+  def self.normalized(serialized, defaults, integers = [])
     h = {}
     defaults.each { |k, v| h[k] = v }
-    parse(serialized).each { |k, v| h[k] = v.is_a?(Array) || v.is_a?(Hash) ? v.dup : v }
+    parse(serialized).each do |k, v|
+      h[k] = if integers.include?(k)
+        cast_integer(v)
+      elsif v.is_a?(Array) || v.is_a?(Hash)
+        v.dup
+      else
+        v
+      end
+    end
     h
   end
 
   # Returns the re-serialized store with `key` set — the caller
   # assigns it back to the column ivar.
-  def self.write(serialized, key, value, defaults = {})
-    h = normalized(serialized, defaults)
+  def self.write(serialized, key, value, defaults = {}, integers = [])
+    h = normalized(serialized, defaults, integers)
     h[key] = value
     @cache_key = nil
     YAML.dump(h)
@@ -72,8 +80,8 @@ module TypedStore
   # What the record saves: the TypedHash dumped, as the gem's attribute
   # type serializes it on every save. An empty one over no text stays NULL (the gem's empty default), and over text
   # (`--- {}`) is dumped as that text is.
-  def self.settle(serialized, defaults)
-    h = normalized(serialized, defaults)
+  def self.settle(serialized, defaults, integers = [])
+    h = normalized(serialized, defaults, integers)
     return nil if h.empty? && serialized.to_s.strip.empty?
     YAML.dump(h)
   end

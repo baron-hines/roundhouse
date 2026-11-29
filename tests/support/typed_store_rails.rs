@@ -77,9 +77,14 @@ e.update!(name: "e2")
 got << raw(e.id)
 n = Empty.create!(name: "n")
 got << raw(n.id)
+ActiveRecord::Base.connection.execute("insert into users (name, settings) values ('s', '---\navatar_source: \"5\"\n')")
+s5 = User.find_by(name: "s")
+got << s5.avatar_source
+s5.update!(name: "s2")
+got << raw(s5.id)
 "#;
 
-pub const WANT: &str = r#"["---\nprefers_color_scheme: system\nemail_notifications: false\ninbox_mentions: true\n", ["system", false, true, nil, nil], "---\nprefers_color_scheme: system\nemail_notifications: true\ninbox_mentions: true\ntotp_secret: x\navatar_source: 3\n", ["x", 3, true], ["system", true], "---\nprefers_color_scheme: system\nemail_notifications: false\ninbox_mentions: true\n", "---\nprefers_color_scheme: system\nemail_notifications: true\ninbox_mentions: true\ntotp_secret:\navatar_source: 3\n", [5, "dark"], "---\nprefers_color_scheme: dark\nemail_notifications: true\ninbox_mentions: true\nextra: 1\navatar_source: 5\n", ["---\nquota: 3\n", 3], [nil, "---\nquota: 3\nlevel:\n"], "--- {}\n", nil]"#;
+pub const WANT: &str = r#"["---\nprefers_color_scheme: system\nemail_notifications: false\ninbox_mentions: true\n", ["system", false, true, nil, nil], "---\nprefers_color_scheme: system\nemail_notifications: true\ninbox_mentions: true\ntotp_secret: x\navatar_source: 3\n", ["x", 3, true], ["system", true], "---\nprefers_color_scheme: system\nemail_notifications: false\ninbox_mentions: true\n", "---\nprefers_color_scheme: system\nemail_notifications: true\ninbox_mentions: true\ntotp_secret:\navatar_source: 3\n", [5, "dark"], "---\nprefers_color_scheme: dark\nemail_notifications: true\ninbox_mentions: true\nextra: 1\navatar_source: 5\n", ["---\nquota: 3\n", 3], [nil, "---\nquota: 3\nlevel:\n"], "--- {}\n", nil, 5, "---\nprefers_color_scheme: system\nemail_notifications: false\ninbox_mentions: true\navatar_source: 5\n"]"#;
 
 pub fn app() -> emit_and_run::Overlay {
     emit_and_run::empty_app()

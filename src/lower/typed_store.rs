@@ -396,6 +396,30 @@ fn read_body(col: &Symbol, a: &TypedStoreAttr) -> Expr {
         Some(d) => d,
         None => sp_expr(ExprNode::Lit { value: Literal::Nil }),
     };
+    let read = read_send(col, a, default);
+    // (a stored "5" is 5 to the gem's TypedHash, which casts what it loads through the field)
+    if is_integer(a) {
+        return sp_expr(ExprNode::Send {
+            recv: Some(sp_expr(ExprNode::Const { path: vec![Symbol::from("TypedStore")] })),
+            method: Symbol::from("cast_integer"),
+            args: vec![read],
+            block: None,
+            parenthesized: true,
+        });
+    }
+    read
+}
+
+fn is_integer(a: &TypedStoreAttr) -> bool {
+    !a.is_array && matches!(a.decl_ty.as_str(), "integer" | "big_integer")
+}
+
+/// The integer attributes' names: what `TypedStore.normalized` casts as the gem's TypedHash casts what it loads.
+fn integer_keys(attrs: &[TypedStoreAttr]) -> Expr {
+    sp_expr(ExprNode::Array { elements: attrs.iter().filter(|a| is_integer(a)).map(|a| str_lit(a.name.as_str())).collect(), style: Default::default() })
+}
+
+fn read_send(col: &Symbol, a: &TypedStoreAttr, default: Expr) -> Expr {
     sp_expr(ExprNode::Send {
         recv: Some(sp_expr(ExprNode::Const { path: vec![Symbol::from("TypedStore")] })),
         method: Symbol::from("read"),
@@ -493,7 +517,7 @@ pub(crate) fn settle_statements(model: &Model) -> Vec<Expr> {
             let settle = sp_expr(ExprNode::Send {
                 recv: Some(sp_expr(ExprNode::Const { path: vec![Symbol::from("TypedStore")] })),
                 method: Symbol::from("settle"),
-                args: vec![ivar_read(col), defaults_hash(attrs)],
+                args: vec![ivar_read(col), defaults_hash(attrs), integer_keys(attrs)],
                 block: None,
                 parenthesized: true,
             });
@@ -514,6 +538,7 @@ fn write_body(col: &Symbol, a: &TypedStoreAttr, value: Expr, attrs: &[TypedStore
             }),
             value,
             defaults_hash(attrs),
+            integer_keys(attrs),
         ],
         block: None,
         parenthesized: true,
