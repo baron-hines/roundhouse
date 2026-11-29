@@ -151,12 +151,30 @@ The supported subset:
   matches it with `===`, Mocha with `==`), are refused, as are spies
   (`have_received`), `and_call_original` and block implementations.
   What Roundhouse serves of Mocha on each target is what these chains
-  get. On an app method (a model's or a plain class's, instance or class
-  side) that covers `returns` and `with` of plain values and `anything`
-  on every target, Spinel included: the method answers from a typed
-  slot, the newest matching stub first, and a call no stub admits fails
-  as Mocha's unexpected invocation. The stub's answer has to have the
-  method's own type there, and Roundhouse does not check that yet.
+  get. An app method (a model's or a plain class's, instance or class
+  side) answers from a typed slot on every target, Spinel included, when
+  the analysis has its signature (from its body, or from the app's
+  `sig/*.rbs`) and it takes only required positional parameters (no
+  default, keyword, rest or block parameter). For such a method, `stubs`,
+  `expects`, counts, `raises`, `returns` and `with` of plain values and
+  `anything` are one ordered list: the newest matching stub answers, as
+  in Mocha, and a call no stub admits fails as Mocha's unexpected
+  invocation. The stub's answer has to have the method's own type there,
+  and Roundhouse does not check that yet. An instance method of an app
+  model that does not qualify keeps a narrower slot on every target: a
+  bare `stubs` and an `expects`, with no count or with `never`, `once`,
+  `twice` or `times(n)` (not a Range), record the call and answer nil, as
+  Mocha's stub does, and one `raises` of a named exception class (or its
+  `.new(...)`) records it and raises that class: the `.new(...)` form's
+  arguments are not kept, so the exception carries the class's default
+  message, not the one the test built. A chain neither slot takes (a `returns`, a `with`, a `stubs`
+  with a count, a second `raises`) on an object stays as written, which
+  the mocha gem answers on the Ruby family and nothing answers on
+  Spinel. One on a class or `any_instance` goes to the bridge: the mocha
+  gem on the Ruby family, and on Spinel a bridge that raises where it
+  runs. On the Ruby family such a model method's `returns` stub takes
+  precedence over a bare `stubs` of it, whatever order they were filed
+  in, because the gem replaces the method the slot guards.
 
 Roundhouse reads `spec/spec_helper.rb` and `spec/rails_helper.rb`, and
 the `spec/support/` files they load with the generated

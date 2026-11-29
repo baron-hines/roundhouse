@@ -1336,7 +1336,22 @@ fn lower_app_answer(span: crate::span::Span, chain: &Chain, ctx: &mut AppMethods
     };
 
     let name = format!("{}{}{}", chain.path, if class_side { "." } else { "#" }, chain.method.as_str());
-    let stem = slot_stem(&key);
+    // Not the readable stem alone: `FooBar` and `Foo::Bar` both read `FOO_BAR`, and a class-side guard checks no
+    // owner, so two methods sharing a stem would answer from one list. A later key whose stem is taken gets a suffix.
+    let stem = match ctx.answer_slots.get(&key) {
+        Some(slot) => slot.stem.clone(),
+        None => {
+            let base = slot_stem(&key);
+            let taken = |s: &str| ctx.answer_slots.values().any(|slot| slot.stem == s);
+            let mut stem = base.clone();
+            let mut n = 2;
+            while taken(&stem) {
+                stem = format!("{base}_{n}");
+                n += 1;
+            }
+            stem
+        }
+    };
     let slot = ctx.answer_slots.entry(key).or_insert_with(|| AnswerSlot {
         stem: stem.clone(),
         params: params.iter().zip(param_tys.iter()).map(|(p, t)| (p.name.clone(), (*t.ty).clone())).collect(),
