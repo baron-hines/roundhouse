@@ -232,9 +232,9 @@ void Init_x(void) {
 }"#,
         );
         assert!(rbi.contains("module Dicer\n  SIZE = "), "{rbi}");
-        let native = rbi.split("module Dicer::Native\n").nth(1).and_then(|rest| rest.split("end\n").next()).unwrap_or_default();
+        let native = rbi.split("module Dicer::Native\n").nth(1).and_then(|rest| rest.split("\nend\n").next()).unwrap_or_default();
         assert!(native.contains("  def self.twice(") && native.contains("  def twice("), "{rbi}");
-        let key = rbi.split("class Dicer::Key\n").nth(1).and_then(|rest| rest.split("end\n").next()).unwrap_or_default();
+        let key = rbi.split("class Dicer::Key\n").nth(1).and_then(|rest| rest.split("\nend\n").next()).unwrap_or_default();
         assert!(key.contains("  def sign(") && key.contains("  def self.generate("), "{rbi}");
         assert!(rbi.contains("def self.generate("), "{rbi}");
         assert!(!rbi.contains("lost"), "{rbi}");
@@ -248,7 +248,7 @@ rb_define_module_function(m, "roll", roll, 0);
 m = rb_define_module("DicerExtras");
 rb_define_module_function(m, "spare", spare, 0);"#,
         );
-        assert!(rbi.split("module Dicer\n").nth(1).is_some_and(|rest| rest.split("end\n").next().unwrap_or_default().contains("def self.roll(")), "{rbi}");
-        assert!(rbi.split("module DicerExtras\n").nth(1).is_some_and(|rest| rest.split("end\n").next().unwrap_or_default().contains("def self.spare(")), "{rbi}");
+        assert!(rbi.split("module Dicer\n").nth(1).is_some_and(|rest| rest.split("\nend\n").next().unwrap_or_default().contains("def self.roll(")), "{rbi}");
+        assert!(rbi.split("module DicerExtras\n").nth(1).is_some_and(|rest| rest.split("\nend\n").next().unwrap_or_default().contains("def self.spare(")), "{rbi}");
     }
 }
