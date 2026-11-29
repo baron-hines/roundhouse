@@ -2476,7 +2476,11 @@ module ActiveRecord
 
     # The timestamp a touch wrote is saved, not pending: Rails clears
     # the touched attribute's change, so `changed?` stays false after a
-    # rich text touches its record. Other pending changes stay pending.
+    # rich text touches its record. Other pending changes stay pending,
+    # but every `<col>_will_change!` mark ends: Rails' touch runs
+    # `changes_applied` and writes back only the values that differ. A
+    # model without `updated_at` writes nothing and keeps its marks, as
+    # Rails' touch returns early with no timestamp to write.
     # Kept beside the snapshot rather than written into it: the snapshot
     # IS the Hash `attributes` built, and a write into it widens every
     # model's `attributes` literal to one value type (Spinel then types
@@ -2484,6 +2488,7 @@ module ActiveRecord
     def _note_touched
       current = attributes
       @__touched_updated_at = current["updated_at"]
+      @__forced_changes = nil if self.class.schema_columns.include?(:updated_at)
       nil
     end
 
@@ -2836,7 +2841,7 @@ module ActiveRecord
     # Rails' `<col>_will_change!` (ActiveModel::Dirty#attribute_will_change!):
     # the column is pending even though its value equals the baseline, so
     # `changes_to_save` answers `[value, value]` for it and the next save
-    # writes it. The mark lasts until a save, `clear_<col>_change`,
+    # writes it. The mark lasts until a save, a touch, `clear_<col>_change`,
     # `restore_<col>!` or a rollback drops it, as Rails' forced change lasts
     # until its mutation tracker is replaced or forgets the attribute.
     def attribute_will_change!(name)
