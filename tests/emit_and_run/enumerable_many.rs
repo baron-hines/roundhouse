@@ -27,6 +27,14 @@ class Pairs
   end
 end
 
+module Audit
+  module Enumerable
+    def many?
+      :audit
+    end
+  end
+end
+
 module CustomMany
   def many?
     false

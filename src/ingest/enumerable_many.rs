@@ -18,15 +18,20 @@ pub(crate) fn add_many(app: &mut App) {
     let own_many = |lc: &crate::dialect::LibraryClass| lc.methods.iter().any(|m| m.name.as_str() == "many?" && m.receiver == MethodReceiver::Instance);
     let definers: crate::det::HashSet<String> =
         app.library_classes.iter().filter(|lc| own_many(lc)).map(|lc| lc.name.0.as_str().to_string()).collect();
-    let named = |n: &crate::ident::ClassId| {
-        let n = n.0.as_str().trim_start_matches("::");
-        definers.iter().any(|d| d == n || d.ends_with(&format!("::{n}")))
+    // (a name written from the top, `::M`, is that one only; a relative one may be any namespace's)
+    let named = |n: &crate::ident::ClassId| match n.0.as_str().strip_prefix("::") {
+        Some(top) => definers.contains(top),
+        None => {
+            let n = n.0.as_str();
+            definers.iter().any(|d| d == n || d.ends_with(&format!("::{n}")))
+        }
     };
+    let enumerable = |m: &crate::ident::ClassId| m.0.as_str().trim_start_matches("::") == "Enumerable";
     let wants = |lc: &crate::dialect::LibraryClass| {
         !lc.is_module
-            && lc.includes.iter().any(|m| m.0.as_str().trim_start_matches("::") == "Enumerable")
+            && lc.includes.iter().any(|m| enumerable(m))
             && !own_many(lc)
-            && !lc.includes.iter().any(|m| named(m))
+            && !lc.includes.iter().any(|m| !enumerable(m) && named(m))
             && !lc.parent.as_ref().is_some_and(|p| named(p))
     };
     if !app.library_classes.iter().any(wants) {
