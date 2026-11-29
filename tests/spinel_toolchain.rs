@@ -977,3 +977,8 @@ fn full_forwarding_keeps_the_native_argument_contract() {
 
 #[path = "spinel_toolchain/data_declaration_composition.rs"]
 mod data_declaration_composition;
+
+#[path = "support/keyword_splat_beside_keywords.rs"]
+mod keyword_splat_beside_keywords_contract;
+#[path = "spinel_toolchain/keyword_splat_beside_keywords.rs"]
+mod keyword_splat_beside_keywords;
