@@ -87,6 +87,20 @@ class GreeterTest < ActiveSupport::TestCase
     assert_equal "x", greeter.name
   end
 
+  test "a bare stub filed after a returning one wins" do
+    article = Article.new(title: "t", body: "a body long enough")
+    article.stubs(:label).returns("old")
+    article.stubs(:label)
+    assert_nil article.label
+  end
+
+  test "a returning stub filed after a bare one wins" do
+    article = Article.new(title: "t", body: "a body long enough")
+    article.stubs(:label)
+    article.stubs(:label).returns("new")
+    assert_equal "new", article.label
+  end
+
   test "a stub from an earlier test is gone" do
     assert_equal "real", Greeter.current.name
   end
@@ -95,6 +109,9 @@ end
 
 fn app(test: &str) -> emit_and_run::Overlay {
     emit_and_run::real_blog()
+        .edit("app/models/article.rb", "class Article < ApplicationRecord\n", "class Article < ApplicationRecord\n  def label\n    title\n  end\n")
+        // A model method the app's signatures type, so its stubs take the typed answer slot.
+        .write("sig/article_label.rbs", "class Article\n  def label: () -> String?\nend\n")
         .write("app/models/greeter.rb", GREETER)
         .write("test/models/greeter_test.rb", test)
 }

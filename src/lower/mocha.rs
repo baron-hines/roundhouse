@@ -1217,13 +1217,16 @@ fn lower_chain(span: crate::span::Span, chain: Chain, ctx: &mut AppMethods) -> O
             }
         }
     }
+    // The typed answer slot first, where it serves the chain: one ordered list per method, so a bare `stubs(:m)`
+    // filed after `stubs(:m).returns(v)` wins, as Mocha's newest matching stub does. Not two guards in a fixed order,
+    // which answers from whichever path the guard asks first, whatever order the test filed them in.
+    if let Some(served) = lower_app_answer(span, &chain, ctx) {
+        return Some(served);
+    }
     if ctx.has(&chain.path, chain.method.as_str()) {
         if let Some(served) = lower_app_method(span, &chain, ctx) {
             return Some(served);
         }
-    }
-    if let Some(served) = lower_app_answer(span, &chain, ctx) {
-        return Some(served);
     }
     if chain.instance.is_some() {
         return None;
