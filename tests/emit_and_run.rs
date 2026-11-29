@@ -23364,8 +23364,12 @@ mod url_class_side_options;
 mod enumerable_many;
 #[path = "emit_and_run/validate_blocks.rs"]
 mod validate_blocks;
+#[path = "emit_and_run/serialize_coder.rs"]
+mod serialize_coder;
 #[path = "emit_and_run/nested_record_form.rs"]
 mod nested_record_form;
+#[path = "emit_and_run/command_argument_parens.rs"]
+mod command_argument_parens;
 #[path = "support/application_message_verifier.rs"]
 mod application_message_verifier;
 #[path = "emit_and_run/application_message_verifier.rs"]

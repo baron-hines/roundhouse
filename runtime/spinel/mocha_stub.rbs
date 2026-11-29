@@ -7,6 +7,7 @@ class MochaStub
   def self.stub: (String name) -> MochaStub
   def self.expect: (String name, Integer expected) -> MochaStub
   def raising: (String class_name) -> MochaStub
+  def expecting: (Integer expected) -> MochaStub
   def raises: () -> String
   def allows?: () -> bool
   def never?: () -> bool

@@ -3192,7 +3192,7 @@ fn synth_initialize(
         let has_default = schema_default.is_some();
         let nullable = matches!(super::ty_of_column_slot(col), Ty::Union { .. })
             && (schema_default.is_none() || matches!(scoped, Some(crate::expr::Literal::Nil)));
-        let default = schema_default.unwrap_or_else(|| default_literal_for_ty(&col_ty));
+        let default = schema_default.clone().unwrap_or_else(|| default_literal_for_ty(&col_ty));
         // Defaults are stored database values, not assignments through
         // the enum type. In particular, a base constructor must not
         // dispatch its default through a child's different enum writer.
@@ -3236,6 +3236,32 @@ fn synth_initialize(
                 with_ty(Expr::new(Span::synthetic(), ExprNode::Ivar {
                     name: col_storage_name(col),
                 }), slot_ty)));
+            continue;
+        }
+
+        // A coded `serialize` column: only a supplied value reaches its writer, which notes it assigned; one not
+        // given keeps the NULL its reads and save answer with the declaration's `default:`.
+        if column.is_coded() {
+            // (the schema's default text, which the coder reads, where the declaration gives none)
+            // (not a `default_scope` value: that is the attribute's value, which only the writer's dump stores)
+            if !column.coded_default() && scoped.is_none() && let Some(text) = schema_default.clone().filter(|d| matches!(&*d.node, ExprNode::Lit { value: Literal::Str { .. } })) {
+                let slot_ty = super::ty_of_column_slot(col);
+                stmts.push(with_ty(Expr::new(Span::synthetic(), ExprNode::Assign {
+                    target: LValue::Ivar { name: col_storage_name(col) },
+                    value: with_ty(text, slot_ty.clone()),
+                }), slot_ty));
+            }
+            // A `default_scope` value is the attribute's, so it goes through the writer (the coder's dump) when the
+            // constructor is not given one, as Rails' scope attributes assign it.
+            if let Some(seed) = schema_default.clone().filter(|_| scoped.is_some()) {
+                let provided = bool_send(var_ref(attrs.clone()), "key?", lit_sym(col.name.clone()));
+                let value = Expr::new(Span::synthetic(), ExprNode::If { cond: provided, then_branch: lookup.clone(), else_branch: seed });
+                stmts.push(Expr::new(Span::synthetic(), ExprNode::Send {
+                    recv: Some(self_ref()), method: col_storage_setter(col), args: vec![value], block: None, parenthesized: false,
+                }));
+                continue;
+            }
+            stmts.push(given_value_assign(col, &attrs, lookup.clone()));
             continue;
         }
 
