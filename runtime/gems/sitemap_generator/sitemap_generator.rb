@@ -70,6 +70,8 @@ module SitemapGenerator
   # SitemapUrl#w3c_date: a String as it is, else iso8601 with Z as +00:00.
   def self.w3c_date(date)
     return date if date.is_a?(String)
+    # (an Integer answers no iso8601: the gem reads it as Unix time, in UTC)
+    return Time.at(date).utc.strftime("%Y-%m-%dT%H:%M:%S+00:00") if date.is_a?(Integer)
     date.iso8601.sub(/Z$/i, "+00:00")
   end
 
