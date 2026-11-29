@@ -773,38 +773,41 @@ fn a_shared_synthetic_span_does_not_make_a_second_default_scope_claimed() {
     use roundhouse::expr::ExprNode;
     use roundhouse::span::Span;
 
-    let fixture = App::new(
-        "  default_scope { where(token: 'first') }\n  Credential.default_scope { where(token: 'private') }",
-    );
-    let (mut app, _) =
-        roundhouse::ingest::prism::scope(|| roundhouse::ingest::ingest_app(&fixture.0).unwrap());
-    roundhouse::analyze::Analyzer::new(&app).analyze(&mut app);
-    let model = app
-        .models
-        .iter_mut()
-        .find(|m| m.name.0.as_str() == "Credential")
-        .unwrap();
-    let mut scopes = 0;
-    for item in &mut model.body {
-        if let ModelBodyItem::Unknown { expr, .. } = item
-            && let ExprNode::Send { method, .. } = &*expr.node
-            && method.as_str() == "default_scope"
-        {
-            expr.span = Span::synthetic();
-            scopes += 1;
+    // Every `default_scope` gets the same synthetic span, so only the
+    // expression itself can tell the claimed call from the refused one.
+    let refusals = |body: &str, calls: usize| {
+        let fixture = App::new(body);
+        let (mut app, _) =
+            roundhouse::ingest::prism::scope(|| roundhouse::ingest::ingest_app(&fixture.0).unwrap());
+        roundhouse::analyze::Analyzer::new(&app).analyze(&mut app);
+        let model = app
+            .models
+            .iter_mut()
+            .find(|m| m.name.0.as_str() == "Credential")
+            .unwrap();
+        let mut scopes = 0;
+        for item in &mut model.body {
+            if let ModelBodyItem::Unknown { expr, .. } = item
+                && let ExprNode::Send { method, .. } = &*expr.node
+                && method.as_str() == "default_scope"
+            {
+                expr.span = Span::synthetic();
+                scopes += 1;
+            }
         }
-    }
-    assert_eq!(scopes, 2);
-    let errors = roundhouse::analyze::diagnose(&app);
-    assert_eq!(
+        assert_eq!(scopes, calls, "{body}");
+        let errors = roundhouse::analyze::diagnose(&app);
         errors
             .iter()
             .filter(|d| matches!(&d.kind,
         DiagnosticKind::Unsupported { construct, .. } if construct.as_str() == "default_scope"))
-            .count(),
-        1,
-        "{errors:?}"
-    );
+            .count()
+    };
+    let bare = "  default_scope { where(token: 'first') }";
+    let qualified = "  Credential.default_scope { where(token: 'private') }";
+    assert_eq!(refusals(bare, 1), 0, "the bare call is claimed");
+    assert_eq!(refusals(qualified, 1), 1, "the constant receiver is refused");
+    assert_eq!(refusals(&format!("{bare}\n{qualified}"), 2), 1, "each keeps its own result");
 }
 
 #[test]
@@ -937,4 +940,21 @@ fn a_reopening_that_clears_the_abstract_marker_keeps_the_declared_base() {
         app.write("app/models/credential.rb", "class Credential < BaseRecord\nend\n");
         assert_eq!(run_model(&app, "puts Credential.table_name"), "credentials\n", "{declaration} and {reopening}");
     }
+}
+
+#[test]
+fn a_hook_declaration_after_an_unconditional_return_does_not_run() {
+    let app = App::new("  include TokenEncryption");
+    let hook = |guard: &str| format!(
+        "module TokenEncryption\n  def self.included(base)\n    {guard}\n    base.encrypts :token\n  end\nend\n");
+    app.write("app/models/concerns/token_encryption.rb", &hook("return"));
+    let (ok, err, _) = app.emit("spinel", false);
+    assert!(ok, "{err}");
+    assert_eq!(run_model(&app, "puts Credential.table_name"), "credentials\n");
+
+    // A conditional return can fall through, so the declaration is still checked.
+    app.write("app/models/concerns/token_encryption.rb", &hook("return if base.name.nil?"));
+    let (ok, err, out) = app.emit("spinel", false);
+    assert!(!ok && !out.exists(), "{err}");
+    assert!(err.contains("concerns/token_encryption.rb:4:5: error[unsupported]: encrypts "), "{err}");
 }

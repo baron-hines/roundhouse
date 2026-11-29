@@ -167,6 +167,10 @@ impl Hook<'_> {
             ExprNode::Seq { exprs } => {
                 for stmt in exprs {
                     self.body(stmt, binding, value_used);
+                    // Ruby never runs the statements after an unconditional `return`.
+                    if matches!(&*stmt.node, ExprNode::Return { .. }) {
+                        break;
+                    }
                 }
             }
             ExprNode::If { cond, then_branch, else_branch } => {
