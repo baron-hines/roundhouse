@@ -2729,13 +2729,20 @@ module ActiveRecord
       snap
     end
 
+    # A model with a typed_store column defines its own: the text each such column held as loaded.
+    def _typed_store_stored
+      {}
+    end
+
     # A model with a JSON column defines its own; an update reaches it through `attributes`, which Dirty reads.
     def _settle_held_columns
       nil
     end
 
     def _note_hydrated
+      stored = _typed_store_stored
       @__last_saved_attributes = _attributes_snapshot
+      stored.each { |k, v| @__last_saved_attributes[k] = v }
       @__touched_updated_at = nil
       @__unloaded_writes = nil
       nil

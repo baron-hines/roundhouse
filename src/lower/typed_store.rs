@@ -151,6 +151,22 @@ pub(crate) fn typed_store_decls(
 /// (`typed_store_ty`), matching the analyzer's dispatch registration.
 pub(crate) fn push_typed_store_methods(methods: &mut Vec<MethodDef>, model: &Model) {
     let stores = typed_store_decls(&model.body);
+    // `def _typed_store_stored = { "<col>" => @<col> }`: the text a load read, which Dirty's baseline keeps, so a save
+    // that settles it into the TypedHash's YAML writes it, as Rails finds the column changed in place.
+    if !stores.is_empty() {
+        let entries = stores.iter().map(|(col, _)| (str_lit(col.as_str()), ivar_read(col))).collect();
+        let hash_ty = Ty::Hash { key: std::sync::Arc::new(Ty::Str), value: std::sync::Arc::new(Ty::Union { variants: vec![Ty::Str, Ty::Nil].into() }) };
+        push_synth_instance_method(
+            methods,
+            model,
+            Symbol::from("_typed_store_stored"),
+            Vec::new(),
+            sp_expr(ExprNode::Hash { entries, kwargs: false }),
+            Some(super::model_to_library::fn_sig(vec![], hash_ty)),
+            AccessorKind::Method,
+            false,
+        );
+    }
     for (col, attrs) in &stores {
         push_store_hash_methods(methods, model, col, attrs);
         for a in attrs {
@@ -228,6 +244,16 @@ pub(crate) fn push_typed_store_methods(methods: &mut Vec<MethodDef>, model: &Mod
             // narrows it immediately, so nothing downstream stays wide.
             let (writer_ty, writer_value) = if a.is_bool {
                 (Ty::Untyped, bool_cast(value_ref()))
+            } else if !a.is_array && matches!(a.decl_ty.as_str(), "integer" | "big_integer") {
+                // (ActiveModel's Integer cast: a form's "3" is stored as 3, "" as nil)
+                let cast = sp_expr(ExprNode::Send {
+                    recv: Some(sp_expr(ExprNode::Const { path: vec![Symbol::from("TypedStore")] })),
+                    method: Symbol::from("cast_integer"),
+                    args: vec![value_ref()],
+                    block: None,
+                    parenthesized: true,
+                });
+                (Ty::Untyped, cast)
             } else {
                 (attr_ty, value_ref())
             };
@@ -237,7 +263,7 @@ pub(crate) fn push_typed_store_methods(methods: &mut Vec<MethodDef>, model: &Mod
                 model,
                 Symbol::from(format!("{}=", a.name.as_str())),
                 vec![Param::positional(value.clone())],
-                write_body(col, a, writer_value),
+                write_body(col, a, writer_value, attrs),
                 Some(super::model_to_library::fn_sig(vec![(value, writer_ty)], Ty::Nil)),
                 AccessorKind::Method,
                 true,
@@ -434,8 +460,35 @@ pub(crate) fn bool_cast(value: Expr) -> Expr {
     and(and(ne("0"), ne("")), ne("false"))
 }
 
-/// `@<col> = TypedStore.write(@<col>, "<name>", <value>)`.
-fn write_body(col: &Symbol, a: &TypedStoreAttr, value: Expr) -> Expr {
+/// The declared defaults the gem's TypedHash starts from, in declaration order: every attribute whose default is not
+/// nil (a nil default is no key until written).
+fn defaults_hash(attrs: &[TypedStoreAttr]) -> Expr {
+    sp_expr(ExprNode::Hash {
+        entries: attrs.iter().filter(|a| !a.nilable()).filter_map(|a| Some((str_lit(a.name.as_str()), a.default.clone()?))).collect(),
+        kwargs: false,
+    })
+}
+
+/// `@<col> = TypedStore.settle(@<col>, <defaults>)` for each `typed_store` column: the gem's TypedHash (the declared
+/// defaults, then what is stored) is what the record saves, as its attribute type serializes it.
+pub(crate) fn settle_statements(model: &Model) -> Vec<Expr> {
+    typed_store_decls(&model.body)
+        .iter()
+        .map(|(col, attrs)| {
+            let settle = sp_expr(ExprNode::Send {
+                recv: Some(sp_expr(ExprNode::Const { path: vec![Symbol::from("TypedStore")] })),
+                method: Symbol::from("settle"),
+                args: vec![ivar_read(col), defaults_hash(attrs)],
+                block: None,
+                parenthesized: true,
+            });
+            sp_expr(ExprNode::Assign { target: LValue::Ivar { name: col.clone() }, value: settle })
+        })
+        .collect()
+}
+
+/// `@<col> = TypedStore.write(@<col>, "<name>", <value>, <defaults>)`.
+fn write_body(col: &Symbol, a: &TypedStoreAttr, value: Expr, attrs: &[TypedStoreAttr]) -> Expr {
     let write = sp_expr(ExprNode::Send {
         recv: Some(sp_expr(ExprNode::Const { path: vec![Symbol::from("TypedStore")] })),
         method: Symbol::from("write"),
@@ -445,6 +498,7 @@ fn write_body(col: &Symbol, a: &TypedStoreAttr, value: Expr) -> Expr {
                 value: Literal::Str { value: a.name.as_str().to_string() },
             }),
             value,
+            defaults_hash(attrs),
         ],
         block: None,
         parenthesized: true,

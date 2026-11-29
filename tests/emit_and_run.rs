@@ -23370,3 +23370,5 @@ mod serialize_coder;
 mod nested_record_form;
 #[path = "emit_and_run/command_argument_parens.rs"]
 mod command_argument_parens;
+#[path = "emit_and_run/typed_store_rails.rs"]
+mod typed_store_rails;

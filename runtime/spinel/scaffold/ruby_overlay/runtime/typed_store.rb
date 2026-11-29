@@ -35,12 +35,39 @@ module TypedStore
     h.key?(key) ? h[key] : default
   end
 
+  # ActiveModel's Integer cast, as an `s.integer` writer takes a value: blank is nil, true and false 1 and 0.
+  def self.cast_integer(value)
+    return nil if value.nil?
+    return 1 if value == true
+    return 0 if value == false
+    return nil if value.is_a?(String) && value.strip.empty?
+    value.to_i
+  end
+
+  # The gem's TypedHash over the stored text: the declared defaults in
+  # declaration order, then what is stored (a stored key keeps a
+  # default's place, another follows in stored order).
+  def self.normalized(serialized, defaults)
+    h = {}
+    defaults.each { |k, v| h[k] = v }
+    parse(serialized).each { |k, v| h[k] = v }
+    h
+  end
+
   # Returns the re-serialized store with `key` set — the caller
   # assigns it back to the column ivar.
-  def self.write(serialized, key, value)
-    h = parse(serialized).dup
+  def self.write(serialized, key, value, defaults = {})
+    h = normalized(serialized, defaults)
     h[key] = value
     @cache_key = nil
+    YAML.dump(h)
+  end
+
+  # What the record saves: the TypedHash dumped, as the gem's attribute
+  # type serializes it on every save (NULL stays NULL while it is empty).
+  def self.settle(serialized, defaults)
+    h = normalized(serialized, defaults)
+    return serialized if h.empty?
     YAML.dump(h)
   end
 
@@ -69,7 +96,12 @@ module TypedStore
     def []=(key, value)
       k = key.to_s
       cast = @record.__send__(:"__rh_#{@column}_cast", k, value)
-      @record.instance_variable_set(@ivar, TypedStore.write(serialized, k, cast))
+      defaults = {}
+      declared.each do |dk|
+        dv = @record.__send__(:"__rh_#{@column}_default", dk)
+        defaults[dk] = dv unless dv.nil?
+      end
+      @record.instance_variable_set(@ivar, TypedStore.write(serialized, k, cast, defaults))
       value
     end
 
