@@ -60,7 +60,7 @@ pub(super) fn ingest(app: &mut App, source: &str, path: &str) {
         app.sitemap_gaps.push(gap(Span { file: file_id, start: 0, end: 0 }, "config/sitemap.rb did not parse once its `create` block was rewritten"));
         return;
     };
-    let skeleton = "class SitemapGenerator::Interpreter\n  include Rails.application.routes.url_helpers\n\n  def self.run(opts = {})\n    opts = opts.dup\n    config_file = opts.delete(:config_file)\n    raise SitemapGenerator::SitemapError, \"only config/sitemap.rb is compiled into this build, not #{config_file}\" unless config_file.nil? || config_file.to_s == \"config/sitemap.rb\" || config_file.to_s.end_with?(\"/config/sitemap.rb\")\n    interpreter = new(opts)\n    interpreter.roundhouse_sitemap_config\n    interpreter\n  end\n\n  def roundhouse_sitemap_config\n    nil\n  end\nend\n";
+    let skeleton = "class SitemapGenerator::Interpreter\n  include Rails.application.routes.url_helpers\n\n  def self.run(opts = {})\n    opts = opts.dup\n    config_file = opts.delete(:config_file)\n    raise SitemapGenerator::SitemapError, \"only config/sitemap.rb is compiled into this build, not #{config_file}\" unless config_file.nil? || File.expand_path(config_file.to_s) == File.expand_path(\"config/sitemap.rb\", Rails.root.to_s)\n    interpreter = new(opts)\n    interpreter.roundhouse_sitemap_config\n    interpreter\n  end\n\n  def roundhouse_sitemap_config\n    nil\n  end\nend\n";
     let parsed = super::prism::scope(|| super::ingest_library_classes(skeleton.as_bytes(), "<sitemap_generator config>")).0;
     let Ok(mut classes) = parsed else {
         app.sitemap_gaps.push(gap(Span { file: file_id, start: 0, end: 0 }, "the compiled sitemap config did not parse"));
@@ -215,12 +215,17 @@ fn rewrite(source: &str) -> (String, Vec<(u32, u32, String)>) {
     ruby_prism::Visit::visit(&mut finder, &parsed.node());
     let mut edits = finder.edits;
     edits.sort_by_key(|(at, _, _)| *at);
-    // An offset of the source as it reads in the rewritten text: past each edit before it, by what the edit grew.
-    let moved = |offset: usize| -> u32 {
-        let grown: isize = edits.iter().filter(|(start, _, _)| *start < offset).map(|(start, end, text)| text.len() as isize - (*end as isize - *start as isize)).sum();
+    // An offset of the source as it reads in the rewritten text: past each edit before it, by what the edit grew. A
+    // gap's start goes past an insertion made at that very offset (the text it covers follows it), its end does not.
+    let moved = |offset: usize, start: bool| -> u32 {
+        let grown: isize = edits
+            .iter()
+            .filter(|(at, end, _)| *at < offset || (start && *at == offset && *end == *at))
+            .map(|(at, end, text)| text.len() as isize - (*end as isize - *at as isize))
+            .sum();
         (offset as isize + grown) as u32
     };
-    let gaps = finder.gaps.iter().map(|(start, end, why)| (moved(*start), moved(*end), why.clone())).collect();
+    let gaps = finder.gaps.iter().map(|(start, end, why)| (moved(*start, true), moved(*end, false), why.clone())).collect();
     let mut text = source.to_string();
     for (start, end, insert) in edits.iter().rev() {
         text.replace_range(*start..*end, insert);
@@ -267,6 +272,11 @@ mod tests {
         let (text, gaps) = rewrite(src);
         let (start, end, _) = &gaps[0];
         assert_eq!(&text[*start as usize..*end as usize], "images: []");
+        // (a gap right after an insertion: the block parameter goes in at `self`'s own offset)
+        let src = "SitemapGenerator::Sitemap.create(){self}\n";
+        let (text, gaps) = rewrite(src);
+        let (start, end, _) = &gaps[0];
+        assert_eq!(&text[*start as usize..*end as usize], "self");
     }
 
     #[test]
