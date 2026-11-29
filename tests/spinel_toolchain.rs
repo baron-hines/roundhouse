@@ -110,6 +110,10 @@ mod json_update_columns;
 mod json_changed_in_place_app;
 #[path = "spinel_toolchain/json_changed_in_place.rs"]
 mod json_changed_in_place;
+#[path = "support/webauthn_lib.rs"]
+mod webauthn_lib;
+#[path = "spinel_toolchain/webauthn_native.rs"]
+mod webauthn_native;
 #[path = "support/view_component_gem.rs"]
 mod view_component_gem;
 #[path = "spinel_toolchain/view_component.rs"]
