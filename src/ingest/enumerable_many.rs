@@ -4,18 +4,30 @@
 //! the method, written as ActiveSupport's: without a block, more than one element; with one, more than one element the
 //! block accepts, stopping at the second.
 //!
-//! Not a class that defines its own `many?`, which Ruby finds before the module's.
+//! Not a class that defines its own `many?`, which Ruby finds before the module's, nor one with another mixin or a
+//! parent that defines one.
 
 use crate::app::App;
 use crate::dialect::MethodReceiver;
 
-const SOURCE: &str = "class GeneratedEnumerableMany\n  def many?\n    return to_a.length > 1 unless block_given?\n\n    count = 0\n    each do |item|\n      count += 1 if yield(item)\n      return true if count > 1\n    end\n    false\n  end\nend\n";
+const SOURCE: &str = "class GeneratedEnumerableMany\n  def many?\n    return to_a.length > 1 unless block_given?\n\n    count = 0\n    each do |*args|\n      count += 1 if yield(*args)\n      return true if count > 1\n    end\n    false\n  end\nend\n";
 
 pub(crate) fn add_many(app: &mut App) {
+    // (nor one whose other mixins or ancestors define many?: Ruby may find theirs first, and which comes first is
+    // not decided here)
+    let own_many = |lc: &crate::dialect::LibraryClass| lc.methods.iter().any(|m| m.name.as_str() == "many?" && m.receiver == MethodReceiver::Instance);
+    let definers: crate::det::HashSet<String> =
+        app.library_classes.iter().filter(|lc| own_many(lc)).map(|lc| lc.name.0.as_str().to_string()).collect();
+    let named = |n: &crate::ident::ClassId| {
+        let n = n.0.as_str().trim_start_matches("::");
+        definers.iter().any(|d| d == n || d.ends_with(&format!("::{n}")))
+    };
     let wants = |lc: &crate::dialect::LibraryClass| {
         !lc.is_module
             && lc.includes.iter().any(|m| m.0.as_str().trim_start_matches("::") == "Enumerable")
-            && !lc.methods.iter().any(|m| m.name.as_str() == "many?" && m.receiver == MethodReceiver::Instance)
+            && !own_many(lc)
+            && !lc.includes.iter().any(|m| named(m))
+            && !lc.parent.as_ref().is_some_and(|p| named(p))
     };
     if !app.library_classes.iter().any(wants) {
         return;

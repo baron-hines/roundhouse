@@ -16,11 +16,38 @@ const BAG: &str = r#"class Bag
     self
   end
 end
+
+class Pairs
+  include Enumerable
+
+  def each
+    yield :a, 1
+    yield :b, 1
+    self
+  end
+end
+
+module CustomMany
+  def many?
+    false
+  end
+end
+
+class Custom
+  include Enumerable
+  include CustomMany
+
+  def each
+    yield 1
+    yield 2
+    self
+  end
+end
 "#;
 
-const WANT: &str = "[true, false, true, false]";
+const WANT: &str = "[true, false, true, false, true, false]";
 
-const SCRIPT: &str = r#"got = [Bag.new([1, 2]).many?, Bag.new([1]).many?, Bag.new([1, 2, 3]).many? { |x| x > 1 }, Bag.new([1, 2]).many? { |x| x > 1 }]
+const SCRIPT: &str = r#"got = [Bag.new([1, 2]).many?, Bag.new([1]).many?, Bag.new([1, 2, 3]).many? { |x| x > 1 }, Bag.new([1, 2]).many? { |x| x > 1 }, Pairs.new.many? { |_key, value| value == 1 }, Custom.new.many?]
 "#;
 
 fn app() -> emit_and_run::Overlay {
