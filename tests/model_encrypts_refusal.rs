@@ -303,6 +303,38 @@ fn another_openings_definition_cannot_admit_a_conditional_declaration() {
 }
 
 #[test]
+fn a_concern_dependency_included_earlier_supplies_encrypts() {
+    let conditional = "  if ENV[\"SKIP_ENCRYPTION\"].nil?\n    self.encrypts :token\n  end";
+    let concerns = [
+        ("token_encryption", "module TokenEncryption\n  extend ActiveSupport::Concern\n  class_methods do\n    def encrypts(*)\n      nil\n    end\n  end\nend\n"),
+        ("wrapper", "module Wrapper\n  extend ActiveSupport::Concern\n  include TokenEncryption\nend\n"),
+        ("outer", "module Outer\n  extend ActiveSupport::Concern\n  include Wrapper\nend\n"),
+        ("plain_wrapper", "module PlainWrapper\n  include TokenEncryption\nend\n"),
+    ];
+    // A concern installs its concern dependencies on the model. A plain module
+    // that includes one gets the class methods itself, so Rails encrypts.
+    for (module, supplies) in [("TokenEncryption", true), ("Wrapper", true), ("Outer", true), ("PlainWrapper", false)] {
+        for first in [true, false] {
+            let (body, line) = if first {
+                (format!("  include {module}\n{conditional}"), 4)
+            } else {
+                (format!("{conditional}\n  include {module}"), 3)
+            };
+            let app = App::new(&body);
+            for (file, source) in concerns {
+                app.write(&format!("app/models/concerns/{file}.rb"), source);
+            }
+            let refused = !(first && supplies);
+            let (ok, err, out) = app.emit("spinel", false);
+            assert_eq!(ok, !refused, "{body}\n{err}");
+            assert_eq!(out.exists(), ok);
+            let at = format!("credential.rb:{line}:5: error[unsupported]: encrypts ");
+            assert_eq!(err.matches(&at).count(), usize::from(refused), "{err}");
+        }
+    }
+}
+
+#[test]
 fn a_hook_uses_the_class_methods_installed_when_it_runs() {
     let declaration = "  def self.encrypts(_name) = nil";
     let include = "  include TokenEncryption";

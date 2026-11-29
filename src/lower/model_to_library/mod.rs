@@ -1034,6 +1034,27 @@ pub(crate) fn encrypts_diagnostics(app: &crate::App) -> Vec<crate::diagnostic::D
     let mut seen = HashSet::default();
     let resolver = app.const_resolver.for_sources(&app.sources);
     let methods = crate::analyze::SourceMethodIndex::new(app);
+    // Including a concern installs the concerns it includes, as Rails' concern
+    // dependencies do. A plain module keeps a concern's class methods to itself.
+    let concerns: HashMap<&ClassId, &Vec<ClassId>> = app
+        .library_classes
+        .iter()
+        .filter(|lc| lc.is_module && crate::app::extends_active_support_concern(lc))
+        .map(|lc| (&lc.name, &lc.includes))
+        .collect();
+    let installs = |module: &ClassId, owner: &ClassId| {
+        let mut pending = vec![module];
+        let mut visited = HashSet::default();
+        while let Some(module) = pending.pop() {
+            if module == owner {
+                return true;
+            }
+            if visited.insert(module) && let Some(deps) = concerns.get(module) {
+                pending.extend(deps.iter().filter(|dep| concerns.contains_key(dep)));
+            }
+        }
+        false
+    };
     for model in &app.models {
         let refuse = |span: crate::span::Span| crate::diagnostic::Diagnostic::unsupported(
             span, None, "encrypts",
@@ -1053,7 +1074,8 @@ pub(crate) fn encrypts_diagnostics(app: &crate::App) -> Vec<crate::diagnostic::D
             let includes = |owner: &crate::ident::ClassId| model.body.iter().any(|item| matches!(item,
                 crate::dialect::ModelBodyItem::Unknown { expr, .. } if before(expr.span)
                     && matches!(&*expr.node, ExprNode::Send { recv: None, method, args, .. } if method.as_str() == "include"
-                        && args.iter().any(|a| matches!(&*a.node, ExprNode::Const { path } if resolver.namespace(a.span, path) == Some(owner))))));
+                        && args.iter().any(|a| matches!(&*a.node, ExprNode::Const { path }
+                            if resolver.namespace(a.span, path).is_some_and(|module| installs(module, owner)))))));
             parent_defines
                 || model.methods().any(|m| m.receiver == crate::dialect::MethodReceiver::Class
                     && m.name.as_str() == "encrypts"
