@@ -40,12 +40,40 @@ const LAZY: &str = r#"class Lazy < ApplicationRecord
 end
 "#;
 
+const BOXED: &str = r#"class Boxed < ApplicationRecord
+  self.table_name = "boxes"
+  serialize :arguments, coder: Args
+end
+"#;
+
+const MY_CODERS: &str = r#"module MyCoders
+  class JSON
+    def self.load(data)
+      data.nil? ? [:none] : data.split(",")
+    end
+
+    def self.dump(data)
+      Array(data).join(",")
+    end
+  end
+end
+"#;
+
+const CODED: &str = r#"class Coded < ApplicationRecord
+  self.table_name = "tasks"
+  serialize :arguments, coder: MyCoders::JSON
+end
+"#;
+
 const APPLICATION_RECORD: &str = "class ApplicationRecord < ActiveRecord::Base\n  self.abstract_class = true\nend\n";
 
 const SCHEMA: &str = r#"ActiveRecord::Schema.define do
   create_table "tasks", force: :cascade do |t|
     t.text "arguments"
     t.string "name"
+  end
+  create_table "boxes", force: :cascade do |t|
+    t.text "arguments", default: "[1]"
   end
 end
 "#;
@@ -83,9 +111,24 @@ h.save!
 got << raw(h.id)
 got << Counted.new.arguments
 got << Lazy.new.arguments
+h2 = Seeded.new(name: "h2")
+h2.arguments
+h2.arguments = nil
+got << h2.arguments
+h2.save!
+got << raw(h2.id)
+b = Boxed.new
+got << b.arguments
+b.save!
+got << ActiveRecord::Base.connection.select_value("select arguments from boxes where id = #{b.id}")
+c = Coded.new(arguments: ["a", "b"])
+c.save!
+got << raw(c.id)
+got << Coded.find(c.id).arguments
+got << Coded.new.arguments
 "#;
 
-const WANT: &str = r#"[[], nil, "[1,\"x\"]", [1, "x"], [1, "x", 2], [], nil, [9], "[9]", [], "[9]", [], nil, [9], [7]]"#;
+const WANT: &str = r#"[[], nil, "[1,\"x\"]", [1, "x"], [1, "x", 2], [], nil, [9], "[9]", [], "[9]", [], nil, [9], [7], [], nil, [1], "[1]", "a,b", ["a", "b"], [:none]]"#;
 
 fn app() -> emit_and_run::Overlay {
     emit_and_run::empty_app()
@@ -96,6 +139,9 @@ fn app() -> emit_and_run::Overlay {
         .write("app/models/seeded.rb", SEEDED)
         .write("app/models/counted.rb", COUNTED)
         .write("app/models/lazy.rb", LAZY)
+        .write("app/models/boxed.rb", BOXED)
+        .write("app/models/my_coders.rb", MY_CODERS)
+        .write("app/models/coded.rb", CODED)
 }
 
 #[test]
@@ -124,5 +170,18 @@ fn a_bare_serialize_stays_reported() {
         .write("db/schema.rb", SCHEMA)
         .write("app/models/task.rb", "class Task < ApplicationRecord\n  serialize\nend\n")
         .check_errors();
+    assert!(errors.iter().any(|e| e.contains("serialize")), "{errors:?}");
+}
+
+/// A Proc default that calls a method without a receiver reads the class there (Rails calls it with the class as
+/// self): it is not moved into the record's reader, and stays reported.
+#[test]
+fn a_proc_default_that_reads_its_self_stays_reported() {
+    let (_tree, errors) = emit_and_run::empty_app()
+        .write("app/models/application_record.rb", APPLICATION_RECORD)
+        .write("db/schema.rb", SCHEMA)
+        .write("app/models/args.rb", ARGS)
+        .write("app/models/task.rb", "class Task < ApplicationRecord\n  serialize :arguments, coder: Args, default: -> { initial }\n\n  def self.initial = [3]\nend\n")
+        .emit(roundhouse::project::BuildTarget::Ruby);
     assert!(errors.iter().any(|e| e.contains("serialize")), "{errors:?}");
 }

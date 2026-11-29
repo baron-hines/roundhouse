@@ -125,6 +125,11 @@ impl<'a> ColumnSlot<'a> {
         self.coded.is_some()
     }
 
+    /// A coded column whose declaration gives its own `default:`, which stands over the schema's.
+    pub fn coded_default(&self) -> bool {
+        self.coded.as_ref().is_some_and(|c| c.default.is_some())
+    }
+
     pub fn is_json(&self) -> bool {
         matches!(self.codec, Some(Codec::Json))
     }
@@ -227,13 +232,30 @@ impl<'a> ColumnSlot<'a> {
         }
         let slot_ty = super::model_to_library::ty_of_column_slot(self.col);
         if let Some(coded) = &self.coded {
-            // (noted as assigned: a new record given a value, nil too, no longer reads or writes its `default:`)
+            // `dump_coded(…).tap { @__<col>_assigned = true; @__<col>_held = nil }`: once the coder has written the
+            // value (a raise leaves the record as it was), a new record given one, nil too, no longer takes its
+            // `default:`, and the next read loads what was written, whatever the held value was
             let mark = with_ty(
                 Expr::new(Span::synthetic(), ExprNode::Assign { target: LValue::Ivar { name: assigned_name(self.col) }, value: with_ty(Expr::new(Span::synthetic(), ExprNode::Lit { value: crate::expr::Literal::Bool { value: true } }), Ty::Bool) }),
                 Ty::Bool,
             );
+            let drop = self.json_held_reset().expect("a coded column is JSON-held");
+            let block = Expr::new(
+                Span::synthetic(),
+                ExprNode::Lambda {
+                    extra_params: Vec::new(),
+                    rest_param: None,
+                    params: Vec::new(),
+                    block_param: None,
+                    body: with_ty(Expr::new(Span::synthetic(), ExprNode::Seq { exprs: vec![mark, drop] }), Ty::Nil),
+                    block_style: crate::expr::BlockStyle::Brace,
+                },
+            );
             let dump = json_column(value.span, "dump_coded", vec![coder_ref(coded), value], slot_ty.clone());
-            return Some(with_ty(Expr::new(Span::synthetic(), ExprNode::Seq { exprs: vec![mark, dump] }), slot_ty));
+            return Some(with_ty(
+                Expr::new(Span::synthetic(), ExprNode::Send { recv: Some(dump), method: Symbol::from("tap"), args: Vec::new(), block: Some(block), parenthesized: false }),
+                slot_ty,
+            ));
         }
         let dump = if self.store { "dump_store" } else { "dump" };
         Some(json_column(value.span, dump, vec![value], slot_ty))

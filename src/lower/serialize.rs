@@ -64,7 +64,13 @@ pub fn coded_serialize_decls(model: &Model) -> Vec<CodedSerializeDecl> {
             }
         }
         let Some(coder) = coder.filter(|_| !other) else { continue };
-        if matches!(coder.last().map(|s| s.as_str()), Some("JSON" | "YAML" | "Psych")) {
+        // (the stdlib's YAML or Psych, bare or from the top; an app's own `MyCoders::YAML` is a coder class)
+        let top: Vec<&str> = coder.iter().map(|s| s.as_str()).filter(|s| !s.is_empty()).collect();
+        if matches!(top.as_slice(), ["YAML" | "Psych" | "JSON"]) && !(top == ["JSON"] && json_shadowed) {
+            continue;
+        }
+        // Not a Proc default that reads its self: Rails calls it with the class as self, the reader here has the record.
+        if default.as_ref().is_some_and(|d| matches!(&*d.node, ExprNode::Lambda { .. }) && reads_self(d)) {
             continue;
         }
         out.push(CodedSerializeDecl { span: expr.span, column, coder, default });
@@ -219,4 +225,15 @@ fn sym_lit(expr: &crate::expr::Expr) -> Option<Symbol> {
         ExprNode::Lit { value: Literal::Str { value } } => Some(Symbol::from(value.as_str())),
         _ => None,
     }
+}
+
+/// Does the expression call a method without a receiver, or read `self` or an ivar?
+fn reads_self(e: &crate::expr::Expr) -> bool {
+    let here = match &*e.node {
+        ExprNode::Send { recv: None, .. } | ExprNode::SelfRef | ExprNode::Ivar { .. } => true,
+        _ => false,
+    };
+    let mut found = here;
+    e.node.for_each_child(&mut |c| found = found || reads_self(c));
+    found
 }
