@@ -165,7 +165,9 @@ The supported subset:
   bare `stubs` and an `expects`, with no count or with `never`, `once`,
   `twice` or `times(n)` (not a Range), record the call and answer nil, as
   Mocha's stub does, and one `raises` of a named exception class (or its
-  `.new(...)`) records it and raises. A chain neither slot takes (a `returns`, a `with`, a `stubs`
+  `.new(...)`) records it and raises that class: the `.new(...)` form's
+  arguments are not kept, so the exception carries the class's default
+  message, not the one the test built. A chain neither slot takes (a `returns`, a `with`, a `stubs`
   with a count, a second `raises`) on an object stays as written, which
   the mocha gem answers on the Ruby family and nothing answers on
   Spinel. One on a class or `any_instance` goes to the bridge: the mocha
