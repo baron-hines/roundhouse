@@ -23035,6 +23035,8 @@ mod json_changed_in_place;
 mod json_update_columns;
 #[path = "emit_and_run/extension_gem_package.rs"]
 mod extension_gem_package;
+#[path = "emit_and_run/json_held_values.rs"]
+mod json_held_values;
 
 // Concern shapes: an `included do` block's class/instance attributes.
 #[path = "emit_and_run/concern_included_cattr.rs"]

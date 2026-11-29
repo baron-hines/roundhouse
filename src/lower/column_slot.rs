@@ -14,7 +14,7 @@
 //! schema is not this codec.
 
 use crate::dialect::Model;
-use crate::expr::{Expr, ExprNode};
+use crate::expr::{Expr, ExprNode, LValue};
 use crate::ident::{ClassId, Symbol};
 use crate::schema::{Column, ColumnType};
 use crate::span::Span;
@@ -98,6 +98,9 @@ pub struct ColumnSlot<'a> {
     codec: Option<Codec>,
     /// A JSON column a `store` declares, read and written through Rails' indifferent coder.
     store: bool,
+    /// A JSON column `serialize` or `store` declares, whose change in place Rails finds by its dump, where a json
+    /// column's type compares the decoded value.
+    serialized: bool,
 }
 
 impl<'a> ColumnSlot<'a> {
@@ -106,7 +109,8 @@ impl<'a> ColumnSlot<'a> {
     pub fn classify(col: &'a Column, model: &Model) -> Self {
         let codec = codec_for(&col.col_type, is_generic_json(col, model));
         let store = matches!(codec, Some(Codec::Json)) && super::serialize::json_store_columns(model).contains(&col.name);
-        Self { col, codec, store }
+        let serialized = matches!(codec, Some(Codec::Json)) && super::serialize::json_serialize_columns(model).contains(&col.name);
+        Self { col, codec, store, serialized }
     }
 
     pub fn is_temporal(&self) -> bool {
@@ -157,7 +161,7 @@ impl<'a> ColumnSlot<'a> {
     /// text. An interval entry is the duration Rails casts into the hash.
     pub fn attributes_read(&self) -> Option<Expr> {
         match self.codec? {
-            // Not the record's held store Hash: `attributes` is the baseline dirty tracking compares against.
+            // Not the record's held value: `attributes` is the baseline dirty tracking compares against.
             Codec::Json => Some(self.json_load_detached()),
             Codec::Temporal { logical } if logical.attributes_read_logical() => {
                 Some(self.temporal_reader(logical))
@@ -242,30 +246,78 @@ impl<'a> ColumnSlot<'a> {
         active_support(Span::synthetic(), logical.parse(), vec![ivar], ret)
     }
 
-    fn json_load_detached(&self) -> Expr {
-        if !self.store {
-            return self.json_load();
-        }
-        let stored = with_ty(
+    fn stored(&self) -> Expr {
+        with_ty(
             Expr::new(Span::synthetic(), ExprNode::Ivar { name: self.storage_name() }),
             super::model_to_library::ty_of_column_slot(self.col),
-        );
-        json_column(Span::synthetic(), "load_store", vec![stored], Ty::Untyped)
+        )
     }
 
-    fn json_load(&self) -> Expr {
-        let stored = with_ty(
-            Expr::new(Span::synthetic(), ExprNode::Ivar { name: self.storage_name() }),
-            super::model_to_library::ty_of_column_slot(self.col),
-        );
-        if !self.store {
-            return json_column(Span::synthetic(), "load", vec![stored], Ty::Untyped);
-        }
-        // The record and its writer: a change made in place on the Hash is written back, as Rails' store keeps it.
-        let owner = Expr::new(Span::synthetic(), ExprNode::SelfRef);
-        let writer = Expr::new(Span::synthetic(), ExprNode::Lit { value: crate::expr::Literal::Str { value: format!("{}=", self.col.name.as_str()) } });
-        json_column(Span::synthetic(), "load_store", vec![stored, owner, writer], Ty::Untyped)
+    fn held(&self) -> Expr {
+        with_ty(Expr::new(Span::synthetic(), ExprNode::Ivar { name: held_name(self.col) }), Ty::Union { variants: vec![held_ty(), Ty::Nil].into() })
     }
+
+    fn json_load_detached(&self) -> Expr {
+        let load = if self.store { "load_store" } else { "load" };
+        json_column(Span::synthetic(), load, vec![self.stored()], Ty::Untyped)
+    }
+
+    /// The record's held value: `(@__<col>_held = RoundhouseJsonColumn.hold(@<col>, @__<col>_held)).value`, so each read
+    /// answers the object an earlier one did while the stored text stays the one it was decoded from.
+    fn json_load(&self) -> Expr {
+        let hold = if self.store { "hold_store" } else { "hold" };
+        let held = json_column(Span::synthetic(), hold, vec![self.stored(), self.held()], held_ty());
+        let assign = with_ty(
+            Expr::new(Span::synthetic(), ExprNode::Assign { target: LValue::Ivar { name: held_name(self.col) }, value: held }),
+            held_ty(),
+        );
+        let read = with_ty(Expr::new(Span::synthetic(), ExprNode::Ivar { name: held_name(self.col) }), held_ty());
+        let value = with_ty(
+            Expr::new(Span::synthetic(), ExprNode::Send { recv: Some(read), method: Symbol::from("value"), args: Vec::new(), block: None, parenthesized: false }),
+            Ty::Untyped,
+        );
+        with_ty(Expr::new(Span::synthetic(), ExprNode::Seq { exprs: vec![assign, value] }), Ty::Untyped)
+    }
+
+    /// `@__<col>_held = nil`, for a reload: the row's NULL is the same `nil` the held value was decoded from, so the
+    /// text alone does not tell a reloaded column from one a change in place was made over. `None` for a column not JSON.
+    pub fn json_held_reset(&self) -> Option<Expr> {
+        if !self.is_json() {
+            return None;
+        }
+        let nil = with_ty(Expr::new(Span::synthetic(), ExprNode::Lit { value: crate::expr::Literal::Nil }), Ty::Nil);
+        Some(with_ty(Expr::new(Span::synthetic(), ExprNode::Assign { target: LValue::Ivar { name: held_name(self.col) }, value: nil }), Ty::Nil))
+    }
+
+    /// `@<col> = RoundhouseJsonColumn.settle(@<col>, @__<col>_held)`: a change made in place on the held value becomes
+    /// the stored text, as Rails' `changed_in_place?` makes it the attribute's change. `None` for a column not JSON.
+    pub fn json_settle(&self) -> Option<Expr> {
+        if !self.is_json() {
+            return None;
+        }
+        let settle = if self.store {
+            "settle_store"
+        } else if self.serialized {
+            "settle_serialized"
+        } else {
+            "settle"
+        };
+        let slot_ty = super::model_to_library::ty_of_column_slot(self.col);
+        let settled = json_column(Span::synthetic(), settle, vec![self.stored(), self.held()], slot_ty.clone());
+        Some(with_ty(
+            Expr::new(Span::synthetic(), ExprNode::Assign { target: LValue::Ivar { name: self.storage_name() }, value: settled }),
+            slot_ty,
+        ))
+    }
+}
+
+/// Not an attribute of the record's: a name no column or method takes.
+fn held_name(col: &Column) -> Symbol {
+    Symbol::from(format!("__{}_held", col.name.as_str()))
+}
+
+fn held_ty() -> Ty {
+    Ty::Class { id: ClassId(Symbol::from("RoundhouseJsonColumn::Held")), args: vec![].into() }
 }
 
 /// Hydration writer for a JSON column: stored text, no `RoundhouseJsonColumn.dump`.

@@ -2325,6 +2325,7 @@ module ActiveRecord
           return false
         end
         fill_timestamps(true) if stamps_timestamps?
+        _settle_held_columns
         @__id_before_insert = @id
         inserted_key = _adapter_insert
         self.id = inserted_key unless self.class.primary_key.nil?
@@ -2728,6 +2729,11 @@ module ActiveRecord
       snap
     end
 
+    # A model with a JSON column defines its own; an update reaches it through `attributes`, which Dirty reads.
+    def _settle_held_columns
+      nil
+    end
+
     def _note_hydrated
       @__last_saved_attributes = _attributes_snapshot
       @__touched_updated_at = nil
@@ -2896,6 +2902,12 @@ module ActiveRecord
       @__touched_updated_at = nil if name == "updated_at"
       wrote = @__unloaded_writes
       wrote.delete(name) unless wrote.nil?
+      nil
+    end
+
+    # ActiveModel's `clear_attribute_changes`: each named column's pending change forgotten, as `clear_<col>_change` forgets one.
+    def clear_attribute_changes(names)
+      names.each { |name| clear_attribute_change(name.to_s) }
       nil
     end
 
