@@ -23366,3 +23366,7 @@ mod enumerable_many;
 mod validate_blocks;
 #[path = "emit_and_run/nested_record_form.rs"]
 mod nested_record_form;
+#[path = "support/erb_util_json_escape.rs"]
+mod erb_util_json_escape;
+#[path = "emit_and_run/erb_util_json_escape.rs"]
+mod erb_util_json_escape_runs;
