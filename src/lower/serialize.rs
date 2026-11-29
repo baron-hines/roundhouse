@@ -70,7 +70,7 @@ pub fn coded_serialize_decls(model: &Model) -> Vec<CodedSerializeDecl> {
             continue;
         }
         // Not a Proc default that reads its self: Rails calls it with the class as self, the reader here has the record.
-        if default.as_ref().is_some_and(|d| matches!(&*d.node, ExprNode::Lambda { .. }) && reads_self(d)) {
+        if default.as_ref().is_some_and(|d| proc_body(d).is_some_and(reads_self)) {
             continue;
         }
         out.push(CodedSerializeDecl { span: expr.span, column, coder, default });
@@ -227,10 +227,28 @@ fn sym_lit(expr: &crate::expr::Expr) -> Option<Symbol> {
     }
 }
 
-/// Does the expression call a method without a receiver, or read `self` or an ivar?
+/// The body of a Proc default: `-> { … }`, `proc { … }` or `lambda { … }`.
+pub(crate) fn proc_body(e: &crate::expr::Expr) -> Option<&crate::expr::Expr> {
+    match &*e.node {
+        ExprNode::Lambda { body, .. } => Some(body),
+        ExprNode::Send { recv: None, method, args, block: Some(block), .. }
+            if args.is_empty() && matches!(method.as_str(), "proc" | "lambda") =>
+        {
+            match &*block.node {
+                ExprNode::Lambda { body, .. } => Some(body),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Does the expression call a method without a receiver, or read or write `self`'s state (`self`, an ivar)?
 fn reads_self(e: &crate::expr::Expr) -> bool {
+    let writes_ivar = |target: &LValue| matches!(target, LValue::Ivar { .. });
     let here = match &*e.node {
         ExprNode::Send { recv: None, .. } | ExprNode::SelfRef | ExprNode::Ivar { .. } => true,
+        ExprNode::Assign { target, .. } | ExprNode::OpAssign { target, .. } => writes_ivar(target),
         _ => false,
     };
     let mut found = here;

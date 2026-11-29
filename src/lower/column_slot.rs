@@ -524,7 +524,7 @@ fn coded_default_args(coded: &super::serialize::CodedSerializeDecl, col: &Column
     );
     let lit = |value: crate::expr::Literal, ty: Ty| with_ty(Expr::new(Span::synthetic(), ExprNode::Lit { value }), ty);
     let default = match coded.default.clone() {
-        Some(d) if matches!(&*d.node, ExprNode::Lambda { .. }) => with_ty(
+        Some(d) if super::serialize::proc_body(&d).is_some() => with_ty(
             Expr::new(Span::synthetic(), ExprNode::Send { recv: Some(d), method: Symbol::from("call"), args: Vec::new(), block: None, parenthesized: false }),
             Ty::Untyped,
         ),

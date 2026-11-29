@@ -65,6 +65,13 @@ const CODED: &str = r#"class Coded < ApplicationRecord
 end
 "#;
 
+const SCOPED: &str = r#"class ScopedArgs < ApplicationRecord
+  self.table_name = "tasks"
+  serialize :arguments, coder: Args
+  default_scope { where(arguments: "x") }
+end
+"#;
+
 const APPLICATION_RECORD: &str = "class ApplicationRecord < ActiveRecord::Base\n  self.abstract_class = true\nend\n";
 
 const SCHEMA: &str = r#"ActiveRecord::Schema.define do
@@ -126,9 +133,13 @@ c.save!
 got << raw(c.id)
 got << Coded.find(c.id).arguments
 got << Coded.new.arguments
+sa = ScopedArgs.new(name: "sa")
+got << sa.arguments
+sa.save!
+got << raw(sa.id)
 "#;
 
-const WANT: &str = r#"[[], nil, "[1,\"x\"]", [1, "x"], [1, "x", 2], [], nil, [9], "[9]", [], "[9]", [], nil, [9], [7], [], nil, [1], "[1]", "a,b", ["a", "b"], [:none]]"#;
+const WANT: &str = r#"[[], nil, "[1,\"x\"]", [1, "x"], [1, "x", 2], [], nil, [9], "[9]", [], "[9]", [], nil, [9], [7], [], nil, [1], "[1]", "a,b", ["a", "b"], [:none], ["x"], "[\"x\"]"]"#;
 
 fn app() -> emit_and_run::Overlay {
     emit_and_run::empty_app()
@@ -142,6 +153,7 @@ fn app() -> emit_and_run::Overlay {
         .write("app/models/boxed.rb", BOXED)
         .write("app/models/my_coders.rb", MY_CODERS)
         .write("app/models/coded.rb", CODED)
+        .write("app/models/scoped_args.rb", SCOPED)
 }
 
 #[test]
@@ -184,4 +196,14 @@ fn a_proc_default_that_reads_its_self_stays_reported() {
         .write("app/models/task.rb", "class Task < ApplicationRecord\n  serialize :arguments, coder: Args, default: -> { initial }\n\n  def self.initial = [3]\nend\n")
         .emit(roundhouse::project::BuildTarget::Ruby);
     assert!(errors.iter().any(|e| e.contains("serialize")), "{errors:?}");
+    // ...nor a `proc { … }` one, nor one that keeps state on its self (`@seed ||= …`)
+    for default in ["proc { initial }", "-> { @seed ||= [3] }"] {
+        let (_tree, errors) = emit_and_run::empty_app()
+            .write("app/models/application_record.rb", APPLICATION_RECORD)
+            .write("db/schema.rb", SCHEMA)
+            .write("app/models/args.rb", ARGS)
+            .write("app/models/task.rb", &format!("class Task < ApplicationRecord\n  serialize :arguments, coder: Args, default: {default}\n\n  def self.initial = [3]\nend\n"))
+            .emit(roundhouse::project::BuildTarget::Ruby);
+        assert!(errors.iter().any(|e| e.contains("serialize")), "{default}: {errors:?}");
+    }
 }
