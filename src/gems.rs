@@ -662,6 +662,15 @@ impl GemCensus {
         GemCensus { gems, transitive, resolved: lock.specs.iter().map(|(n, _)| n.clone()).collect() }
     }
 
+    /// The census as the app was built: a gem whose source ingest compiled into the app (`ingest::auto_source_gems`,
+    /// an unknown gem the app's code names) counts as source, not unknown. Not for attribution, which asks the table.
+    pub fn with_auto_sourced(mut self, sourced: &[String]) -> GemCensus {
+        for gem in self.gems.iter_mut().filter(|g| g.fate == GemFate::Unknown && sourced.contains(&g.name)) {
+            gem.fate = GemFate::Source;
+        }
+        self
+    }
+
     pub fn count(&self, fate: GemFate) -> usize {
         self.gems.iter().filter(|g| g.fate == fate).count()
     }
@@ -888,6 +897,7 @@ const FATES: &[(&str, GemFate)] = &[
     ("sassc-embedded", GemFate::Infrastructure),
     ("selenium-webdriver", GemFate::Infrastructure),
     ("shoulda-matchers", GemFate::Infrastructure),
+    ("silencer", GemFate::Infrastructure), // filters Rails::Rack::Logger's request lines, which the compiled app does not write
     ("simplecov", GemFate::Infrastructure),
     ("skylight", GemFate::Infrastructure),
     ("spring", GemFate::Infrastructure),
@@ -2139,6 +2149,14 @@ BUNDLED WITH
         assert_eq!(lock.version_of("nokogiri"), Some("1.18.3-arm64-darwin"));
         assert!(lock.has("actionpack"), "transitive specs are resolved too");
         assert!(!lock.has("activesupport"), "a spec's own dependency lines are not specs");
+    }
+
+    #[test]
+    fn an_auto_sourced_unknown_gem_counts_as_source() {
+        let lock = Lockfile::parse("GEM\n  remote: https://rubygems.org/\n  specs:\n    acme-core (1.0.0)\n    acme-other (1.0.0)\n\nDEPENDENCIES\n  acme-core\n  acme-other\n");
+        let census = GemCensus::of(&lock).with_auto_sourced(&["acme-core".to_string()]);
+        assert_eq!(census.count(GemFate::Source), 1);
+        assert_eq!(census.unknown().map(|g| g.name.as_str()).collect::<Vec<_>>(), vec!["acme-other"]);
     }
 
     #[test]
