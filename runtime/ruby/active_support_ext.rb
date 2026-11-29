@@ -591,58 +591,15 @@ module ActiveSupport
     end
   end
 
-  # The verifier `Rails.application.message_verifier(name)` answers, with
-  # the options an app on `load_defaults` 7.1 or later gives it: an HMAC-SHA1
-  # hex digest (`MessageVerifier#initialize`'s default), strict base64, the
-  # JSON serializer (`active_support.message_serializer`), and a purpose
-  # carried in the `_rails` envelope inside the serialized value
-  # (`use_message_serializer_for_metadata`). `secret` is the key the
-  # application derived for the verifier's name. The cookie jar and signed
-  # ids keep their own wire forms in `ActionController::MessageVerifier`.
+  # The error keeps Rails' path so app code that names it resolves. The
+  # verifier's methods are in action_controller/application_message_verifier.rb,
+  # not here: they call Base64 and MessageDigest, which a program that
+  # loads only this file does not have.
   class MessageVerifier
     class InvalidSignature < StandardError
       def initialize(message = "ActiveSupport::MessageVerifier::InvalidSignature")
         super(message)
       end
-    end
-
-    SHA1_HEX_LENGTH = 40
-
-    def initialize(secret)
-      @secret = secret
-    end
-
-    def generate(value, purpose: nil)
-      json = ActiveSupport::JSON.encode(value)
-      json = "{\"_rails\":{\"data\":" + json + ",\"pur\":" + ActiveSupport::JSON.encode(purpose.to_s) + "}}" unless purpose.nil?
-      encoded = Base64.strict_encode64(json)
-      encoded + "--" + MessageDigest.hmac_sha1_hex(@secret, encoded)
-    end
-
-    def verified(message, purpose: nil)
-      verify(message, purpose: purpose)
-    rescue InvalidSignature
-      nil
-    end
-
-    def verify(message, purpose: nil)
-      raise InvalidSignature, "invalid message string" if message.nil?
-      separator_at = message.length - SHA1_HEX_LENGTH - 2
-      raise InvalidSignature, "mismatched digest" if separator_at < 1 || message[separator_at, 2] != "--"
-      encoded = message[0, separator_at]
-      digest = message[separator_at + 2, SHA1_HEX_LENGTH]
-      raise InvalidSignature, "mismatched digest" unless MessageDigest.secure_compare(digest, MessageDigest.hmac_sha1_hex(@secret, encoded))
-      value = ActiveSupport::JSON.decode(Base64.strict_decode64(encoded))
-      unless value.is_a?(Hash) && value.key?("_rails")
-        raise InvalidSignature, "missing metadata" unless purpose.nil?
-        return value
-      end
-      metadata = value["_rails"]
-      expiry = metadata["exp"]
-      # The envelope's `exp` is `iso8601(3)` in UTC, whose text order is time order.
-      raise InvalidSignature, "expired" if !expiry.nil? && expiry.to_s <= ActionController::MessageVerifier.iso8601_ms(Time.now)
-      raise InvalidSignature, "mismatched purpose" if metadata["pur"].to_s != purpose.to_s
-      metadata["data"]
     end
   end
 

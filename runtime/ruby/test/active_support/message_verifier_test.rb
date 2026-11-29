@@ -73,6 +73,33 @@ class ActiveSupportMessageVerifierTest < Minitest::Test
     assert_equal "plain <text>", verifier.verify(RAILS_PLAIN)
   end
 
+  # Signed by Rails 8.1.4.1 over base64 that is not strict:
+  # `encoded + "--" + verifier.send(:generate_digest, encoded)`.
+  def test_verified_reads_url_safe_and_unpadded_base64_as_rails_does
+    verifier = Rails.application.message_verifier("invitations")
+    assert_equal "???", verifier.verified("Ij8_PyI--e7715cafb61b7ffb945f0f8de611ff339a228685")
+    assert_equal "???", verifier.verified("Ij8_PyI=--f4f662409d498fbfa490ae3a47d4072493bb861f")
+    assert_equal "???", verifier.verified("Ij8/PyI--01706d42c6b392b4c22479fc51ac52204b4b1940")
+    assert_equal "ÿ", verifier.verify("IsO_Ig--0ca79f34c5a0eb012c07831c7bc37fe7fbc41ae5")
+    envelope = "eyJfcmFpbHMiOnsiZGF0YSI6WzMsNV0sInB1ciI6Imludml0YXRpb24ifX0--7d4bb7cb6b1d924887934c02db914bfc04c0a43d"
+    assert_equal [3, 5], verifier.verified(envelope, purpose: :invitation)
+    assert_nil verifier.verified(envelope)
+  end
+
+  def test_malformed_base64_after_a_valid_digest_is_invalid_as_in_rails
+    verifier = Rails.application.message_verifier("invitations")
+    [
+      "M!Q==--11c6b0d00c3b1f5bc3286e63b6258ced9cfcddee",
+      "Ij8/PyI==--f05d8aa0772035406d5caeb414b635b558f3a9ed",
+      "QR==--205791e03f3e01efe3fd07d515a71b5b14a136fc",
+      "IjEi\n--3a37572ce71198c52c737158ca201300d46b2959",
+    ].each do |token|
+      assert_nil verifier.verified(token)
+      error = assert_raises(ActiveSupport::MessageVerifier::InvalidSignature) { verifier.verify(token) }
+      assert_equal "invalid base64", error.message
+    end
+  end
+
   def test_one_verifier_per_name
     verifier = Rails.application.message_verifier("invitations")
     assert_same verifier, Rails.application.message_verifier("invitations")

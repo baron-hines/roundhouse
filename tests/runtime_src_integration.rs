@@ -1405,7 +1405,14 @@ fn every_runtime_method_body_concretely_typed() {
     // MEASURED 1015 on the webauthn façade (1014): `WebAuthn.configure`'s
     // yield is its block's value (+1 in webauthn_facade.rb), as `set` and
     // `transaction` are; the method itself answers nil and adds none.
-    const CEILING: usize = 1015;
+    // MEASURED 1024 on Rails.application.message_verifier (main 163d056f6:
+    // 1015): `ActiveSupport::MessageVerifier#generate` signs a value of any
+    // type, and `verify` answers the JSON value it reads back, a value of
+    // any shape, as the signed cookie jar's is (+9 in
+    // action_controller/application_message_verifier.rb); `decode` and
+    // `url_safe_as_strict` are typed and add none. Every other file equals
+    // main's. The ceiling is the measure.
+    const CEILING: usize = 1024;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"

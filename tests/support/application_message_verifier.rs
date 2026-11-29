@@ -34,6 +34,18 @@ pub const SOURCE: &str = r#"module Invitation
     error.message
   end
 
+  def self.text(token)
+    payload = verifier.verified(token)
+    payload.is_a?(String) ? payload : "none"
+  end
+
+  def self.text_checked(token)
+    payload = verifier.verify(token)
+    payload.is_a?(String) ? payload : "not a string"
+  rescue ActiveSupport::MessageVerifier::InvalidSignature => error
+    error.message
+  end
+
   def self.verifier
     Rails.application.message_verifier("invitations")
   end
@@ -61,5 +73,17 @@ raise "no note" unless Invitation.note(without_note) == ""
 raise "verify" unless Invitation.checked(without_note, :invitation) == "valid"
 raise "verify purpose" unless Invitation.checked(without_note, :other) == "mismatched purpose"
 raise "verify digest" unless Invitation.checked("abc", :invitation) == "mismatched digest"
+# Signed by Rails 8.1.4.1 over base64 that is not strict (`encoded + "--" +
+# verifier.send(:generate_digest, encoded)`): Rails reads the URL-safe
+# alphabet without padding, and rejects text that is not base64.
+url_safe = "Ij8_PyI--e7715cafb61b7ffb945f0f8de611ff339a228685"
+raise "url-safe" unless Invitation.text(url_safe) == "???"
+raise "url-safe verify" unless Invitation.text_checked(url_safe) == "???"
+raise "url-safe two bytes" unless Invitation.text("IsO_Ig--0ca79f34c5a0eb012c07831c7bc37fe7fbc41ae5") == "ÿ"
+url_safe_envelope = "eyJfcmFpbHMiOnsiZGF0YSI6eyJ0ZWFtX2lkcyI6WzMsNV0sImludml0ZXJfaWQiOjcsIm5vdGUiOiI_Pz8ifSwicHVyIjoiaW52aXRhdGlvbiJ9fQ--a6b18af30afcabae0b8e3244a7c3bde02595a7b0"
+raise "url-safe envelope" unless Invitation.inviter(url_safe_envelope, :invitation) == 7
+raise "url-safe envelope note" unless Invitation.note(url_safe_envelope) == "???"
+raise "malformed" unless Invitation.text_checked("M!Q==--11c6b0d00c3b1f5bc3286e63b6258ced9cfcddee") == "invalid base64"
+raise "padding" unless Invitation.text_checked("Ij8/PyI==--f05d8aa0772035406d5caeb414b635b558f3a9ed") == "invalid base64"
 puts "message_verifier passed"
 "#;
