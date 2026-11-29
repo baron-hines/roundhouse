@@ -865,6 +865,9 @@ pub(super) fn push_schema_methods(
 
     // def attributes; { col: @col, ... } excluding id; end
     methods.push(synth_attributes(owner, table, model));
+    if let Some(settle) = synth_settle_held_columns(owner, table, model) {
+        methods.push(settle);
+    }
     methods.push(synth_serializable_hash(owner, table));
 
     // def [](name): dispatch by public column name, then selected alias.
@@ -3951,13 +3954,26 @@ fn synth_attributes(owner: &ClassId, table: &Table, model: &Model) -> MethodDef 
     // Untyped is the conservative approximation. Refining to a Record
     // (row-polymorphic) is a follow-up if downstream wants per-key types.
     let hash_ty = Ty::Hash { key: std::sync::Arc::new(Ty::Str), value: std::sync::Arc::new(Ty::Untyped) };
-    let body = with_ty(
+    let hash = with_ty(
         Expr::new(
             Span::synthetic(),
             ExprNode::Hash { entries, kwargs: false },
         ),
         hash_ty.clone(),
     );
+    // A change made in place on a JSON column's held value is in the hash Dirty diffs, as Rails' `changed_in_place?` finds it.
+    let body = if settled_columns(table, model).is_empty() {
+        hash
+    } else {
+        let settle = with_ty(
+            Expr::new(
+                Span::synthetic(),
+                ExprNode::Send { recv: None, method: Symbol::from("_settle_held_columns"), args: Vec::new(), block: None, parenthesized: false },
+            ),
+            Ty::Nil,
+        );
+        with_ty(seq(vec![settle, hash]), hash_ty.clone())
+    };
 
     MethodDef {
         visibility: crate::dialect::MethodVisibility::Public,
@@ -3976,6 +3992,37 @@ fn synth_attributes(owner: &ClassId, table: &Table, model: &Model) -> MethodDef 
             mutates_self: false,
             block_param: None,
     }
+}
+
+fn settled_columns(table: &Table, model: &Model) -> Vec<Expr> {
+    table.columns.iter().filter_map(|c| ColumnSlot::classify(c, model).json_settle()).collect()
+}
+
+/// `def _settle_held_columns`: each JSON column's held value written to its stored text when changed in place, ahead
+/// of the row write (the ruby-family `save_after_validation` calls it) and of `attributes`. `None` without one.
+fn synth_settle_held_columns(owner: &ClassId, table: &Table, model: &Model) -> Option<MethodDef> {
+    let mut stmts = settled_columns(table, model);
+    if stmts.is_empty() {
+        return None;
+    }
+    stmts.push(with_ty(Expr::new(Span::synthetic(), ExprNode::Lit { value: Literal::Nil }), Ty::Nil));
+    Some(MethodDef {
+        visibility: crate::dialect::MethodVisibility::Public,
+        unsupported_formals: None,
+        has_anonymous_block: false,
+        name_span: crate::span::Span::synthetic(),
+        name: Symbol::from("_settle_held_columns"),
+        receiver: MethodReceiver::Instance,
+        params: Vec::new(),
+        body: with_ty(seq(stmts), Ty::Nil),
+        signature: Some(fn_sig(vec![], Ty::Nil)),
+        effects: EffectSet::default(),
+        enclosing_class: Some(owner.0.clone()),
+        kind: AccessorKind::Method,
+        is_async: false,
+        mutates_self: false,
+        block_param: None,
+    })
 }
 
 // Not `attributes`: Rails serializes every attribute, `id` among them, through its reader (a Time, an enum's label), not the stored value.
