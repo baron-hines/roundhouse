@@ -1042,14 +1042,26 @@ pub(crate) fn encrypts_diagnostics(app: &crate::App) -> Vec<crate::diagnostic::D
                 model.name.0.as_str()
             ),
         );
+        // The app's own `encrypts` admits a statement once Ruby has defined
+        // it: a `def self.encrypts` later in the file runs after the statement.
+        let own: Vec<_> = model
+            .methods()
+            .filter(|m| m.receiver == crate::dialect::MethodReceiver::Class && m.name.as_str() == "encrypts")
+            .collect();
+        let app_defined = |at: crate::span::Span| {
+            methods.class_method(&model.name, "encrypts")
+                && (own.is_empty()
+                    || own.iter().any(|m| m.name_span.file != at.file || m.name_span.start < at.start)
+                    || model.parent.as_ref().is_some_and(|p| methods.class_method(p, "encrypts")))
+        };
         for item in &model.body {
             let crate::dialect::ModelBodyItem::Unknown { expr, .. } = item else { continue };
-            // A body-level `if`, `unless` or `case` runs its branch as the
-            // class loads, so `encrypts` there declares encryption too.
+            // A body-level `if`, `unless` or `case` runs its condition and a
+            // branch as the class loads, so `encrypts` there declares encryption too.
             if matches!(&*expr.node, ExprNode::If { .. } | ExprNode::Case { .. } | ExprNode::CaseMatch { .. })
                 && expr.decisions & (crate::expr::REPLAYED_CLASS_BODY | crate::expr::INHERITED_VISIBILITY) == 0
                 && expr.diagnostic().is_none()
-                && !methods.class_method(&model.name, "encrypts")
+                && !app_defined(expr.span)
             {
                 let on_model = |recv: &crate::expr::Expr| match &*recv.node {
                     ExprNode::SelfRef => true,
@@ -1074,32 +1086,22 @@ pub(crate) fn encrypts_diagnostics(app: &crate::App) -> Vec<crate::diagnostic::D
     out
 }
 
-/// The `encrypts` calls on the model that a conditional's branches make,
-/// directly or through a nested conditional.
+/// The `encrypts` calls on the model that a conditional makes as the class
+/// loads: in its condition, scrutinee, `when` values, guards and branches,
+/// directly or nested. A block or lambda body runs later, if at all.
 fn conditional_encrypts(
     expr: &crate::expr::Expr,
     on_model: &dyn Fn(&crate::expr::Expr) -> bool,
     out: &mut Vec<crate::span::Span>,
 ) {
     match &*expr.node {
-        ExprNode::If { then_branch, else_branch, .. } => {
-            conditional_encrypts(then_branch, on_model, out);
-            conditional_encrypts(else_branch, on_model, out);
-        }
-        ExprNode::Case { arms, .. } => arms.iter().for_each(|arm| conditional_encrypts(&arm.body, on_model, out)),
-        ExprNode::CaseMatch { arms, else_body, .. } => {
-            arms.iter().for_each(|arm| conditional_encrypts(&arm.body, on_model, out));
-            if let Some(body) = else_body {
-                conditional_encrypts(body, on_model, out);
-            }
-        }
-        ExprNode::Seq { exprs } => exprs.iter().for_each(|stmt| conditional_encrypts(stmt, on_model, out)),
+        ExprNode::Lambda { .. } => {}
         ExprNode::Send { recv, method, .. }
             if method.as_str() == "encrypts" && recv.as_ref().is_none_or(|r| on_model(r)) =>
         {
             out.push(expr.span);
         }
-        _ => {}
+        _ => expr.node.for_each_child(&mut |child| conditional_encrypts(child, on_model, out)),
     }
 }
 

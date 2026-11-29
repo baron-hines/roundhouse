@@ -248,6 +248,22 @@ fn a_later_singleton_definition_cannot_claim_an_earlier_declaration() {
     for call in ["encrypts :token", "self.encrypts :token", "Credential.encrypts :token"] {
         let app = App::new(&format!("  {call}\n  def self.encrypts(_name) = nil"));
         assert_refused(&app, "app/models/credential.rb", 2);
+
+        // Ruby runs a conditional's call before the definition too.
+        let app = App::new(&format!("  if ENV[\"SKIP_ENCRYPTION\"].nil?\n    {call}\n  end\n  def self.encrypts(_name) = nil"));
+        let (ok, err, out) = app.emit("spinel", false);
+        assert!(!ok && !out.exists(), "{call}: {err}");
+        let errors = encryption_errors(&err);
+        assert_eq!(errors.len(), 1, "{err}");
+        assert!(errors[0].contains("credential.rb:3:5: error[unsupported]"), "{err}");
+
+        // A parent's own `encrypts` answers that call, so the program still emits.
+        app.write(
+            "app/models/application_record.rb",
+            "class ApplicationRecord < ActiveRecord::Base\n  primary_abstract_class\n  def self.encrypts(*) = nil\nend\n",
+        );
+        let (ok, err, _) = app.emit("spinel", false);
+        assert!(ok && encryption_errors(&err).is_empty(), "{call}: {err}");
     }
 }
 
@@ -982,6 +998,33 @@ fn encryption_in_a_model_body_conditional_is_refused_at_its_line() {
     }
     // The app's own `encrypts` keeps its admission inside a conditional too.
     let app = App::new("  def self.encrypts(*names)\n    names\n  end\n  if ENV[\"SKIP_ENCRYPTION\"].nil?\n    encrypts :token\n  end");
+    let (ok, err, _) = app.emit("spinel", false);
+    assert!(ok && encryption_errors(&err).is_empty(), "{err}");
+}
+
+#[test]
+fn encryption_in_a_condition_scrutinee_or_guard_is_refused_at_its_line() {
+    let wrappers = [
+        ("  if {call}; nil; end", 2, 6),
+        ("  nil if {call}", 2, 10),
+        ("  unless {call}.nil?\n    nil\n  end", 2, 10),
+        ("  case {call}\n  when nil then nil\n  end", 2, 8),
+        ("  case ENV[\"SKIP_ENCRYPTION\"]\n  when {call} then nil\n  end", 3, 8),
+        ("  case {call}\n  in nil then nil\n  else nil\n  end", 2, 8),
+        ("  case ENV[\"SKIP_ENCRYPTION\"]\n  in nil if {call} then nil\n  else nil\n  end", 3, 13),
+    ];
+    for call in ["encrypts(:token)", "self.encrypts(:token)", "Credential.encrypts(:token)"] {
+        for (wrapper, line, column) in wrappers {
+            let app = App::new(&wrapper.replace("{call}", call));
+            let (ok, err, out) = app.emit("spinel", false);
+            assert!(!ok && !out.exists(), "{call} in {wrapper}: {err}");
+            let errors = encryption_errors(&err);
+            assert_eq!(errors.len(), 1, "{err}");
+            assert!(errors[0].contains(&format!("credential.rb:{line}:{column}: error[unsupported]")), "{err}");
+        }
+    }
+    // A lambda in the condition is never called, so nothing is encrypted.
+    let app = App::new("  if ->(*) { encrypts(:token) }\n    nil\n  end");
     let (ok, err, _) = app.emit("spinel", false);
     assert!(ok && encryption_errors(&err).is_empty(), "{err}");
 }
