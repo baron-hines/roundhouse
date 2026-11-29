@@ -336,8 +336,10 @@ fn calls(
                 }
             }
         }
-        // `primary_abstract_class` — claimed by markers.rs.
-        if recv.is_none() && name == "primary_abstract_class" {
+        // `primary_abstract_class` — claimed by markers.rs. The `self.` and
+        // own-class spellings keep the treatment they had before receivers
+        // were checked here.
+        if name == "primary_abstract_class" {
             continue;
         }
         // `self.abstract_class = true|false` — the older spelling of the

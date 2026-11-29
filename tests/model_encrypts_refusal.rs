@@ -906,3 +906,35 @@ fn a_respond_to_guard_cannot_hide_encryption_missing_from_the_target() {
         assert!(errors[0].contains("token_encryption.rb:3:5:"), "{err}");
     }
 }
+
+#[test]
+fn a_primary_abstract_class_marker_on_an_explicit_receiver_still_emits() {
+    for receiver in ["self", "ApplicationRecord"] {
+        let app = App::new("");
+        app.write(
+            "app/models/application_record.rb",
+            &format!("class ApplicationRecord < ActiveRecord::Base\n  {receiver}.primary_abstract_class\nend\n"),
+        );
+        assert_eq!(run_model(&app, "puts Credential.table_name"), "credentials\n", "{receiver}");
+    }
+}
+
+#[test]
+fn a_reopening_that_clears_the_abstract_marker_keeps_the_declared_base() {
+    // Rails reads the parent's marker when the child is declared. The
+    // declaration's marker decides here, which matches a reopening loaded last.
+    // Saving through a reopened base is a separate gap, so only the table is read.
+    for (declaration, reopening) in [("base_record", "z_settings"), ("z_base", "a_settings")] {
+        let app = App::new("");
+        app.write(
+            &format!("app/models/{declaration}.rb"),
+            "class BaseRecord < ApplicationRecord\n  self.abstract_class = true\nend\n",
+        );
+        app.write(
+            &format!("app/models/{reopening}.rb"),
+            "class BaseRecord\n  self.abstract_class = false\nend\n",
+        );
+        app.write("app/models/credential.rb", "class Credential < BaseRecord\nend\n");
+        assert_eq!(run_model(&app, "puts Credential.table_name"), "credentials\n", "{declaration} and {reopening}");
+    }
+}

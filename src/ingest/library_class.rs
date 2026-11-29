@@ -6339,6 +6339,8 @@ fn abstract_on_self(writes: &[(Option<String>, bool)]) -> bool {
 struct AbstractClassOpening {
     owners: Vec<String>,
     writes: Vec<(Option<String>, bool)>,
+    /// The opening names a superclass (`class X < Y`), so it is the declaration.
+    declares: bool,
 }
 
 /// The classes an app declares as ActiveRecord bases, resolved
@@ -6472,19 +6474,28 @@ impl ModelBases {
             }
             if !writes.is_empty() {
                 let owners = std::iter::once(owner).chain(nesting).collect();
-                self.abstract_openings.push(AbstractClassOpening { owners, writes });
+                let declares = class.superclass().is_some();
+                self.abstract_openings.push(AbstractClassOpening { owners, writes, declares });
             }
         }
     }
 
     pub(super) fn resolve_abstract_bases(&mut self, constants: &super::model::EnumConstants, pairs: &mut Vec<BasePair>) {
-        for AbstractClassOpening { owners, writes } in self.abstract_openings.drain(..) {
+        // The declaration's marker decides. A reopening's applies only when the
+        // declaration writes none: Rails reads the marker as each subclass is
+        // declared, and ingest does not know whether a reopening loaded first.
+        let mut reopened = crate::det::HashMap::default();
+        for AbstractClassOpening { owners, writes, declares } in self.abstract_openings.drain(..) {
             for (receiver, value) in writes {
                 if receiver.as_deref().is_some_and(|path| !constants.names_own_class(path, &owners)) {
                     continue;
                 }
-                self.abstract_classes.insert(owners[0].clone(), value);
+                let decided = if declares { &mut self.abstract_classes } else { &mut reopened };
+                decided.insert(owners[0].clone(), value);
             }
+        }
+        for (owner, value) in reopened {
+            self.abstract_classes.entry(owner).or_insert(value);
         }
         // Only abstract parents start a new model table. A concrete parent
         // continues through the existing single-table inheritance path.
