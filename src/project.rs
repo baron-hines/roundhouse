@@ -16185,7 +16185,16 @@ fn carry_extension_gems(app: &App, fixture: &Path, out: &mut Vec<(String, String
         let mut found = Vec::new();
         walk_dir_into_skipping(&installed.join("lib"), &root, &[], &mut found)?;
         walk_dir_into_skipping(&installed.join("ext"), &format!("{root}ext/"), &[], &mut found)?;
-        found.retain(|(rel, _)| !built(rel));
+        // Not a file reached through a symlink out of the gem: its target may be the host's.
+        let real_root = fs::canonicalize(&installed).unwrap_or_else(|_| installed.clone());
+        let source_of = |rel: &str| {
+            let inside = rel.strip_prefix(&root).unwrap_or(rel);
+            match inside.strip_prefix("ext/") {
+                Some(rest) => installed.join("ext").join(rest),
+                None => installed.join("lib").join(inside),
+            }
+        };
+        found.retain(|(rel, _)| !built(rel) && fs::canonicalize(source_of(rel)).is_ok_and(|real| real.starts_with(&real_root)));
         out.extend(found);
         out.push((format!("{root}spin.toml"), format!("[package]\nname = {name:?}\nversion = {version:?}\n")));
         let features: Vec<String> = match lock.gemfile_requires.get(name).filter(|f| !f.is_empty()) {
@@ -16196,10 +16205,9 @@ fn carry_extension_gems(app: &App, fixture: &Path, out: &mut Vec<(String, String
                 .into_iter()
                 .collect(),
         };
-        let namespaces: Vec<String> = match app.gem_boundary.namespaces.get(name) {
-            Some(owned) => owned.iter().cloned().collect(),
-            None => vec![crate::gems::namespace_of(name)],
-        };
+        // Not the read surface alone: a C scan that finds no literal declaration (`rb_define_module(name)`) leaves it empty.
+        let mut namespaces = vec![crate::gems::namespace_of(name)];
+        namespaces.extend(app.gem_boundary.namespaces.get(name).into_iter().flatten().cloned());
         for (path, content) in out.iter_mut() {
             if !path.ends_with(".rb") || path.starts_with(EXTENSION_GEM_DIR) || !namespaces.iter().any(|ns| names_constant(content, ns)) {
                 continue;
