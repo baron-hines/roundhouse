@@ -958,3 +958,30 @@ fn a_hook_declaration_after_an_unconditional_return_does_not_run() {
     assert!(!ok && !out.exists(), "{err}");
     assert!(err.contains("concerns/token_encryption.rb:4:5: error[unsupported]: encrypts "), "{err}");
 }
+
+#[test]
+fn encryption_in_a_model_body_conditional_is_refused_at_its_line() {
+    let wrappers = [
+        ("  if ENV[\"SKIP_ENCRYPTION\"].nil?\n    {call}\n  end", 3, 5),
+        ("  unless ENV[\"SKIP_ENCRYPTION\"]\n    {call}\n  end", 3, 5),
+        ("  case ENV[\"SKIP_ENCRYPTION\"]\n  when nil\n    {call}\n  end", 4, 5),
+        ("  {call} if ENV[\"SKIP_ENCRYPTION\"].nil?", 2, 3),
+    ];
+    for call in ["encrypts :token", "self.encrypts :token", "Credential.encrypts :token"] {
+        for (wrapper, line, column) in wrappers {
+            let app = App::new(&wrapper.replace("{call}", call));
+            for target in ["ruby", "spinel"] {
+                let (ok, err, out) = app.emit(target, false);
+                assert!(!ok && !out.exists(), "{call} in {wrapper} on {target}: {err}");
+                let errors = encryption_errors(&err);
+                assert_eq!(errors.len(), 1, "{err}");
+                assert!(errors[0].contains(&format!("credential.rb:{line}:{column}: error[unsupported]")), "{err}");
+                assert!(errors[0].contains("is not modelled, so its effect would be dropped from the output"), "{err}");
+            }
+        }
+    }
+    // The app's own `encrypts` keeps its admission inside a conditional too.
+    let app = App::new("  def self.encrypts(*names)\n    names\n  end\n  if ENV[\"SKIP_ENCRYPTION\"].nil?\n    encrypts :token\n  end");
+    let (ok, err, _) = app.emit("spinel", false);
+    assert!(ok && encryption_errors(&err).is_empty(), "{err}");
+}
