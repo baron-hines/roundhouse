@@ -817,11 +817,19 @@ pub fn ingest_app_with_vfs<V: Vfs + ?Sized>(vfs: &V, dir: &Path) -> IngestResult
                 continue;
             }
         };
-        let more: Vec<String> = super::auto_source_gems::candidates(&app, vfs, dir)
-            .into_iter()
-            .filter(|g| !auto.contains(g))
-            .collect();
+        let (more, extensions) = super::auto_source_gems::candidates_with_extensions(&app, vfs, dir);
+        let more: Vec<String> = more.into_iter().filter(|g| !auto.contains(g)).collect();
         if more.is_empty() || auto.len() >= 32 {
+            if let Some(lock) = app.gem_lock.as_ref() {
+                let roots = crate::i18n::gems::gem_roots(vfs, dir);
+                for gem in &extensions {
+                    let Some(version) = lock.version_of(gem) else { continue };
+                    if let Some(installed) = crate::i18n::gems::installed_gem(vfs, &roots, gem, version) {
+                        super::extension_gem_surface::read(vfs, &installed, gem, &mut app.gem_boundary);
+                    }
+                }
+            }
+            app.extension_gems = extensions;
             app.auto_source_gems = auto.into_iter().filter(|g| app.gem_lock.as_ref().is_some_and(|l| l.source.contains(g))).collect();
             super::recurring_commands::apply(&mut app, vfs, dir)?;
             add_route_guards(&mut app);
@@ -3669,6 +3677,7 @@ end
     // reaches here is the general shape, whose target is a method.
     super::forwardable::lower_forwardable(&mut app);
     super::delegate::lower_delegates(&mut app, &const_resolver.for_sources(&sources));
+    super::enumerable_many::add_many(&mut app);
     // `Other.include(M)` written in another body: `Other`'s include,
     // before the concern splices read the includes.
     super::external_include::carry(&mut app);
