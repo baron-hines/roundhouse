@@ -160,11 +160,16 @@ The supported subset:
   `anything` are one ordered list: the newest matching stub answers, as
   in Mocha, and a call no stub admits fails as Mocha's unexpected
   invocation. The stub's answer has to have the method's own type there,
-  and Roundhouse does not check that yet. Any other method's chains go to
-  the bridge: the mocha gem on the Ruby family, and on Spinel a bridge
-  that raises where it runs. On the Ruby family a `returns` stub of such
-  a method then takes precedence over a bare `stubs` of it, whatever
-  order they were filed in.
+  and Roundhouse does not check that yet. An instance method of an app
+  model that does not qualify keeps a narrower slot on every target: a
+  bare `stubs`, an `expects` with or without a count, and one `raises`
+  record the call and answer nil, as Mocha's stub does. The chains
+  neither slot takes (a `returns`, a `with`, a `stubs` with a count, a
+  second `raises`, any chain on another method) go to the bridge: the
+  mocha gem on the Ruby family, and on Spinel a bridge that raises where
+  it runs. On the Ruby family such a model method's `returns` stub then
+  takes precedence over a bare `stubs` of it, whatever order they were
+  filed in, because the gem replaces the method the slot guards.
 
 Roundhouse reads `spec/spec_helper.rb` and `spec/rails_helper.rb`, and
 the `spec/support/` files they load with the generated
