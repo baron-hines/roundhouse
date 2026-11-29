@@ -39,11 +39,10 @@
 
 use crate::App;
 use crate::diagnostic::Diagnostic;
-use crate::span::{FileId, Span};
+use crate::span::Span;
 use super::prism_api::PrismLocation;
 
 pub(super) const CONFIG: &str = "config/sitemap.rb";
-const BLOCK_PARAM: &str = "__sitemap";
 /// The LinkSet writers `runtime/gems/sitemap_generator` defines.
 const SETTERS: &[&str] = &[
     "default_host", "sitemaps_host", "public_path", "sitemaps_path", "filename", "search_engines", "create_index",
@@ -53,9 +52,10 @@ const LINK_OPTIONS: &[&str] = &["priority", "changefreq", "lastmod", "expires", 
 
 /// Compiles `config/sitemap.rb` into `SitemapGenerator::Interpreter` when the app locks sitemap_generator.
 pub(super) fn ingest(app: &mut App, source: &str, path: &str) {
-    let file_id = super::sources::file_id(path);
-    let (text, gaps) = rewrite(source, file_id);
-    app.sitemap_gaps.extend(gaps);
+    let (text, gaps) = rewrite(source);
+    // (the rewritten text is what the body's spans index, so the gaps are moved onto it)
+    let file_id = super::sources::register(path, &text);
+    app.sitemap_gaps.extend(gaps.into_iter().map(|(start, end, why)| gap(Span { file: file_id, start, end }, &why)));
     let Ok(body) = super::expr::ingest_ruby_program(&text, path) else {
         app.sitemap_gaps.push(gap(Span { file: file_id, start: 0, end: 0 }, "config/sitemap.rb did not parse once its `create` block was rewritten"));
         return;
@@ -94,22 +94,23 @@ fn gap(span: Span, why: &str) -> Diagnostic {
     Diagnostic::unsupported(span, None, "sitemap_generator", why.to_string())
 }
 
-/// The file with each `SitemapGenerator::Sitemap.create do` taking the yielded LinkSet, and the bare `add` and
-/// `sitemap` in its block sent to it; and what it leaves as written, reported.
-fn rewrite(source: &str, file_id: FileId) -> (String, Vec<Diagnostic>) {
+/// The file with each `SitemapGenerator::Sitemap.create do` taking the yielded LinkSet, each bare `add` in its block
+/// sent to it and a bare `sitemap` (the interpreter's LinkSet) read as it; and what it leaves as written, as
+/// (start, end, why) in the rewritten text.
+fn rewrite(source: &str) -> (String, Vec<(u32, u32, String)>) {
     struct Finder<'s> {
         source: &'s [u8],
-        file_id: FileId,
-        inserts: Vec<(usize, String)>,
-        gaps: Vec<Diagnostic>,
+        param: String,
+        edits: Vec<(usize, usize, String)>,
+        gaps: Vec<(usize, usize, String)>,
         depth: usize,
     }
     impl Finder<'_> {
         fn text(&self, loc: &ruby_prism::Location<'_>) -> &str {
             std::str::from_utf8(&self.source[loc.start_offset()..loc.end_offset()]).unwrap_or("")
         }
-        fn span(&self, loc: &ruby_prism::Location<'_>) -> Span {
-            Span { file: self.file_id, start: loc.start_offset() as u32, end: loc.end_offset() as u32 }
+        fn gap(&mut self, loc: &ruby_prism::Location<'_>, why: &str) {
+            self.gaps.push((loc.start_offset(), loc.end_offset(), why.to_string()));
         }
         fn check_link_options(&mut self, call: &ruby_prism::CallNode<'_>) {
             let Some(args) = call.arguments() else { return };
@@ -128,7 +129,7 @@ fn rewrite(source: &str, file_id: FileId) -> (String, Vec<Diagnostic>) {
                     let name = std::str::from_utf8(name).unwrap_or("");
                     if !LINK_OPTIONS.contains(&name) {
                         let why = format!("the `{name}:` option of a sitemap link (an extension of sitemap_generator's) is not carried by this build");
-                        self.gaps.push(gap(self.span(&assoc.location()), &why));
+                        self.gap(&assoc.location(), &why);
                     }
                 }
             }
@@ -141,16 +142,17 @@ fn rewrite(source: &str, file_id: FileId) -> (String, Vec<Diagnostic>) {
             let on_sitemap = recv_text.as_deref().is_some_and(|t| matches!(t, "SitemapGenerator::Sitemap" | "::SitemapGenerator::Sitemap"));
             if on_sitemap && let Some(setter) = name.strip_suffix('=') && !SETTERS.contains(&setter) {
                 let why = format!("`SitemapGenerator::Sitemap.{setter} =` is a setting this build's sitemap_generator does not carry");
-                self.gaps.push(gap(self.span(&node.location()), &why));
+                self.gap(&node.location(), &why);
             }
             if on_sitemap && name == "create" && let Some(block) = node.block().and_then(|b| b.as_block_node()) {
                 if node.arguments().is_some() || block.parameters().is_some() {
-                    self.gaps.push(gap(self.span(&node.location()), "a `create` given options or block parameters is not compiled; only `create do … end`"));
+                    self.gap(&node.location(), "a `create` given options or block parameters is not compiled; only `create do … end`");
                     return;
                 }
                 let Some(message) = node.message_loc() else { return };
-                self.inserts.push((message.end_offset(), "(yield_sitemap: true)".to_string()));
-                self.inserts.push((block.opening_loc().end_offset(), format!(" |{BLOCK_PARAM}|")));
+                self.edits.push((message.end_offset(), message.end_offset(), "(yield_sitemap: true)".to_string()));
+                let opening = block.opening_loc().end_offset();
+                self.edits.push((opening, opening, format!(" |{}|", self.param)));
                 self.depth += 1;
                 if let Some(body) = block.body() {
                     self.visit(&body);
@@ -163,17 +165,17 @@ fn rewrite(source: &str, file_id: FileId) -> (String, Vec<Diagnostic>) {
                     "add" => {
                         self.check_link_options(node);
                         if let Some(message) = node.message_loc() {
-                            self.inserts.push((message.start_offset(), format!("{BLOCK_PARAM}.")));
+                            self.edits.push((message.start_offset(), message.start_offset(), format!("{}.", self.param)));
                         }
                     }
                     "sitemap" if node.arguments().is_none() && node.block().is_none() => {
                         if let Some(message) = node.message_loc() {
-                            self.inserts.push((message.start_offset(), format!("{BLOCK_PARAM}.")));
+                            self.edits.push((message.start_offset(), message.end_offset(), self.param.clone()));
                         }
                     }
                     "group" | "add_to_index" => {
                         let why = format!("sitemap_generator's `{name}` is not carried by this build");
-                        self.gaps.push(gap(self.span(&node.location()), &why));
+                        self.gap(&node.location(), &why);
                     }
                     _ => {}
                 }
@@ -182,31 +184,42 @@ fn rewrite(source: &str, file_id: FileId) -> (String, Vec<Diagnostic>) {
         }
         fn visit_self_node(&mut self, node: &ruby_prism::SelfNode<'pr>) {
             if self.depth > 0 {
-                self.gaps.push(gap(self.span(&node.location()), "`self` in a sitemap `create` block is the gem's interpreter, which this build does not carry"));
+                self.gap(&node.location(), "`self` in a sitemap `create` block is the gem's interpreter, which this build does not carry");
             }
         }
         fn visit_instance_variable_read_node(&mut self, node: &ruby_prism::InstanceVariableReadNode<'pr>) {
             if self.depth > 0 {
-                self.gaps.push(gap(self.span(&node.location()), "an instance variable in a sitemap `create` block is the gem's interpreter's, which this build does not carry"));
+                self.gap(&node.location(), "an instance variable in a sitemap `create` block is the gem's interpreter's, which this build does not carry");
             }
         }
         fn visit_instance_variable_write_node(&mut self, node: &ruby_prism::InstanceVariableWriteNode<'pr>) {
             if self.depth > 0 {
-                self.gaps.push(gap(self.span(&node.location()), "an instance variable in a sitemap `create` block is the gem's interpreter's, which this build does not carry"));
+                self.gap(&node.location(), "an instance variable in a sitemap `create` block is the gem's interpreter's, which this build does not carry");
             }
             ruby_prism::visit_instance_variable_write_node(self, node);
         }
     }
-    let parsed = ruby_prism::parse(source.as_bytes());
-    let mut finder = Finder { source: source.as_bytes(), file_id, inserts: Vec::new(), gaps: Vec::new(), depth: 0 };
-    ruby_prism::Visit::visit(&mut finder, &parsed.node());
-    let mut inserts = finder.inserts;
-    inserts.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-    let mut text = source.to_string();
-    for (at, insert) in inserts {
-        text.insert_str(at, &insert);
+    // (a name the file does not use, so the parameter shadows none of its locals)
+    let mut param = "__sitemap".to_string();
+    while source.contains(&param) {
+        param.push('_');
     }
-    (text, finder.gaps)
+    let parsed = ruby_prism::parse(source.as_bytes());
+    let mut finder = Finder { source: source.as_bytes(), param, edits: Vec::new(), gaps: Vec::new(), depth: 0 };
+    ruby_prism::Visit::visit(&mut finder, &parsed.node());
+    let mut edits = finder.edits;
+    edits.sort_by_key(|(at, _, _)| *at);
+    // An offset of the source as it reads in the rewritten text: past each edit before it, by what the edit grew.
+    let moved = |offset: usize| -> u32 {
+        let grown: isize = edits.iter().filter(|(start, _, _)| *start < offset).map(|(start, end, text)| text.len() as isize - (*end as isize - *start as isize)).sum();
+        (offset as isize + grown) as u32
+    };
+    let gaps = finder.gaps.iter().map(|(start, end, why)| (moved(*start), moved(*end), why.clone())).collect();
+    let mut text = source.to_string();
+    for (start, end, insert) in edits.iter().rev() {
+        text.replace_range(*start..*end, insert);
+    }
+    (text, gaps)
 }
 
 #[cfg(test)]
@@ -216,7 +229,7 @@ mod tests {
     #[test]
     fn create_takes_the_yielded_link_set_and_its_bare_adds_go_to_it() {
         let src = "SitemapGenerator::Sitemap.default_host = \"https://x.y\"\nSitemapGenerator::Sitemap.create do\n  add recent_path, priority: 1\n  Story.find_each do |s|\n    add Routes.title_path(s), lastmod: s.created_at\n  end\nend\n";
-        let (text, gaps) = rewrite(src, FileId(0));
+        let (text, gaps) = rewrite(src);
         assert!(gaps.is_empty(), "{gaps:?}");
         assert_eq!(
             text,
@@ -225,10 +238,29 @@ mod tests {
     }
 
     #[test]
+    fn a_bare_sitemap_is_the_link_set_and_the_parameter_shadows_no_local() {
+        let src = "__sitemap = \"/archive\"\nSitemapGenerator::Sitemap.create do\n  add __sitemap, host: sitemap.default_host\nend\n";
+        let (text, gaps) = rewrite(src);
+        assert!(gaps.is_empty(), "{gaps:?}");
+        assert_eq!(
+            text,
+            "__sitemap = \"/archive\"\nSitemapGenerator::Sitemap.create(yield_sitemap: true) do |__sitemap_|\n  __sitemap_.add __sitemap, host: __sitemap_.default_host\nend\n"
+        );
+    }
+
+    #[test]
+    fn a_gap_points_at_its_text_in_the_rewritten_file() {
+        let src = "SitemapGenerator::Sitemap.create do\n  add \"/b\", images: []\nend\n";
+        let (text, gaps) = rewrite(src);
+        let (start, end, _) = &gaps[0];
+        assert_eq!(&text[*start as usize..*end as usize], "images: []");
+    }
+
+    #[test]
     fn what_the_build_does_not_carry_is_reported() {
         let src = "SitemapGenerator::Sitemap.adapter = Foo.new\nSitemapGenerator::Sitemap.create do\n  group(filename: :x) { add \"/a\" }\n  add \"/b\", images: [{ loc: \"i\" }]\n  add @path\nend\n";
-        let (_, gaps) = rewrite(src, FileId(0));
-        let messages: Vec<&str> = gaps.iter().map(|g| g.message.as_str()).collect();
+        let (_, gaps) = rewrite(src);
+        let messages: Vec<&str> = gaps.iter().map(|g| g.2.as_str()).collect();
         assert_eq!(gaps.len(), 4, "{messages:?}");
         assert!(messages.iter().any(|m| m.contains("adapter =")), "{messages:?}");
         assert!(messages.iter().any(|m| m.contains("`group`")), "{messages:?}");

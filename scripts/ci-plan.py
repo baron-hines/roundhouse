@@ -121,6 +121,8 @@ SPINEL_TESTS = [
     "routes_segment_pattern_spinel",
     "open_telemetry_stub_spinel",
     "spinel_mini_profiler",
+    "sitemap_generator_spinel",
+    "batches_order_spinel",
     "spinel_active_support_instrumentation",
     "around_block_filter_spinel",
     "included_hook_constructor_spinel",

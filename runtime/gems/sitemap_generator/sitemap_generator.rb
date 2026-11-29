@@ -21,6 +21,7 @@
 # other than the file one, `create` without `yield_sitemap`, and the
 # image, video, news, alternate, mobile and pagemap extensions of a link.
 require "fileutils"
+require "time"
 require "uri"
 require "zlib"
 
@@ -359,6 +360,7 @@ module SitemapGenerator
       @xml_content << xml
       @filesize += xml.bytesize
       @link_count += 1
+      @link_count
     end
 
     def finalize!
@@ -544,7 +546,6 @@ module SitemapGenerator
         @sitemap = sitemap.new_file
         retry
       end
-      self
     end
 
     def group(_opts = {})
@@ -613,14 +614,20 @@ module SitemapGenerator
 
     def default_host=(value)
       @default_host = value
-      @sitemap_index.location.host = value if @sitemap_index && !@sitemap_index.finalized?
-      @sitemap.location.host = value if @sitemap && !@sitemap.finalized?
+      pending_locations.each { |l| l.host = value }
+    end
+
+    # The locations a setting reaches before their files are finalized (LinkSet#update_location_info).
+    def pending_locations
+      out = []
+      out << @sitemap_index.location if @sitemap_index && !@sitemap_index.finalized?
+      out << @sitemap.location if @sitemap && !@sitemap.finalized?
+      out
     end
 
     def sitemaps_host=(value)
       @sitemaps_host = value
-      @sitemap_index.location.host = value if @sitemap_index && !@sitemap_index.finalized?
-      @sitemap.location.host = value if @sitemap && !@sitemap.finalized?
+      pending_locations.each { |l| l.host = value }
     end
 
     # (Pathname#+ over the app root: a relative path under it, "." adding nothing)
@@ -628,6 +635,8 @@ module SitemapGenerator
       path = SitemapGenerator.append_slash(value)
       root = Rails.root.to_s
       @public_path = path.start_with?("/") || root == "." ? path : SitemapGenerator.append_slash(root) + path
+      pending_locations.each { |l| l.public_path = @public_path }
+      @public_path
     end
 
     def public_path
@@ -636,11 +645,13 @@ module SitemapGenerator
 
     def sitemaps_path=(value)
       @sitemaps_path = value
+      pending_locations.each { |l| l.sitemaps_path = value }
     end
 
     def filename=(value)
       @filename = value
       @namer = SimpleNamer.new(value)
+      pending_locations.each { |l| l.namer = @namer }
     end
 
     def search_engines=(value)
@@ -653,10 +664,13 @@ module SitemapGenerator
 
     def create_index=(value)
       @create_index = value
+      @sitemap_index.location.create_index = value if @sitemap_index && !@sitemap_index.finalized?
     end
 
     def compress=(value)
       @compress = value
+      @sitemap_index.location.compress = value if @sitemap_index
+      @sitemap.location.compress = value if @sitemap
     end
 
     def compress

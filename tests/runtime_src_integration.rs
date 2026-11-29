@@ -1405,7 +1405,11 @@ fn every_runtime_method_body_concretely_typed() {
     // MEASURED 1015 on the webauthn façade (1014): `WebAuthn.configure`'s
     // yield is its block's value (+1 in webauthn_facade.rb), as `set` and
     // `transaction` are; the method itself answers nil and adds none.
-    const CEILING: usize = 1015;
+    // MEASURED 1017 on Rails' batches order (1015): a loaded relation's
+    // `find_each` walks its own records by key, copied from `@records` as
+    // `order_parts!` copies them (+2 in active_record/relation.rb); the
+    // unloaded relation's primary-key reorder adds none.
+    const CEILING: usize = 1017;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"

@@ -2315,7 +2315,7 @@ module ActiveRecord
     # nested `{ |x| yield x }` left `x` as TyVar under Bar A.
     def find_each(order: :asc)
       return self unless block_given?
-      records = batch_ordered(order).loaded_records
+      records = batch_records(order)
       i = 0
       n = records.length
       while i < n
@@ -2329,13 +2329,16 @@ module ActiveRecord
     # rows in primary-key order, as `find_each` walks them. Campfire's
     # unread fanout / push paths call this on memberships.
     def find_in_batches(batch_size: 1000, order: :asc)
-      records = batch_ordered(order).loaded_records
+      # (Rails' `LIMIT 0` reads no batch, and SQLite's `LIMIT -1` all of them in one)
+      return self if batch_size == 0
+      records = batch_records(order)
+      size = batch_size < 0 ? records.length : batch_size
       i = 0
       n = records.length
       while i < n
         batch = []
         j = i
-        while j < n && j < i + batch_size
+        while j < n && j < i + size
           batch << records[j]
           j += 1
         end
@@ -2347,11 +2350,27 @@ module ActiveRecord
 
     # The relation Rails' batches walk: its rows by primary key, whatever order the scope gave (it logs that it
     # ignores it), within the scope's limit.
-    def batch_ordered(order)
+    # The rows Rails' batches walk: by primary key, whatever order the scope gave (it logs that it ignores it), within
+    # the scope's limit; a loaded relation's own records, sorted so, with what was changed on them.
+    def batch_records(order)
+      term = order_term(@model.primary_key.to_s + (order == :desc ? " DESC" : " ASC"))
+      loaded = @records
+      return batch_query(term) if loaded.nil?
+      # (copied as `order_parts!` copies its loaded cache: built by pushes, the copy has the records' own type)
+      sorted = []
+      i = 0
+      while i < loaded.length
+        sorted << loaded[i]
+        i += 1
+      end
+      sort_in_place!(sorted, [term]) ? sorted : batch_query(term)
+    end
+
+    def batch_query(term)
       rel = spawn
       rel.clear_ordering
       rel.reordered!
-      rel.order_parts!([@model.primary_key.to_s + (order == :desc ? " DESC" : " ASC")])
+      rel.order_parts!([term]).loaded_records
     end
 
     # Not split into `of:`-row relations: one batch is the same answer at corpus sizes (as `find_in_batches`), so the block and the enumerator are this relation.
