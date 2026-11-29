@@ -23033,6 +23033,8 @@ mod declared_type_read_after_save;
 mod json_changed_in_place;
 #[path = "emit_and_run/json_update_columns.rs"]
 mod json_update_columns;
+#[path = "emit_and_run/extension_gem_package.rs"]
+mod extension_gem_package;
 #[path = "emit_and_run/json_held_values.rs"]
 mod json_held_values;
 
