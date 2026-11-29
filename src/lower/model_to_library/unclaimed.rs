@@ -450,6 +450,7 @@ mod tests {
             enum_defaults: Default::default(),
             class_attr_defaults: Default::default(),
             lexical_json_shadow: false,
+            singleton_coders: Vec::new(),
             sti_subclass_names: Vec::new(),
             i18n: Default::default(),
             span: Span::synthetic(),

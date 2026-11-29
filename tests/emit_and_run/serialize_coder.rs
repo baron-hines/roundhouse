@@ -197,7 +197,15 @@ fn a_proc_default_that_reads_its_self_stays_reported() {
         .emit(roundhouse::project::BuildTarget::Ruby);
     assert!(errors.iter().any(|e| e.contains("serialize")), "{errors:?}");
     // ...nor a `proc { … }` one, nor one that keeps state on its self (`@seed ||= …`)
-    for default in ["proc { initial }", "-> { @seed ||= [3] }", "->(seed = initial) { seed }"] {
+    // ...nor a constant or a call (Rails evaluates it once, at the declaration), nor a `method(:initial)`
+    for default in [
+        "proc { initial }",
+        "-> { @seed ||= [3] }",
+        "->(seed = initial) { seed }",
+        "-> { [1].map(&method(:initial)) }",
+        "Task::SEED",
+        "Task.initial",
+    ] {
         let (_tree, errors) = emit_and_run::empty_app()
             .write("app/models/application_record.rb", APPLICATION_RECORD)
             .write("db/schema.rb", SCHEMA)
@@ -206,4 +214,17 @@ fn a_proc_default_that_reads_its_self_stays_reported() {
             .emit(roundhouse::project::BuildTarget::Ruby);
         assert!(errors.iter().any(|e| e.contains("serialize")), "{default}: {errors:?}");
     }
+}
+
+/// A coder class without its own `load` and `dump` is one Rails builds with `new(attr_name, type)` and asks through
+/// its instance: not claimed, so the declaration stays reported.
+#[test]
+fn a_coder_class_with_instance_methods_stays_reported() {
+    let (_tree, errors) = emit_and_run::empty_app()
+        .write("app/models/application_record.rb", APPLICATION_RECORD)
+        .write("db/schema.rb", SCHEMA)
+        .write("app/models/args.rb", "class Args\n  def initialize(attr, type)\n  end\n\n  def load(data) = data\n\n  def dump(data) = data\nend\n")
+        .write("app/models/task.rb", "class Task < ApplicationRecord\n  serialize :arguments, coder: Args\nend\n")
+        .emit(roundhouse::project::BuildTarget::Ruby);
+    assert!(errors.iter().any(|e| e.contains("serialize")), "{errors:?}");
 }

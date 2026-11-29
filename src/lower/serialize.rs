@@ -73,6 +73,16 @@ pub fn coded_serialize_decls(model: &Model) -> Vec<CodedSerializeDecl> {
         if default.as_ref().is_some_and(|d| proc_reads_self(d)) {
             continue;
         }
+        // Not any other expression (a constant, a call): Rails evaluates it once, at the declaration, and the reader
+        // here would evaluate it on every read, or pass a constant's Proc to the coder uncalled.
+        if default.as_ref().is_some_and(|d| proc_lambda(d).is_none() && !is_literal_value(d)) {
+            continue;
+        }
+        // Only a coder class whose own `load` and `dump` the program defines: one without them Rails builds with
+        // `new(attr_name, type)`, and a gem's is not seen here.
+        if !model.singleton_coders.contains(&coder) {
+            continue;
+        }
         out.push(CodedSerializeDecl { span: expr.span, column, coder, default });
     }
     out
@@ -227,6 +237,82 @@ fn sym_lit(expr: &crate::expr::Expr) -> Option<Symbol> {
     }
 }
 
+/// A literal, or an Array or Hash of them: a value evaluated anew is the same value.
+fn is_literal_value(e: &crate::expr::Expr) -> bool {
+    match &*e.node {
+        ExprNode::Lit { .. } => true,
+        ExprNode::Array { elements, .. } => elements.iter().all(is_literal_value),
+        ExprNode::Hash { entries, .. } => entries.iter().all(|(k, v)| is_literal_value(k) && is_literal_value(v)),
+        _ => false,
+    }
+}
+
+/// Stamps each model's [`crate::dialect::Model::singleton_coders`]: the `serialize … coder:` paths that name, as Ruby
+/// resolves them from the model's namespace, exactly one class or module of the program with its own `load` and
+/// `dump`.
+pub fn stamp_singleton_coders(app: &mut crate::App) {
+    let has_own = |name: &str| {
+        app.library_classes.iter().filter(|c| c.name.0.as_str() == name).any(|c| {
+            ["load", "dump"].iter().all(|m| {
+                c.methods.iter().any(|d| d.name.as_str() == *m && matches!(d.receiver, crate::dialect::MethodReceiver::Class))
+            })
+        })
+    };
+    let known = |name: &str| {
+        app.library_classes.iter().any(|c| c.name.0.as_str() == name) || app.models.iter().any(|m| m.name.0.as_str() == name)
+    };
+    let stamps: Vec<Vec<Vec<Symbol>>> = app
+        .models
+        .iter()
+        .map(|model| {
+            let mut found = Vec::new();
+            for coder in coder_paths(model) {
+                let written: Vec<&str> = coder.iter().map(|s| s.as_str()).filter(|s| !s.is_empty()).collect();
+                let rooted = coder.first().is_some_and(|s| s.as_str().is_empty());
+                let nesting: Vec<&str> = model.name.0.as_str().split("::").collect();
+                let candidates: Vec<String> = if rooted {
+                    vec![written.join("::")]
+                } else {
+                    (0..=nesting.len()).rev().map(|k| nesting[..k].iter().chain(written.iter()).copied().collect::<Vec<_>>().join("::")).collect()
+                };
+                let present: Vec<&String> = candidates.iter().filter(|c| known(c)).collect();
+                if let [only] = present.as_slice()
+                    && has_own(only)
+                {
+                    found.push(coder);
+                }
+            }
+            found
+        })
+        .collect();
+    for (model, found) in app.models.iter_mut().zip(stamps) {
+        model.singleton_coders = found;
+    }
+}
+
+/// The constant path of each `serialize :col, coder: Const` in the body.
+fn coder_paths(model: &Model) -> Vec<Vec<Symbol>> {
+    let mut out = Vec::new();
+    for item in &model.body {
+        let ModelBodyItem::Unknown { expr, .. } = item else { continue };
+        let ExprNode::Send { recv: None, method, args, .. } = &*expr.node else { continue };
+        if method.as_str() != "serialize" {
+            continue;
+        }
+        for arg in args {
+            let ExprNode::Hash { entries, .. } = &*arg.node else { continue };
+            for (key, value) in entries {
+                if let (ExprNode::Lit { value: Literal::Sym { value: k } }, ExprNode::Const { path }) = (&*key.node, &*value.node)
+                    && k.as_str() == "coder"
+                {
+                    out.push(path.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The Lambda of a Proc default: `-> { … }`, `proc { … }` or `lambda { … }`.
 pub(crate) fn proc_lambda(e: &crate::expr::Expr) -> Option<&crate::expr::Expr> {
     match &*e.node {
@@ -251,7 +337,7 @@ fn proc_reads_self(e: &crate::expr::Expr) -> bool {
 fn reads_self(e: &crate::expr::Expr) -> bool {
     let writes_ivar = |target: &LValue| matches!(target, LValue::Ivar { .. });
     let here = match &*e.node {
-        ExprNode::Send { recv: None, .. } | ExprNode::SelfRef | ExprNode::Ivar { .. } => true,
+        ExprNode::Send { recv: None, .. } | ExprNode::MethodRef { recv: None, .. } | ExprNode::SelfRef | ExprNode::Ivar { .. } => true,
         ExprNode::Assign { target, .. } | ExprNode::OpAssign { target, .. } => writes_ivar(target),
         _ => false,
     };
