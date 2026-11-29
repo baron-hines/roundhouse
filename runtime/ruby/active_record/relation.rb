@@ -4071,7 +4071,8 @@ module ActiveRecord
       qcol = col.include?(".") ? quote_qualified_ident(col) : "#{@table}.#{ActiveRecord.adapter.quote_column_name(col)}"
       # A coded column's value, or each of an Array's (an `IN` list), is what the coder dumps, as Rails' serialized type
       # casts it for the database.
-      return coded_predicate(col, qcol, val) if coded_column?(col) && !val.is_a?(Relation)
+      coded = own_column_name(col)
+      return coded_predicate(coded, qcol, val) if coded_column?(coded) && !val.is_a?(Relation)
       if val.is_a?(Relation)
         # A relation value is Rails' subquery form —
         # `where(story_id: Tagging.where(...).select(:story_id))` →
@@ -4318,13 +4319,30 @@ module ActiveRecord
 
     # Rails' ArrayHandler over a serialized column: one element is that element's predicate (an Array again, so a
     # nested one-element Array unwraps), several an `IN` list of what the coder dumps each to.
+    # Of an Array, a value the coder dumps to nil leaves the list (HomogeneousIn), and only a nil given adds `IS NULL`.
     def coded_predicate(col, qcol, val)
+      # (Rails dumps a Range's bounds; read as an untyped value here, they would leave the runtime's typing)
+      raise NotImplementedError, "a Range on serialized column #{col} is not carried by this build" if val.is_a?(Range)
       if val.is_a?(Array)
         return coded_predicate(col, qcol, val[0]) if val.length == 1
-        return list_predicate(col, qcol, val.map { |v| @model._coded_where_value(col, v) })
+        dumped = []
+        val.each do |v|
+          next if v.nil?
+          d = @model._coded_where_value(col, v)
+          dumped << d unless d.nil?
+        end
+        dumped << nil if val.include?(nil)
+        return list_predicate(col, qcol, dumped)
       end
       dumped = @model._coded_where_value(col, val)
       dumped.nil? ? "#{qcol} IS NULL" : "#{qcol} = #{bind_literal(dumped)}"
+    end
+
+    # `tasks.arguments` on Task's own relation is its `arguments`; a column of another table keeps its name.
+    def own_column_name(col)
+      return col unless col.include?(".")
+      table, name = col.split(".", 2)
+      table == @model.table_name.to_s ? name.to_s : col
     end
 
     def coded_column?(col)

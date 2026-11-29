@@ -31,9 +31,21 @@ got << Task.where.not(arguments: [["q"]]).order(:name).pluck(:name)
 got << Task.find_by(arguments: q)&.name
 got << Task.exists?(arguments: "q")
 got << Task.named_q&.name
+got << Task.where("tasks.arguments" => "q").pluck(:name)
+got << Task.where(tasks: { arguments: "q" }).pluck(:name)
+lo = "a"
+hi = "z"
+begin
+  Task.where(arguments: lo..hi).to_a
+  got << :no_raise
+rescue NotImplementedError
+  got << :range_refused
+end
+both = [nil, "q"]
+got << Task.where(arguments: both).order(:name).pluck(:name)
 "#;
 
-pub const WANT: &str = r#"[["a", "c"], [], [], ["b"], ["d"], ["d"], ["a", "c"], "d", true, "d"]"#;
+pub const WANT: &str = r#"[["a", "c"], [], [], ["b"], ["d"], ["d"], ["a", "c"], "d", true, "d", ["d"], ["d"], :range_refused, ["b", "d"]]"#;
 
 pub fn app() -> emit_and_run::Overlay {
     emit_and_run::empty_app()

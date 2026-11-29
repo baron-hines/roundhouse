@@ -497,6 +497,7 @@ module ActiveRecord
     def integer_column?: (String col) -> bool
     def coded_column?: (String col) -> bool
     def coded_predicate: (String col, String qcol, untyped val) -> String
+    def own_column_name: (String col) -> String
     def enum_column?: (String col) -> bool
     def list_predicate: (String col, String qcol, Array[untyped] val) -> String
     def enum_list_predicate: (String col, String qcol, Array[Integer | Float | bool | Symbol | String | Base | Range[untyped] | nil] val) -> String

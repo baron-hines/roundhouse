@@ -1409,7 +1409,10 @@ fn every_runtime_method_body_concretely_typed() {
     // dumps is whatever the app gives it, so `coded_predicate`'s value,
     // its Array elements and `_coded_where_value`'s parameter stay untyped
     // (+3 in active_record/relation.rb and base.rb), as the coder's own are.
-    const CEILING: usize = 1018;
+    // MEASURED 1020 on the coded `where`'s Rails edges (1018): an Array's
+    // elements, read one by one to drop what the coder dumps to nil, and the
+    // Range refusal's message (+2 in active_record/relation.rb).
+    const CEILING: usize = 1020;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"
