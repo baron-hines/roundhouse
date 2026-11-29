@@ -54,6 +54,7 @@ fn json_changed_in_place_is_saved() {
 }
 
 #[test]
+#[ignore = "requires the Spinel toolchain"]
 fn json_changed_in_place_is_saved_on_spinel() {
     let run = app().run_spinel_with_db(SCRIPT);
     run.assert_passes();

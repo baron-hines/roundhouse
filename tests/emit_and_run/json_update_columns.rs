@@ -57,6 +57,7 @@ fn update_columns_forgets_an_in_place_change() {
 }
 
 #[test]
+#[ignore = "requires the Spinel toolchain"]
 fn update_columns_forgets_an_in_place_change_on_spinel() {
     let run = app().run_spinel_with_db(SCRIPT);
     run.assert_passes();

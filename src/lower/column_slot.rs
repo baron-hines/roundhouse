@@ -279,6 +279,16 @@ impl<'a> ColumnSlot<'a> {
         with_ty(Expr::new(Span::synthetic(), ExprNode::Seq { exprs: vec![assign, value] }), Ty::Untyped)
     }
 
+    /// `@__<col>_held = nil`, for a reload: the row's NULL is the same `nil` the held value was decoded from, so the
+    /// text alone does not tell a reloaded column from one a change in place was made over. `None` for a column not JSON.
+    pub fn json_held_reset(&self) -> Option<Expr> {
+        if !self.is_json() {
+            return None;
+        }
+        let nil = with_ty(Expr::new(Span::synthetic(), ExprNode::Lit { value: crate::expr::Literal::Nil }), Ty::Nil);
+        Some(with_ty(Expr::new(Span::synthetic(), ExprNode::Assign { target: LValue::Ivar { name: held_name(self.col) }, value: nil }), Ty::Nil))
+    }
+
     /// `@<col> = RoundhouseJsonColumn.settle(@<col>, @__<col>_held)`: a change made in place on the held value becomes
     /// the stored text, as Rails' `changed_in_place?` makes it the attribute's change. `None` for a column not JSON.
     pub fn json_settle(&self) -> Option<Expr> {

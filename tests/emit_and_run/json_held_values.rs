@@ -13,6 +13,10 @@ fn app(store: bool) -> emit_and_run::Overlay {
     check("a store's Array changed in place is a change", n.changed == ["prefs"])
     n.save!
     check("save writes it", Note.find(n.id).prefs[:tags] == ["x", "y"])
+    z = Note.find(Note.create!(name: "z").id)
+    z.prefs[:a] = 1
+    z.reload
+    check("reload over NULL drops an unsaved change", z.prefs == {} && !z.changed?)
 "##
     } else {
         ""
@@ -72,6 +76,7 @@ fn json_values_changed_in_place_are_saved() {
 }
 
 #[test]
+#[ignore = "requires the Spinel toolchain"]
 fn json_values_changed_in_place_are_saved_on_spinel() {
     let run = app(false).run_spinel_with_db(SCRIPT);
     run.assert_passes();
