@@ -31,6 +31,7 @@ mod guarded_include;
 mod lock_versions;
 mod ruby_conditions;
 pub(crate) mod validates_with;
+pub(crate) mod enumerable_many;
 pub(crate) mod validate_block;
 pub(crate) mod each_validator;
 pub(crate) mod mailer_callbacks;
