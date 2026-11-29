@@ -500,3 +500,29 @@ end
         .run_test("test/models/models_article_labels_spec_test.rb")
         .assert_passes();
 }
+
+/// A top-level helper that calls a name an included module and the top level both define reaches the module's: Ruby
+/// looks in the group, then its included modules, then Object (rspec-core 3.13's answer).
+#[test]
+fn a_top_level_helper_reaches_an_included_modules_method_before_objects() {
+    let helper = RAILS_HELPER.replace("  config.include ArticleHelpers\n", "  config.include ArticleHelpers\n  config.include Picks\nend\n\ndef label\n  \"top \" + pick\nend\n\ndef pick\n  \"object\"\n");
+    let spec = r#"require "rails_helper"
+
+RSpec.describe Article, type: :model do
+  describe "Picks" do
+    it "takes the module's pick" do
+      expect(label).to eq("top module")
+    end
+  end
+end
+"#;
+    emit_and_run::real_blog()
+        .write("roundhouse.yml", CONFIG)
+        .write("spec/rails_helper.rb", &helper)
+        .write("spec/spec_helper.rb", SPEC_HELPER)
+        .write("spec/support/article_helpers.rb", SUPPORT)
+        .write("spec/support/picks.rb", "module Picks\n  def pick\n    \"module\"\n  end\nend\n")
+        .write("spec/models/article_spec.rb", spec)
+        .run_test("test/models/models_article_picks_spec_test.rb")
+        .assert_passes();
+}
