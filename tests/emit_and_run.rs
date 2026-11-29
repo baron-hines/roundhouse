@@ -23364,3 +23364,5 @@ mod url_class_side_options;
 mod enumerable_many;
 #[path = "emit_and_run/validate_blocks.rs"]
 mod validate_blocks;
+#[path = "emit_and_run/nested_record_form.rs"]
+mod nested_record_form;

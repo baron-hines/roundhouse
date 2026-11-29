@@ -1476,19 +1476,34 @@ fn nested_resource_form(
     if elements.len() < 2 {
         return None;
     }
-    let parent = elements.first()?;
-    let child = elements.last()?;
-
-    // Parent local name: only support a Var receiver (e.g. `article`)
-    // for now. An ivar would have been pre-rewritten to a local.
-    let parent_local = match &*parent.node {
-        ExprNode::Var { name, .. } => name.as_str().to_string(),
-        ExprNode::Send {
-            recv: None, method, args, block: None, ..
-        } if args.is_empty() => method.as_str().to_string(),
-        _ => return None,
-    };
-    let parent_singular = singularize(&snake_case(&parent_local));
+    let (child, prefix) = elements.split_last()?;
+    // Rails' `polymorphic_path` reads every element ahead of the record: a scope symbol (`:admin`) names a route
+    // segment and takes no argument, a parent record (`article`) names one and takes its key. Not the first element
+    // alone: `[:admin, article, comment]` and `[project, task, note]` route through all of them.
+    let mut parts: Vec<String> = Vec::new();
+    let mut parents: Vec<(Expr, String)> = Vec::new();
+    for element in prefix {
+        match &*element.node {
+            ExprNode::Lit { value: Literal::Sym { value } } => parts.push(value.as_str().to_string()),
+            // An ivar would have been pre-rewritten to a local.
+            ExprNode::Var { name, .. } => {
+                let singular = singularize(&snake_case(name.as_str()));
+                parts.push(singular.clone());
+                parents.push((element.clone(), singular));
+            }
+            ExprNode::Send { recv: None, method, args, block: None, .. } if args.is_empty() => {
+                let singular = singularize(&snake_case(method.as_str()));
+                parts.push(singular.clone());
+                parents.push((element.clone(), singular));
+            }
+            _ => return None,
+        }
+    }
+    // Scope symbols alone are `scoped_record_form`'s.
+    if parents.is_empty() {
+        return None;
+    }
+    let prefix_name = parts.join("_");
 
     // `Class.new(...)`, by definition not persisted: the nested collection path with method :post.
     let constructed = match &*child.node {
@@ -1511,15 +1526,11 @@ fn nested_resource_form(
     let child_plural = crate::naming::pluralize_snake(&child_singular);
     let child_collection = crate::lower::routes::collection_name(&child_singular, &child_plural);
 
-    // RouteHelpers.<parent_singular>_<child collection>_path(parent.id)
-    let parent_id = send(Some(parent.clone()), if ctx.slug_models.contains(&parent_singular) { "to_param" } else { "id" }, Vec::new(), None, false);
-    let action = send(
-        Some(route_helpers()),
-        &format!("{parent_singular}_{child_collection}_path"),
-        vec![parent_id],
-        None,
-        true,
-    );
+    let key = |e: Expr, singular: &str| send(Some(e), if ctx.slug_models.contains(singular) { "to_param" } else { "id" }, Vec::new(), None, false);
+    let parent_keys: Vec<Expr> = parents.iter().map(|(e, singular)| key(e.clone(), singular)).collect();
+    // RouteHelpers.<prefix>_<child collection>_path(parent.id, ...)
+    let collection_name = format!("{prefix_name}_{child_collection}_path");
+    let action = send(Some(route_helpers()), &collection_name, parent_keys.clone(), None, true);
 
     if constructed.is_some() {
         return Some((child.clone(), child_singular, action, None));
@@ -1527,19 +1538,13 @@ fn nested_resource_form(
     // Not the child again: the form binds it to `record` first, and a `comments.build` read three times builds three.
     let read = Expr::new(Span::synthetic(), ExprNode::Var { id: VarId(0), name: Symbol::from(record) });
     let persisted = send(Some(read.clone()), "persisted?", Vec::new(), None, false);
-    let key = |e: Expr, singular: &str| send(Some(e), if ctx.slug_models.contains(singular) { "to_param" } else { "id" }, Vec::new(), None, false);
-    let member_name = format!("{parent_singular}_{child_singular}_path");
-    let member = send(
-        Some(route_helpers()),
-        &member_name,
-        vec![key(parent.clone(), &parent_singular), key(read, &child_singular)],
-        None,
-        true,
-    );
+    let member_name = format!("{prefix_name}_{child_singular}_path");
+    let mut member_args = parent_keys;
+    member_args.push(key(read, &child_singular));
+    let member = send(Some(route_helpers()), &member_name, member_args, None, true);
     // Only the arms the route table defines, as the plain record's form does.
     let has_member = ctx.route_helper_names.is_empty() || ctx.route_helper_names.contains(&member_name);
-    let has_collection = ctx.route_helper_names.is_empty()
-        || ctx.route_helper_names.contains(&format!("{parent_singular}_{child_collection}_path"));
+    let has_collection = ctx.route_helper_names.is_empty() || ctx.route_helper_names.contains(&collection_name);
     let action = match (has_member, has_collection) {
         (true, false) => member,
         (false, true) => action,
