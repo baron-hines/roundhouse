@@ -3,6 +3,14 @@ use super::emit_and_run;
 // A plain class beside the blog's models: class and instance methods
 // with and without parameters, none of them a framework constant's.
 const GREETER: &str = r#"class Greeter
+  def self.boom
+    raise "boom"
+  end
+
+  def self.answer_boom
+    raise "answer"
+  end
+
   def self.current
     Greeter.new("real")
   end
@@ -17,6 +25,10 @@ const GREETER: &str = r#"class Greeter
 
   def greet(who)
     "hello " + who + " from " + @name
+  end
+
+  def pair(a, b)
+    a + b
   end
 end
 "#;
@@ -87,6 +99,71 @@ class GreeterTest < ActiveSupport::TestCase
     assert_equal "x", greeter.name
   end
 
+  test "a bare stub filed after a returning one wins" do
+    article = Article.new(title: "t", body: "a body long enough")
+    article.stubs(:label).returns("old")
+    article.stubs(:label)
+    assert_nil article.label
+  end
+
+  test "a returning stub filed after a bare one wins" do
+    article = Article.new(title: "t", body: "a body long enough")
+    article.stubs(:label)
+    article.stubs(:label).returns("new")
+    assert_equal "new", article.label
+  end
+
+  test "a stub whose receiver raises files nothing" do
+    begin
+      Article.new(title: Greeter.boom).stubs(:label).returns("x")
+    rescue RuntimeError
+      nil
+    end
+    article = Article.new(title: "t", body: "a body long enough")
+    assert_equal "t", article.label
+  end
+
+  test "a chain's arguments raise in the chain's order" do
+    message = nil
+    begin
+      Greeter.expects(:current).times(Greeter.boom).returns(Greeter.answer_boom)
+    rescue RuntimeError => e
+      message = e.message
+    end
+    assert_equal "boom", message
+    # Filed at `expects`, before the count raised: once, with no answer, as Mocha leaves it.
+    assert_nil Greeter.current
+  end
+
+  test "a raises after a count that raised is not applied" do
+    begin
+      Greeter.expects(:current).times(Greeter.boom).raises(RuntimeError)
+    rescue RuntimeError
+      nil
+    end
+    assert_nil Greeter.current
+  end
+
+  test "a with whose second argument raises leaves the stub unconstrained" do
+    greeter = Greeter.new("x")
+    begin
+      greeter.stubs(:pair).with("a", Greeter.boom)
+    rescue RuntimeError
+      nil
+    end
+    assert_nil greeter.pair("x", "y")
+  end
+
+  test "a stub whose answer raises stays filed without one" do
+    article = Article.new(title: "t", body: "a body long enough")
+    begin
+      article.stubs(:label).returns(Greeter.answer_boom)
+    rescue RuntimeError
+      nil
+    end
+    assert_nil article.label
+  end
+
   test "a stub from an earlier test is gone" do
     assert_equal "real", Greeter.current.name
   end
@@ -95,6 +172,10 @@ end
 
 fn app(test: &str) -> emit_and_run::Overlay {
     emit_and_run::real_blog()
+        .edit("app/models/article.rb", "class Article < ApplicationRecord\n", "class Article < ApplicationRecord\n  def label\n    title\n  end\n")
+        // A model method the app's signatures type, so its stubs take the typed answer slot.
+        .write("sig/article_label.rbs", "class Article\n  def label: () -> String?\nend\n")
+        .write("sig/greeter_pair.rbs", "class Greeter\n  def pair: (String a, String b) -> String\nend\n")
         .write("app/models/greeter.rb", GREETER)
         .write("test/models/greeter_test.rb", test)
 }
@@ -120,6 +201,32 @@ end
         .write("app/models/greeter.rb", GREETER)
         .write("test/models/greeter_range_test.rb", test)
         .run_test("test/models/greeter_range_test.rb")
+        .assert_passes();
+}
+
+// The slots hold nothing an earlier test filed: `MochaSlots.clear!` empties them in setup, after the teardown
+// verified the counts, so a guard scans only this test's entries and an earlier test's owners and answers are free.
+#[test]
+fn the_next_test_starts_with_empty_answer_slots() {
+    let test = r#"require "test_helper"
+
+class GreeterSlotTest < ActiveSupport::TestCase
+  test "a test files entries" do
+    Greeter.stubs(:current).returns(Greeter.new("one"))
+    Greeter.any_instance.stubs(:name).returns("all")
+    assert_equal "all", Greeter.current.name
+  end
+
+  test "the next test starts with no entries" do
+    assert MochaSlots.constants.all? { |c| MochaSlots.const_get(c).empty? }
+    assert_equal "real", Greeter.current.name
+  end
+end
+"#;
+    emit_and_run::real_blog()
+        .write("app/models/greeter.rb", GREETER)
+        .write("test/models/greeter_slot_test.rb", test)
+        .run_test("test/models/greeter_slot_test.rb")
         .assert_passes();
 }
 
