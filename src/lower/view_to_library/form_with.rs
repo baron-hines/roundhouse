@@ -1560,8 +1560,13 @@ fn parent_model_key(element: &Expr, name: &str, ctx: &ViewCtx) -> String {
     if let Some(model) = ctx.ivar_models.get(name) {
         return model.clone();
     }
+    // Not the class's last segment: a namespaced model keeps its namespace (`Billing::Article` is `billing_article`).
     match element.ty.as_ref().map(|t| t.peel_nilable()) {
-        Some(crate::ty::Ty::Class { id, .. }) => snake_case(last_segment(id.0.as_str())),
+        Some(crate::ty::Ty::Class { id, .. }) => ctx
+            .model_param_keys
+            .get(id.0.as_str())
+            .cloned()
+            .unwrap_or_else(|| crate::naming::model_param_key(id.0.as_str())),
         _ => singularize(&snake_case(name)),
     }
 }
