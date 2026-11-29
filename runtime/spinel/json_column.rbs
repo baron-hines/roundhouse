@@ -1,6 +1,15 @@
 module RoundhouseJsonColumn
   def self.load: (String? serialized) -> untyped
   def self.dump: (untyped value) -> String?
-  def self.load_store: (String? serialized, ?untyped owner, ?String? writer) -> Hash[String, untyped]
+  def self.load_store: (String? serialized) -> Hash[String, untyped]
   def self.dump_store: (untyped value) -> String
+  def self.hold: (String? serialized, Held? held) -> Held
+  def self.settle: (String? serialized, Held? held) -> String?
+  def self.settle_serialized: (String? serialized, Held? held) -> String?
+
+  class Held
+    attr_reader value: untyped
+    attr_accessor from: String?
+    def initialize: (String? from, untyped value) -> void
+  end
 end

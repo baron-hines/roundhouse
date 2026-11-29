@@ -23033,6 +23033,8 @@ mod declared_type_read_after_save;
 mod json_changed_in_place;
 #[path = "emit_and_run/json_update_columns.rs"]
 mod json_update_columns;
+#[path = "emit_and_run/json_held_values.rs"]
+mod json_held_values;
 
 // Concern shapes: an `included do` block's class/instance attributes.
 #[path = "emit_and_run/concern_included_cattr.rs"]
@@ -23358,3 +23360,5 @@ fn only_kernel_s_require_of_a_built_name_is_reported_on_spinel() {
 mod url_class_side_options;
 #[path = "emit_and_run/enumerable_many.rs"]
 mod enumerable_many;
+#[path = "emit_and_run/validate_blocks.rs"]
+mod validate_blocks;
