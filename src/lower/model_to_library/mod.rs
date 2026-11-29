@@ -1034,36 +1034,12 @@ pub(crate) fn encrypts_diagnostics(app: &crate::App) -> Vec<crate::diagnostic::D
     let mut seen = HashSet::default();
     let resolver = app.const_resolver.for_sources(&app.sources);
     let methods = crate::analyze::SourceMethodIndex::new(app);
-    // Including a concern installs the concerns it includes, as Rails' concern
-    // dependencies do. A plain module keeps a concern's class methods to itself.
-    // A module opened more than once may gain or reset its dependencies after
-    // the model's include, so a chain through one admits nothing.
+    // A module defined more than once may gain or lose its class methods
+    // after the model's include, so it admits nothing.
     let mut openings = HashMap::<Box<str>, usize>::default();
     for (name, _) in resolver.class_bodies() {
         *openings.entry(name).or_default() += 1;
     }
-    let concerns: HashMap<&ClassId, &Vec<ClassId>> = app
-        .library_classes
-        .iter()
-        .filter(|lc| lc.is_module && crate::app::extends_active_support_concern(lc))
-        .map(|lc| (&lc.name, &lc.includes))
-        .collect();
-    let installs = |module: &ClassId, owner: &ClassId| {
-        let mut pending = vec![module];
-        let mut visited = HashSet::default();
-        while let Some(module) = pending.pop() {
-            if openings.get(module.0.as_str()).is_some_and(|&n| n > 1) {
-                continue;
-            }
-            if module == owner {
-                return true;
-            }
-            if visited.insert(module) && let Some(deps) = concerns.get(module) {
-                pending.extend(deps.iter().filter(|dep| concerns.contains_key(dep)));
-            }
-        }
-        false
-    };
     for model in &app.models {
         let refuse = |span: crate::span::Span| crate::diagnostic::Diagnostic::unsupported(
             span, None, "encrypts",
@@ -1073,9 +1049,11 @@ pub(crate) fn encrypts_diagnostics(app: &crate::App) -> Vec<crate::diagnostic::D
             ),
         );
         // The app's own `encrypts` admits a statement only where Ruby has
-        // already defined it: the parent's, or a `def self.encrypts` or a
-        // concern's `include` earlier in the same file. Another file's opening
-        // may load before or after it.
+        // already defined it: the parent's, or a `def self.encrypts` or an
+        // `include` of the concern that defines it earlier in the same file.
+        // Another file's opening may load before or after it. A concern's own
+        // dependencies are not followed: `extend ActiveSupport::Concern` run
+        // again, or another opening, can change them.
         let spliced = app.concern_spliced_class_methods.get(&model.name);
         let parent_defines = model.parent.as_ref().is_some_and(|p| methods.class_method(p, "encrypts"));
         let app_defined = |at: crate::span::Span| {
@@ -1083,14 +1061,15 @@ pub(crate) fn encrypts_diagnostics(app: &crate::App) -> Vec<crate::diagnostic::D
             let includes = |owner: &crate::ident::ClassId| model.body.iter().any(|item| matches!(item,
                 crate::dialect::ModelBodyItem::Unknown { expr, .. } if before(expr.span)
                     && matches!(&*expr.node, ExprNode::Send { recv: None, method, args, .. } if method.as_str() == "include"
-                        && args.iter().any(|a| matches!(&*a.node, ExprNode::Const { path }
-                            if resolver.namespace(a.span, path).is_some_and(|module| installs(module, owner)))))));
+                        && args.iter().any(|a| matches!(&*a.node, ExprNode::Const { path } if resolver.namespace(a.span, path) == Some(owner))))));
             parent_defines
                 || model.methods().any(|m| m.receiver == crate::dialect::MethodReceiver::Class
                     && m.name.as_str() == "encrypts"
                     && !spliced.is_some_and(|names| names.contains_key(&m.name))
                     && before(m.name_span))
-                || spliced.and_then(|names| names.get(&crate::ident::Symbol::from("encrypts"))).is_some_and(includes)
+                || spliced
+                    .and_then(|names| names.get(&crate::ident::Symbol::from("encrypts")))
+                    .is_some_and(|owner| openings.get(owner.0.as_str()).is_none_or(|&n| n == 1) && includes(owner))
         };
         for item in &model.body {
             let crate::dialect::ModelBodyItem::Unknown { expr, .. } = item else { continue };

@@ -303,17 +303,25 @@ fn another_openings_definition_cannot_admit_a_conditional_declaration() {
 }
 
 #[test]
-fn a_concern_dependency_included_earlier_supplies_encrypts() {
+fn only_a_directly_included_concern_that_defines_encrypts_supplies_it() {
     let conditional = "  if ENV[\"SKIP_ENCRYPTION\"].nil?\n    self.encrypts :token\n  end";
     let concerns = [
         ("token_encryption", "module TokenEncryption\n  extend ActiveSupport::Concern\n  class_methods do\n    def encrypts(*)\n      nil\n    end\n  end\nend\n"),
         ("wrapper", "module Wrapper\n  extend ActiveSupport::Concern\n  include TokenEncryption\nend\n"),
         ("outer", "module Outer\n  extend ActiveSupport::Concern\n  include Wrapper\nend\n"),
         ("plain_wrapper", "module PlainWrapper\n  include TokenEncryption\nend\n"),
+        ("twice_extended", "module TwiceExtended\n  extend ActiveSupport::Concern\n  include TokenEncryption\n  extend ActiveSupport::Concern\nend\n"),
     ];
-    // A concern installs its concern dependencies on the model. A plain module
-    // that includes one gets the class methods itself, so Rails encrypts.
-    for (module, supplies) in [("TokenEncryption", true), ("Wrapper", true), ("Outer", true), ("PlainWrapper", false)] {
+    // A concern's dependencies are not followed. Rails installs them with the
+    // concern, but running `extend ActiveSupport::Concern` again drops them, and
+    // a plain module keeps a concern's class methods itself; both encrypt.
+    for (module, supplies) in [
+        ("TokenEncryption", true),
+        ("Wrapper", false),
+        ("Outer", false),
+        ("PlainWrapper", false),
+        ("TwiceExtended", false),
+    ] {
         for first in [true, false] {
             let (body, line) = if first {
                 (format!("  include {module}\n{conditional}"), 4)
