@@ -16185,8 +16185,8 @@ fn carry_extension_gems(app: &App, fixture: &Path, out: &mut Vec<(String, String
         // Not a file reached through a symlink out of the gem, nor read before that is known: its target may be the host's.
         let real_root = fs::canonicalize(&installed).unwrap_or_else(|_| installed.clone());
         let mut found = Vec::new();
-        walk_gem_files(&installed.join("lib"), &root, &real_root, &mut found);
-        walk_gem_files(&installed.join("ext"), &format!("{root}ext/"), &real_root, &mut found);
+        walk_gem_files(&installed.join("lib"), &root, &real_root, &mut found)?;
+        walk_gem_files(&installed.join("ext"), &format!("{root}ext/"), &real_root, &mut found)?;
         found.retain(|(rel, _)| !built(rel));
         out.extend(found);
         out.push((format!("{root}spin.toml"), format!("[package]\nname = {name:?}\nversion = {version:?}\n")));
@@ -16211,14 +16211,19 @@ fn carry_extension_gems(app: &App, fixture: &Path, out: &mut Vec<(String, String
     Ok(())
 }
 
-/// Each text file under `dir` at `prefix`, whose real path lies under `real_root`: a symlink out of it is not read.
-fn walk_gem_files(dir: &Path, prefix: &str, real_root: &Path, out: &mut Vec<(String, String)>) {
+/// Each text file under `dir` at `prefix`, whose real path lies under `real_root`: a symlink out of it is not read, and
+/// a directory reached twice (a symlink back into the gem) is walked once. An error past the walk's bound, so the
+/// package is not written short of files.
+fn walk_gem_files(dir: &Path, prefix: &str, real_root: &Path, out: &mut Vec<(String, String)>) -> Result<(), String> {
     let mut stack = vec![(dir.to_path_buf(), prefix.to_string())];
-    let mut walked = 0;
+    let mut seen: crate::det::HashSet<std::path::PathBuf> = crate::det::HashSet::default();
     while let Some((dir, sub)) = stack.pop() {
-        walked += 1;
-        if walked > 512 {
-            return;
+        let Ok(real) = fs::canonicalize(&dir) else { continue };
+        if !seen.insert(real) {
+            continue;
+        }
+        if seen.len() > 512 {
+            return Err(format!("{}: more than 512 directories under the gem", dir.display()));
         }
         let Ok(entries) = fs::read_dir(&dir) else { continue };
         for entry in entries.flatten() {
@@ -16237,6 +16242,7 @@ fn walk_gem_files(dir: &Path, prefix: &str, real_root: &Path, out: &mut Vec<(Str
             }
         }
     }
+    Ok(())
 }
 
 /// The `require` lines a file lacks, in their listed order: those before the first one present go in as one block at the
@@ -16755,6 +16761,31 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    #[test]
+    fn a_gem_walk_reads_its_own_files_once_and_nothing_a_symlink_leads_out_to() {
+        // Not the pid alone: this module is compiled into more than one test binary that can run at once.
+        let unique = format!("{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
+        let root = std::env::temp_dir().join(format!("rh-gem-walk-{unique}"));
+        let outside = std::env::temp_dir().join(format!("rh-gem-walk-host-{unique}"));
+        fs::write(&outside, "secret").unwrap();
+        let lib = root.join("lib");
+        fs::create_dir_all(lib.join("dicer")).unwrap();
+        fs::write(lib.join("dicer.rb"), "module Dicer\nend\n").unwrap();
+        fs::write(lib.join("dicer/version.rb"), "").unwrap();
+        std::os::unix::fs::symlink(&lib, lib.join("dicer/again")).unwrap();
+        std::os::unix::fs::symlink(&outside, lib.join("notes.txt")).unwrap();
+        std::os::unix::fs::symlink(lib.join("dicer.rb"), lib.join("alias.rb")).unwrap();
+        let real = fs::canonicalize(&root).unwrap();
+        let mut found = Vec::new();
+        walk_gem_files(&lib, "p/", &real, &mut found).unwrap();
+        let mut paths: Vec<&str> = found.iter().map(|(p, _)| p.as_str()).collect();
+        paths.sort();
+        assert_eq!(paths, ["p/alias.rb", "p/dicer.rb", "p/dicer/version.rb"]);
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_file(&outside);
+    }
+
     fn a_bare_exception_class_is_named_only_in_rescue_or_raise_position() {
         assert!(names_constant("  rescue SocketError => e\n", "SocketError"));
         assert!(names_constant("  rescue Timeout::Error, SocketError\n", "SocketError"));
