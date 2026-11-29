@@ -90,7 +90,8 @@ fn a_nested_record_form_targets_the_nested_member_or_collection_on_spinel() {
     app().run_spinel_with_db(SPINEL).assert_passes();
 }
 
-/// `[:admin, article, comment]`: the scope names the helper with the parent, `admin_article_comment_path(article, comment)`.
+/// `[:admin, parent_article, comment]`: the scope names the helper with the parent's model, not its local's spelling,
+/// `admin_article_comment_path(parent_article, comment)`.
 #[test]
 fn a_scope_ahead_of_a_parent_names_the_nested_helper() {
     emit_and_run::real_blog()
@@ -101,12 +102,12 @@ fn a_scope_ahead_of_a_parent_names_the_nested_helper() {
         )
         .write(
             "app/views/comments/_admin_form.html.erb",
-            "<%= form_with model: [:admin, article, comment], class: \"admin-form\" do |form| %>\n  <%= form.text_field :body %>\n<% end %>\n",
+            "<%= form_with model: [:admin, parent_article, comment], class: \"admin-form\" do |form| %>\n  <%= form.text_field :body %>\n<% end %>\n",
         )
         .edit(
             "app/views/articles/show.html.erb",
             "<h3 class=\"text-lg font-semibold mb-2\">Add a Comment</h3>\n",
-            "<h3 class=\"text-lg font-semibold mb-2\">Add a Comment</h3>\n<%= render \"comments/admin_form\", article: @article, comment: Comment.new(article: @article) %>\n<%= render \"comments/admin_form\", article: @article, comment: @article.comments.first %>\n",
+            "<h3 class=\"text-lg font-semibold mb-2\">Add a Comment</h3>\n<%= render \"comments/admin_form\", parent_article: @article, comment: Comment.new(article: @article) %>\n<%= render \"comments/admin_form\", parent_article: @article, comment: @article.comments.first %>\n",
         )
         .write(
             "test/controllers/admin_nested_forms_controller_test.rb",

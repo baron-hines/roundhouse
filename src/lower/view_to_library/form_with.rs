@@ -1487,12 +1487,12 @@ fn nested_resource_form(
             ExprNode::Lit { value: Literal::Sym { value } } => parts.push(value.as_str().to_string()),
             // An ivar would have been pre-rewritten to a local.
             ExprNode::Var { name, .. } => {
-                let singular = singularize(&snake_case(name.as_str()));
+                let singular = parent_model_key(element, name.as_str(), ctx);
                 parts.push(singular.clone());
                 parents.push((element.clone(), singular));
             }
             ExprNode::Send { recv: None, method, args, block: None, .. } if args.is_empty() => {
-                let singular = singularize(&snake_case(method.as_str()));
+                let singular = parent_model_key(element, method.as_str(), ctx);
                 parts.push(singular.clone());
                 parents.push((element.clone(), singular));
             }
@@ -1551,6 +1551,19 @@ fn nested_resource_form(
         _ => Expr::new(Span::synthetic(), ExprNode::If { cond: persisted.clone(), then_branch: member, else_branch: action }),
     };
     Some((child.clone(), child_singular, action, Some(persisted)))
+}
+
+/// A parent record's route segment and `slug_models` key: its model's, not its local's spelling (`parent_article`
+/// holding an Article routes as `article`). The analyzer's model for the binding first, then the element's type, then
+/// the name, which matches the model only by convention.
+fn parent_model_key(element: &Expr, name: &str, ctx: &ViewCtx) -> String {
+    if let Some(model) = ctx.ivar_models.get(name) {
+        return model.clone();
+    }
+    match element.ty.as_ref().map(|t| t.peel_nilable()) {
+        Some(crate::ty::Ty::Class { id, .. }) => snake_case(last_segment(id.0.as_str())),
+        _ => singularize(&snake_case(name)),
+    }
 }
 
 /// True when the receiver is a `<x>.errors` Send — i.e. the iterable
