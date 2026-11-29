@@ -4705,6 +4705,10 @@ fn a_token_purpose_the_lowering_cannot_expand_declines_the_model() {
             "class Superseded < ApplicationRecord\n  generates_token_for :share, expires_in: 0.minutes\n  generates_token_for :share\nend\n",
         ),
         (
+            "app/models/misnamed.rb",
+            "class Misnamed < ApplicationRecord\n  generates_token_for :share, expires_at: 60\n  generates_token_for :share\nend\n",
+        ),
+        (
             "app/models/computed.rb",
             "class Computed < ApplicationRecord\n  generates_token_for :share, expires_in: ENV.fetch(\"TTL\").to_i.minutes\n  generates_token_for :share\nend\n",
         ),
@@ -4720,6 +4724,9 @@ fn a_token_purpose_the_lowering_cannot_expand_declines_the_model() {
   create_table "supersededs", force: :cascade do |t|
     t.string "name"
   end
+  create_table "misnameds", force: :cascade do |t|
+    t.string "name"
+  end
   create_table "computeds", force: :cascade do |t|
     t.string "name"
   end
@@ -4733,10 +4740,12 @@ end
     assert!(errors.iter().any(|e| e.contains("Redeclared") && !declarations.contains(&e)), "got {errors:?}");
     assert!(errors.iter().any(|e| e.contains("Quoted") && !declarations.contains(&e)), "got {errors:?}");
     // Each declaration of a declined model is dropped. Superseded's first is replaced, as in Rails; Computed's is
-    // replaced too, but Rails evaluates its expiry as the class loads, and the output does not.
-    assert_eq!(declarations.len(), 5, "got {errors:?}");
+    // replaced too, but Rails evaluates its expiry as the class loads, and the output does not. Misnamed's first
+    // raises ArgumentError there (`expires_at:` is no keyword of it), so its replacement does not claim it.
+    assert_eq!(declarations.len(), 6, "got {errors:?}");
     assert!(!declarations.iter().any(|e| e.contains("Superseded")), "got {errors:?}");
     assert!(declarations.iter().any(|e| e.contains("Computed")), "got {errors:?}");
+    assert!(declarations.iter().any(|e| e.contains("Misnamed")), "got {errors:?}");
 }
 
 /// `ProductMailer.with(product:, subscriber:)` makes `params[:subscriber]`
