@@ -74,6 +74,10 @@ pub struct JobParam {
 pub struct JobFallback {
     pub param: Option<Symbol>,
     pub reason: String,
+    /// Distinct spans of app-wide unknown `perform_later` receivers (`"*"`),
+    /// reported once each at their own site instead of repeated per job.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wildcard_spans: Vec<crate::span::Span>,
 }
 
 /// How long `retry_on` waits before the next try.
@@ -170,7 +174,7 @@ fn suffix(class_name: &str) -> String {
 pub fn plan_jobs(app: &App, jobs: &BTreeSet<String>, wrapped: &BTreeSet<String>) -> Vec<JobPlan> {
     let sites = call_site_types(app, jobs);
     let recurring_with_args: BTreeSet<String> = recurring_task_classes(app, true).into_iter().collect();
-    let unattributed = unattributed_jobs(app, jobs);
+    let (unattributed, wildcard_spans) = unattributed_jobs(app, jobs);
     let sti = crate::lower::sti_scope::sti_bases(app);
     let sidekiq = app.queue_adapter.as_deref() == Some("sidekiq");
     let mut plans = Vec::new();
@@ -194,6 +198,7 @@ pub fn plan_jobs(app: &App, jobs: &BTreeSet<String>, wrapped: &BTreeSet<String>)
                 param: None,
                 reason: "a `perform_later` call doesn't name the job class, so its argument types are unknown"
                     .to_string(),
+                wildcard_spans: wildcard_spans.clone(),
             })
         } else {
             plan_params(app, &sti, &perform.params, job_sites, recurring_args)
@@ -267,8 +272,9 @@ fn recurring_task_classes(app: &App, with_args: bool) -> Vec<String> {
 /// `self.class.perform_later`, or a class held in a variable. Such a
 /// call can pass any type, so the job keeps its Proc rather than risk a
 /// codec that doesn't fit. `"*"` means a call that could be any job.
-fn unattributed_jobs(app: &App, jobs: &BTreeSet<String>) -> BTreeSet<String> {
+fn unattributed_jobs(app: &App, jobs: &BTreeSet<String>) -> (BTreeSet<String>, Vec<crate::span::Span>) {
     let mut out = BTreeSet::new();
+    let mut wildcard_spans = Vec::new();
     // In a job's own methods, an implicit or `self` receiver is the job
     // (or a subclass of it).
     for lc in &app.library_classes {
@@ -284,7 +290,7 @@ fn unattributed_jobs(app: &App, jobs: &BTreeSet<String>) -> BTreeSet<String> {
         }
     }
     crate::lower::for_each_hook_body_ref(app, &mut |body| {
-        find_dynamic_enqueues(body, app, jobs, &mut out);
+        find_dynamic_enqueues(body, app, jobs, &mut out, &mut wildcard_spans);
     });
     // A subclass inherits whatever reaches its parent through `self`.
     let named: Vec<String> = out.iter().cloned().collect();
@@ -295,7 +301,9 @@ fn unattributed_jobs(app: &App, jobs: &BTreeSet<String>) -> BTreeSet<String> {
             out.insert(lc.name.0.as_str().to_string());
         }
     }
-    out
+    wildcard_spans.sort_by_key(|s| (s.file.0, s.start, s.end));
+    wildcard_spans.dedup();
+    (out, wildcard_spans)
 }
 
 fn is_enqueue(method: &Symbol) -> bool {
@@ -311,7 +319,13 @@ fn find_self_enqueues(e: &Expr, hit: &mut bool) {
     e.node.for_each_child(&mut |c| find_self_enqueues(c, hit));
 }
 
-fn find_dynamic_enqueues(e: &Expr, app: &App, jobs: &BTreeSet<String>, out: &mut BTreeSet<String>) {
+fn find_dynamic_enqueues(
+    e: &Expr,
+    app: &App,
+    jobs: &BTreeSet<String>,
+    out: &mut BTreeSet<String>,
+    wildcard_spans: &mut Vec<crate::span::Span>,
+) {
     if let ExprNode::Send { recv: Some(r), method, .. } = &*e.node {
         if is_enqueue(method) {
             match &*r.node {
@@ -326,18 +340,20 @@ fn find_dynamic_enqueues(e: &Expr, app: &App, jobs: &BTreeSet<String>, out: &mut
                         _ if matches!(&*x.node, ExprNode::SelfRef) => {}
                         _ => {
                             out.insert("*".to_string());
+                            wildcard_spans.push(e.span);
                         }
                     }
                 }
                 // A class in a variable, or any other computed receiver.
                 _ => {
                     out.insert("*".to_string());
+                    wildcard_spans.push(e.span);
                 }
             }
         }
     }
     let _ = app;
-    e.node.for_each_child(&mut |c| find_dynamic_enqueues(c, app, jobs, out));
+    e.node.for_each_child(&mut |c| find_dynamic_enqueues(c, app, jobs, out, wildcard_spans));
 }
 
 fn collect_sites(e: &Expr, jobs: &BTreeSet<String>, out: &mut BTreeMap<String, Vec<Site>>) {
@@ -387,7 +403,7 @@ fn plan_params(
     sites: &[Site],
     recurring_args: bool,
 ) -> Result<Vec<JobParam>, JobFallback> {
-    let gap = |param: Option<&Symbol>, reason: String| JobFallback { param: param.cloned(), reason };
+    let gap = |param: Option<&Symbol>, reason: String| JobFallback { param: param.cloned(), reason, wildcard_spans: Vec::new() };
     if params.is_empty() {
         return Ok(Vec::new());
     }
@@ -1041,6 +1057,7 @@ pub fn apply_ruby(lcs: &mut [LibraryClass], app: &App) {
     for d in handler_diagnostics(app) {
         crate::emit::diagnostics::push(d);
     }
+    let mut emitted_wildcard = false;
     for lc in lcs.iter_mut() {
         let own_name = lc.name.0.as_str().to_string();
         if matches!(job_adapter(app, &own_name).as_deref(), Some("inline" | "test")) { continue; }
@@ -1053,11 +1070,12 @@ pub fn apply_ruby(lcs: &mut [LibraryClass], app: &App) {
                 let (lead, args) = wrapper_vars(with, 2);
                 if !rewrite_enqueue(&mut with.body, plan, args, sidekiq.then_some(lead)) {
                     crate::emit::diagnostics::push(fallback_diagnostic(
-                        plan,
+                        Some(plan),
                         &JobFallback {
                             param: None,
                             reason: "the generated perform_later_with is not the shape this pass rewrites"
                                 .to_string(),
+                            wildcard_spans: Vec::new(),
                         },
                         span,
                         durable,
@@ -1072,12 +1090,21 @@ pub fn apply_ruby(lcs: &mut [LibraryClass], app: &App) {
         };
         let span = wrapper.name_span;
         if let Some(f) = &plan.fallback {
+            if !f.wildcard_spans.is_empty() {
+                if !emitted_wildcard {
+                    emitted_wildcard = true;
+                    for &span in &f.wildcard_spans {
+                        crate::emit::diagnostics::push(fallback_diagnostic(None, f, span, durable));
+                    }
+                }
+                continue;
+            }
             let mut spans = if durable.is_some() { fallback_spans(app, plan) } else { vec![span] };
             // An unused wrapper (including a perform_now-only job) needs no payload.
             let durable = durable.filter(|_| sidekiq || !spans.is_empty());
             if spans.is_empty() { spans.push(span); }
             for span in spans {
-                crate::emit::diagnostics::push(fallback_diagnostic(plan, f, span, durable));
+                crate::emit::diagnostics::push(fallback_diagnostic(Some(plan), f, span, durable));
             }
             continue;
         }
@@ -1092,10 +1119,11 @@ pub fn apply_ruby(lcs: &mut [LibraryClass], app: &App) {
         });
         if !rewrite_enqueue(&mut wrapper.body, plan, args, sidekiq_lead) {
             crate::emit::diagnostics::push(fallback_diagnostic(
-                plan,
+                Some(plan),
                 &JobFallback {
                     param: None,
                     reason: "the generated perform_later is not the shape this pass rewrites".to_string(),
+                    wildcard_spans: Vec::new(),
                 },
                 span,
                 durable,
@@ -1211,18 +1239,20 @@ fn wrapper_vars(wrapper: &crate::dialect::MethodDef, lead: usize) -> (Vec<Expr>,
     (vars, args)
 }
 
-/// The ledger line for a job that keeps its Proc. Under `queue_adapter
-/// :sidekiq` or the SQL-backed Solid Queue runner it is an error: a Proc
-/// cannot reach the durable store that drains the app's jobs.
+/// The ledger line for a job that keeps its Proc (or `plan: None` for an
+/// app-wide unknown `perform_later` receiver reported once at its own span).
+/// Under `queue_adapter :sidekiq` or the SQL-backed Solid Queue runner it is an
+/// error: a Proc cannot reach the durable store that drains the app's jobs.
 fn fallback_diagnostic(
-    plan: &JobPlan,
+    plan: Option<&JobPlan>,
     f: &JobFallback,
     span: crate::span::Span,
     durable: Option<&str>,
 ) -> crate::diagnostic::Diagnostic {
-    let what = match &f.param {
-        Some(p) => format!("`{}`'s parameter `{}`: {}", plan.job, p.as_str(), f.reason),
-        None => format!("`{}`: {}", plan.job, f.reason),
+    let what = match (plan, &f.param) {
+        (Some(plan), Some(p)) => format!("`{}`'s parameter `{}`: {}", plan.job, p.as_str(), f.reason),
+        (Some(plan), None) => format!("`{}`: {}", plan.job, f.reason),
+        (None, _) => f.reason.clone(),
     };
     if let Some(adapter) = durable {
         let store = if adapter == "sidekiq" { "Redis" } else { "solid_queue_jobs" };
