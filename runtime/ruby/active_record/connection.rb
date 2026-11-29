@@ -2740,9 +2740,9 @@ module ActiveRecord
     end
 
     def _note_hydrated
+      # (the text a typed_store column was loaded with, which the snapshot's settled value is not)
       stored = _typed_store_stored
-      @__last_saved_attributes = _attributes_snapshot
-      stored.each { |k, v| @__last_saved_attributes[k] = v }
+      @__last_saved_attributes = _attributes_snapshot.merge(stored)
       @__touched_updated_at = nil
       @__unloaded_writes = nil
       nil

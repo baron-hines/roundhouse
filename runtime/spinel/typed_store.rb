@@ -25,9 +25,13 @@ module TypedStore
 
   # The stored value for `key`, or `default` when the hash carries no
   # entry (matching typed_store: an explicit stored nil stays nil).
+  # (an Array or Hash copied: the parse memo is shared by every record holding the same text, and the gem's TypedHash
+  # is each record's own)
   def self.read(serialized, key, default)
     h = parse(serialized)
-    h.key?(key) ? h[key] : default
+    return default unless h.key?(key)
+    value = h[key]
+    value.is_a?(Array) || value.is_a?(Hash) ? value.dup : value
   end
 
   # ActiveModel's Integer cast, as an `s.integer` writer takes a value: blank is nil, true and false 1 and 0.
@@ -36,7 +40,9 @@ module TypedStore
     return 1 if value == true
     return 0 if value == false
     return nil if value.is_a?(String) && value.strip.empty?
-    value.to_i
+    value.respond_to?(:to_i) ? value.to_i : nil
+  rescue StandardError
+    nil
   end
 
   # The gem's TypedHash over the stored text: the declared defaults in
@@ -45,7 +51,7 @@ module TypedStore
   def self.normalized(serialized, defaults)
     h = {}
     defaults.each { |k, v| h[k] = v }
-    parse(serialized).each { |k, v| h[k] = v }
+    parse(serialized).each { |k, v| h[k] = v.is_a?(Array) || v.is_a?(Hash) ? v.dup : v }
     h
   end
 
@@ -59,10 +65,11 @@ module TypedStore
   end
 
   # What the record saves: the TypedHash dumped, as the gem's attribute
-  # type serializes it on every save (NULL stays NULL while it is empty).
+  # type serializes it on every save. An empty one over no text stays NULL (the gem's empty default), and over text
+  # (`--- {}`) is dumped as that text is.
   def self.settle(serialized, defaults)
     h = normalized(serialized, defaults)
-    return serialized if h.empty?
+    return nil if h.empty? && serialized.to_s.strip.empty?
     YAML.dump(h)
   end
 end

@@ -391,10 +391,11 @@ fn ivar_read(col: &Symbol) -> Expr {
 
 /// `TypedStore.read(@<col>, "<name>", <default|nil>)`.
 fn read_body(col: &Symbol, a: &TypedStoreAttr) -> Expr {
-    let default = a
-        .default
-        .clone()
-        .unwrap_or_else(|| sp_expr(ExprNode::Lit { value: Literal::Nil }));
+    let default = match a.default.clone() {
+        Some(d) if !a.nilable() => default_cast(a, d),
+        Some(d) => d,
+        None => sp_expr(ExprNode::Lit { value: Literal::Nil }),
+    };
     sp_expr(ExprNode::Send {
         recv: Some(sp_expr(ExprNode::Const { path: vec![Symbol::from("TypedStore")] })),
         method: Symbol::from("read"),
@@ -464,8 +465,22 @@ pub(crate) fn bool_cast(value: Expr) -> Expr {
 /// nil (a nil default is no key until written).
 fn defaults_hash(attrs: &[TypedStoreAttr]) -> Expr {
     sp_expr(ExprNode::Hash {
-        entries: attrs.iter().filter(|a| !a.nilable()).filter_map(|a| Some((str_lit(a.name.as_str()), a.default.clone()?))).collect(),
+        entries: attrs.iter().filter(|a| !a.nilable()).filter_map(|a| Some((str_lit(a.name.as_str()), default_cast(a, a.default.clone()?)))).collect(),
         kwargs: false,
+    })
+}
+
+/// The gem casts a declared default through the attribute's type: an `s.integer` default of "3" is 3.
+fn default_cast(a: &TypedStoreAttr, default: Expr) -> Expr {
+    if a.is_array || !matches!(a.decl_ty.as_str(), "integer" | "big_integer") || matches!(&*default.node, ExprNode::Lit { value: Literal::Int { .. } }) {
+        return default;
+    }
+    sp_expr(ExprNode::Send {
+        recv: Some(sp_expr(ExprNode::Const { path: vec![Symbol::from("TypedStore")] })),
+        method: Symbol::from("cast_integer"),
+        args: vec![default],
+        block: None,
+        parenthesized: true,
     })
 }
 
