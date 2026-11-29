@@ -16561,6 +16561,11 @@ pub(super) fn splice_test_helpers(tm: &mut TestModule, helpers: &[LibraryClass])
             if tm.tests.iter().any(|t| t.name == m.name.as_str()) {
                 continue;
             }
+            // Not every module's definition of a name: the one that answers first (`helpers` is in lookup order)
+            // is the method, so a call reached through another helper cannot take a later module's.
+            if pool.iter().any(|p| p.name == m.name) {
+                continue;
+            }
             pool.push(m);
         }
     }

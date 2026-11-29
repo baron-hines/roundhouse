@@ -470,7 +470,8 @@ fn a_request_spec_with_the_wrong_status_fails() {
 }
 
 /// A nested group is a subclass of the one around it: a module `config.include` gives the outer group by its type is
-/// the inner group's too, beside the one the inner group's own type takes (rspec-core 3.13's answer).
+/// the inner group's too, beside the one the inner group's own type takes; a name both define is the inner group's,
+/// reached through another helper or not (rspec-core 3.13's answers).
 #[test]
 fn a_nested_group_keeps_the_modules_its_outer_groups_type_includes() {
     let helper = RAILS_HELPER.replace(
@@ -483,7 +484,7 @@ RSpec.describe Article, type: :model do
   describe "Labels", type: :request do
     it "reads both groups' modules" do
       expect(model_label).to eq("model")
-      expect(request_label).to eq("request")
+      expect(request_label).to eq("request inner")
     end
   end
 end
@@ -493,8 +494,8 @@ end
         .write("spec/rails_helper.rb", &helper)
         .write("spec/spec_helper.rb", SPEC_HELPER)
         .write("spec/support/article_helpers.rb", SUPPORT)
-        .write("spec/support/model_labels.rb", "module ModelLabels\n  def model_label\n    \"model\"\n  end\nend\n")
-        .write("spec/support/request_labels.rb", "module RequestLabels\n  def request_label\n    \"request\"\n  end\nend\n")
+        .write("spec/support/model_labels.rb", "module ModelLabels\n  def model_label\n    \"model\"\n  end\n\n  def pick\n    \"outer\"\n  end\nend\n")
+        .write("spec/support/request_labels.rb", "module RequestLabels\n  def pick\n    \"inner\"\n  end\n\n  def request_label\n    \"request \" + pick\n  end\nend\n")
         .write("spec/models/article_spec.rb", spec)
         .run_test("test/models/models_article_labels_spec_test.rb")
         .assert_passes();
