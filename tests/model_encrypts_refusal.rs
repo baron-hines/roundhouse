@@ -335,6 +335,35 @@ fn a_concern_dependency_included_earlier_supplies_encrypts() {
 }
 
 #[test]
+fn a_concern_opened_more_than_once_admits_no_conditional_declaration() {
+    let token = "module TokenEncryption\n  extend ActiveSupport::Concern\n  class_methods do\n    def encrypts(*)\n      nil\n    end\n  end\nend\n";
+    let bare = "module Wrapper\n  extend ActiveSupport::Concern\nend\n";
+    let dependent = "module Wrapper\n  extend ActiveSupport::Concern\n  include TokenEncryption\nend\n";
+    let one_file = format!("{bare}\nmodule Wrapper\n  include TokenEncryption\nend\n");
+    // Another opening may load after the model's include, and running `extend
+    // ActiveSupport::Concern` again resets the dependencies, so Rails' result
+    // depends on load order. Two openings in one file are refused too.
+    for (wrapper, reopening) in [
+        (bare, Some(("lib/wrapper_ext.rb", dependent))),
+        (bare, Some(("app/models/concerns/wrapper_ext.rb", dependent))),
+        (dependent, Some(("lib/wrapper_ext.rb", bare))),
+        (one_file.as_str(), None),
+    ] {
+        let app = App::new("  include Wrapper\n  if ENV[\"SKIP_ENCRYPTION\"].nil?\n    self.encrypts :token\n  end");
+        app.write("app/models/concerns/token_encryption.rb", token);
+        app.write("app/models/concerns/wrapper.rb", wrapper);
+        if let Some((path, source)) = reopening {
+            app.write(path, source);
+        }
+        let (ok, err, out) = app.emit("spinel", false);
+        assert!(!ok && !out.exists(), "{wrapper} {reopening:?}: {err}");
+        let errors = encryption_errors(&err);
+        assert_eq!(errors.len(), 1, "{err}");
+        assert!(errors[0].contains("credential.rb:4:5: error[unsupported]"), "{err}");
+    }
+}
+
+#[test]
 fn a_hook_uses_the_class_methods_installed_when_it_runs() {
     let declaration = "  def self.encrypts(_name) = nil";
     let include = "  include TokenEncryption";

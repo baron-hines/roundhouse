@@ -1036,6 +1036,12 @@ pub(crate) fn encrypts_diagnostics(app: &crate::App) -> Vec<crate::diagnostic::D
     let methods = crate::analyze::SourceMethodIndex::new(app);
     // Including a concern installs the concerns it includes, as Rails' concern
     // dependencies do. A plain module keeps a concern's class methods to itself.
+    // A module opened more than once may gain or reset its dependencies after
+    // the model's include, so a chain through one admits nothing.
+    let mut openings = HashMap::<Box<str>, usize>::default();
+    for (name, _) in resolver.class_bodies() {
+        *openings.entry(name).or_default() += 1;
+    }
     let concerns: HashMap<&ClassId, &Vec<ClassId>> = app
         .library_classes
         .iter()
@@ -1046,6 +1052,9 @@ pub(crate) fn encrypts_diagnostics(app: &crate::App) -> Vec<crate::diagnostic::D
         let mut pending = vec![module];
         let mut visited = HashSet::default();
         while let Some(module) = pending.pop() {
+            if openings.get(module.0.as_str()).is_some_and(|&n| n > 1) {
+                continue;
+            }
             if module == owner {
                 return true;
             }
