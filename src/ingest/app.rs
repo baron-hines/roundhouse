@@ -3985,6 +3985,7 @@ end
     let (rake_tasks_source, rake_task_gaps) = super::rake_tasks::ingest(vfs, dir);
     app.rake_tasks_source = rake_tasks_source;
     app.rake_task_gaps = rake_task_gaps;
+    crate::lower::serialize::stamp_singleton_coders(&mut app);
     crate::timings::phase("ingest: compact", || app.compact_units());
     Ok(app)
 }
