@@ -21,6 +21,15 @@ pub fn overlay() -> super::emit_and_run::Overlay {
   UNSET = %w[draft live].index_with(nil).freeze
   SIZES = %w[a bb].index_with(&:size)
 
+  def self.skipped
+    [1, 2, 3].index_with do |n|
+      next if n == 1
+      next :two if n == 2
+      [3].each { |m| next m }
+      :three
+    end
+  end
+
   def self.counts
     %w[x yy].index_with { |n| n.length * 10 }
   end
@@ -40,6 +49,7 @@ pub const ASSERTIONS: &str = r#"
 raise "value form: #{Article::UNSET.inspect}" unless Article::UNSET == { "draft" => nil, "live" => nil }
 raise "symbol block: #{Article::SIZES.inspect}" unless Article::SIZES == { "a" => 1, "bb" => 2 }
 raise "block: #{Article.counts.inspect}" unless Article.counts == { "x" => 10, "yy" => 20 }
+raise "next in the block: #{Article.skipped.inspect}" unless Article.skipped == { 1 => nil, 2 => :two, 3 => :three }
 raise "value: #{Article.zeroes.inspect}" unless Article.zeroes == { "p" => 0 }
 raise "empty: #{Article.empty_zeroes.inspect}" unless Article.empty_zeroes == {}
 puts "index_with contract passed"
