@@ -62,28 +62,27 @@ fn validate_and_validates_each_blocks_run_as_rails_runs_them() {
         .assert_passes();
 }
 
-// Not the saved record on Spinel: this app's tree there has no database to save it to.
 #[test]
 #[ignore = "requires the Spinel toolchain"]
 fn validate_and_validates_each_blocks_run_as_rails_runs_them_on_spinel() {
-    let unsaved = &WANT[..WANT.len() - ", []]".len()];
     app()
-        .run_spinel(&format!(
-            "def errors_for(attrs)\n  w = Widget.new(**attrs)\n  w.valid?\n  w.errors.to_a\nend\ngot = [errors_for({{}}), errors_for({{name: \"xa\", code: \"dup\"}}), errors_for({{name: \"ok\", code: \"xlong\"}})]\nraise \"errors: #{{got.inspect}}\" unless got.inspect == {:?}\nputs \"validate blocks passed\"\n",
-            format!("{unsaved}]")
-        ))
+        .run_spinel_with_db(&format!("{SCRIPT}raise \"errors: #{{got.inspect}}\" unless got.inspect == {WANT:?}\nputs \"validate blocks passed\"\n"))
         .assert_passes();
 }
 
-/// A `validates_each` block that calls a method without a receiver reads the class's, as a block Rails calls (not
-/// `instance_exec`s) does: it is not moved onto the record, and stays reported.
+/// A `validates_each` block that calls a method without a receiver, or reads `self`, means the class there, as a
+/// block Rails calls (not `instance_exec`s) does: it is not moved onto the record, and stays reported after the Ruby
+/// target's lowering.
 #[test]
-fn a_validates_each_block_with_a_receiverless_call_stays_reported() {
-    let model = MODEL.replace("if value.to_s.start_with?(\"x\")", "if value.to_s.start_with?(prefix)");
-    let run = emit_and_run::empty_app()
-        .write("app/models/application_record.rb", APPLICATION_RECORD)
-        .write("db/schema.rb", SCHEMA)
-        .write("app/models/widget.rb", &model)
-        .check_errors();
-    assert!(run.iter().any(|d| d.contains("validates_each")), "{run:?}");
+fn a_validates_each_block_that_reads_its_own_self_stays_reported() {
+    for body in ["if value.to_s.start_with?(prefix)", "if self == record"] {
+        let model = MODEL.replace("if value.to_s.start_with?(\"x\")", body);
+        assert_ne!(model, MODEL);
+        let (_tree, errors) = emit_and_run::empty_app()
+            .write("app/models/application_record.rb", APPLICATION_RECORD)
+            .write("db/schema.rb", SCHEMA)
+            .write("app/models/widget.rb", &model)
+            .emit(roundhouse::build_target::BuildTarget::Ruby);
+        assert!(errors.iter().any(|d| d.contains("validates_each")), "{body}: {errors:?}");
+    }
 }

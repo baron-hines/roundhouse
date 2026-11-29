@@ -14,9 +14,10 @@
 //! validate :__validate_block_story_1, on: :create
 //!
 //! def __validates_each_block_story_2
+//!   __validates_each_value_2 = self.merged_story_id
 //!   record = self
 //!   attr = :merged_story_id
-//!   value = self.merged_story_id
+//!   value = __validates_each_value_2
 //!   …the block's body…
 //! end
 //! validate :__validates_each_block_story_2
@@ -24,7 +25,7 @@
 //!
 //! Each `validates_each` attribute gets its own method, so the body runs once per attribute. Its block is `call`ed,
 //! not `instance_exec`ed, so its `self` is the class the declaration sits in: a body with a receiverless call (which
-//! that `self` would answer, not the record) is left the reported gap, as is any block the generated method cannot hold
+//! that `self` would answer, not the record) or one that reads `self`, an ivar or `super` is left the reported gap, as is any block the generated method cannot hold
 //! (`next`, `break`, `redo`, `yield`, a numbered or `it` parameter), and every declaration on strict targets.
 
 use crate::app::App;
@@ -170,7 +171,7 @@ fn generated_source(text: &str, owner: &str, counter: &mut usize) -> Option<Stri
             declare(&mut out, &method, &format!("{bind}{body}\n"));
         }
         "validates_each" => {
-            if attrs.is_empty() || params.len() > 3 || receiverless_calls(&body, &params) {
+            if attrs.is_empty() || params.len() > 3 || receiverless_calls(&body, &params) || reads_self(&body) {
                 return None;
             }
             for attr in &attrs {
@@ -180,10 +181,20 @@ fn generated_source(text: &str, owner: &str, counter: &mut usize) -> Option<Stri
                 if !super::each_validator::plain_reader(attr) {
                     return None;
                 }
-                let value = format!("self.{attr}");
-                let mut lines = String::new();
+                // (read once, as Rails reads it, for the skip and the block alike)
+                let value = format!("__validates_each_value_{counter}");
+                let mut lines = format!("    {value} = self.{attr}\n");
                 let names = ["record", "attr", "value"];
                 let given: Vec<&str> = params.iter().map(String::as_str).collect();
+                let skip = if allow_blank {
+                    format!("    return if ActiveSupport.blank?({value})\n")
+                } else if allow_nil {
+                    format!("    return if {value}.nil?\n")
+                } else {
+                    String::new()
+                };
+                let read = lines;
+                let mut lines = String::new();
                 for (i, param) in given.iter().enumerate() {
                     let bound = match names[i] {
                         "record" => "self".to_string(),
@@ -192,14 +203,7 @@ fn generated_source(text: &str, owner: &str, counter: &mut usize) -> Option<Stri
                     };
                     lines.push_str(&format!("    {param} = {bound}\n"));
                 }
-                let skip = if allow_blank {
-                    format!("    return if ActiveSupport.blank?({value})\n")
-                } else if allow_nil {
-                    format!("    return if {value}.nil?\n")
-                } else {
-                    String::new()
-                };
-                declare(&mut out, &method, &format!("{skip}{lines}{body}\n"));
+                declare(&mut out, &method, &format!("{read}{skip}{lines}{body}\n"));
             }
         }
         _ => return None,
@@ -258,4 +262,24 @@ fn receiverless_calls(body: &str, params: &[String]) -> bool {
     let mut calls = Calls(false, params);
     ruby_prism::Visit::visit(&mut calls, &result.node());
     calls.0
+}
+
+/// Does the body read what its `self` is: `self`, an ivar or a class variable, `super`? In the method each is the
+/// record's, where the block Rails calls has the class's.
+fn reads_self(body: &str) -> bool {
+    let result = ruby_prism::parse(body.as_bytes());
+    struct Reads(bool);
+    impl<'pr> ruby_prism::Visit<'pr> for Reads {
+        fn visit_self_node(&mut self, _: &ruby_prism::SelfNode<'pr>) { self.0 = true; }
+        fn visit_instance_variable_read_node(&mut self, _: &ruby_prism::InstanceVariableReadNode<'pr>) { self.0 = true; }
+        fn visit_instance_variable_write_node(&mut self, _: &ruby_prism::InstanceVariableWriteNode<'pr>) { self.0 = true; }
+        fn visit_instance_variable_or_write_node(&mut self, _: &ruby_prism::InstanceVariableOrWriteNode<'pr>) { self.0 = true; }
+        fn visit_instance_variable_and_write_node(&mut self, _: &ruby_prism::InstanceVariableAndWriteNode<'pr>) { self.0 = true; }
+        fn visit_instance_variable_operator_write_node(&mut self, _: &ruby_prism::InstanceVariableOperatorWriteNode<'pr>) { self.0 = true; }
+        fn visit_super_node(&mut self, _: &ruby_prism::SuperNode<'pr>) { self.0 = true; }
+        fn visit_forwarding_super_node(&mut self, _: &ruby_prism::ForwardingSuperNode<'pr>) { self.0 = true; }
+    }
+    let mut reads = Reads(false);
+    ruby_prism::Visit::visit(&mut reads, &result.node());
+    reads.0
 }
