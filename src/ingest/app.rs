@@ -1255,7 +1255,6 @@ fn ingest_rails_app<V: Vfs + ?Sized>(vfs: &V, dir: &Path, auto_source_gems: &[St
     for (module, prefix) in isolated_prefixes {
         table_prefixes.entry(module).or_insert(prefix);
     }
-    let base_prefixes = super::model::inherited_table_prefixes(&class_prefixes, &base_pairs);
     // What runs at boot, before models load and routes are drawn: a
     // constant an initializer appends to, replaces or reassigns has that
     // value when a validation or a constraint reads it, not the input's.
@@ -1266,6 +1265,8 @@ fn ingest_rails_app<V: Vfs + ?Sized>(vfs: &V, dir: &Path, auto_source_gems: &[St
         }
     }
     enum_constants.finish();
+    model_bases.resolve_abstract_bases(&enum_constants, &mut base_pairs);
+    let base_prefixes = super::model::inherited_table_prefixes(&class_prefixes, &base_pairs);
     model_bases.close_over(&base_pairs);
     model_bases.close_over_tableless();
     for root in &roots {
@@ -3868,6 +3869,9 @@ end
     // including declarations contributed by either kind of Concern,
     // and reuses the prepared resolver rather than rebuilding it.
     super::concern_accessors::validate(&mut app, &concern_class_method_spans, &framework_shadow_scopes)?;
+    super::written_names::model_setting_receivers(
+        &mut app.models, &app.const_resolver.for_sources(&app.sources), &model_bases,
+    );
     // After every model and reopen: a model may declare its key anywhere.
     key_composite_tables(&mut app)?;
     // Model-to-database ownership reads every model, concern splice and

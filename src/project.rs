@@ -4214,6 +4214,11 @@ fn target_files_inner(
     report_sqlite_index_predicates(app);
     report_array_columns(app, target);
     report_forgery_protection(app, target);
+    if !matches!(target, BuildTarget::Ruby | BuildTarget::Jruby | BuildTarget::Blog | BuildTarget::Roda | BuildTarget::Futamura) {
+        for diagnostic in crate::lower::model_to_library::unclaimed::hooks::diagnostics(app, Some(target)) {
+            emit::diagnostics::push(diagnostic);
+        }
+    }
     report_json_store(app, target);
     report_attribute_casts(app, target);
     report_native_ruby_syntax(app, target);

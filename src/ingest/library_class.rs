@@ -6305,31 +6305,40 @@ pub(super) fn ingest_library_method_with_keywords(
     })
 }
 
-/// Quick classifier: does the file's first class extend
-/// `ApplicationRecord` or `ActiveRecord::Base`? If yes the file is a
-/// model; otherwise it's a library class. Files with no class at all
-/// return `None`.
-/// `self.abstract_class = true` or `primary_abstract_class` in a class
-/// body.
-///
-/// Both spellings: the marker is what Rails 7 added, and the
-/// assignment is what its own multiple-database guide still writes.
-fn declares_abstract_class(class: &ruby_prism::ClassNode<'_>) -> bool {
-    let Some(body) = class.body() else { return false };
-    let Some(stmts) = body.as_statements_node() else { return false };
-    stmts.body().iter().any(|stmt| {
-        let Some(call) = stmt.as_call_node() else { return false };
-        let name = constant_id_str(&call.name());
-        if call.receiver().is_none() {
-            return name == "primary_abstract_class";
+/// Literal abstract-class writes in class-body order. A missing receiver
+/// path denotes the class itself, including its primary_abstract_class marker.
+fn abstract_class_writes(class: &ruby_prism::ClassNode<'_>) -> Vec<(Option<String>, bool)> {
+    let mut writes = Vec::new();
+    let Some(stmts) = class.body().and_then(|body| body.as_statements_node()) else { return writes };
+    for stmt in stmts.body().iter() {
+        let Some(call) = stmt.as_call_node() else { continue };
+        let Some(recv) = call.receiver() else {
+            if call.name().as_slice() == b"primary_abstract_class" {
+                writes.push((None, true));
+            }
+            continue;
+        };
+        if call.name().as_slice() != b"abstract_class=" { continue; }
+        let Some(arg) = call.arguments().and_then(|a| a.arguments().iter().next()) else { continue };
+        let value = arg.as_true_node().is_some();
+        if !value && arg.as_false_node().is_none() { continue; }
+        if recv.as_self_node().is_some() {
+            writes.push((None, value));
+        } else if let Some(path) = super::model::EnumConstants::path(&recv) {
+            writes.push((Some(path), value));
         }
-        if call.receiver().and_then(|r| r.as_self_node()).is_none() || name != "abstract_class=" {
-            return false;
-        }
-        call.arguments()
-            .and_then(|a| a.arguments().iter().next())
-            .is_some_and(|arg| arg.as_true_node().is_some())
-    })
+    }
+    writes
+}
+
+fn abstract_on_self(writes: &[(Option<String>, bool)]) -> bool {
+    writes.iter().rev().find(|(recv, _)| recv.is_none()).is_some_and(|(_, value)| *value)
+}
+
+#[derive(Debug, Clone)]
+struct AbstractClassOpening {
+    owners: Vec<String>,
+    writes: Vec<(Option<String>, bool)>,
 }
 
 /// The classes an app declares as ActiveRecord bases, resolved
@@ -6346,6 +6355,11 @@ fn declares_abstract_class(class: &ruby_prism::ClassNode<'_>) -> bool {
 #[derive(Debug, Default, Clone)]
 pub struct ModelBases {
     names: crate::det::HashSet<String>,
+    // A constant receiver on an abstract marker can be resolved once all
+    // files have contributed their lexical and inherited names.
+    abstract_openings: Vec<AbstractClassOpening>,
+    other_superclasses: Vec<BasePair>,
+    abstract_classes: crate::det::HashMap<String, bool>,
     /// Tableless models a subclass extends on the model path (see
     /// `record_tableless`).
     tableless: crate::det::HashSet<String>,
@@ -6437,16 +6451,8 @@ impl ModelBases {
         Some(joined)
     }
 
-    /// One file's `class X < Y` pairs, for the closure below — but
-    /// only for classes that declare themselves ABSTRACT.
-    ///
-    /// Closing over every model would reclassify a single-table
-    /// inheritance subclass (`class Rooms::Open < Room`) as a model,
-    /// which it is in Rails but not in this ingest: STI is handled
-    /// elsewhere, and the library-class path is what feeds it. A
-    /// concrete parent with a table of its own means STI; an abstract
-    /// one means a base chain. The full suite caught the difference
-    /// after targeted tests missed it.
+    /// Collect superclass declarations and markers independently. A reopening
+    /// can mark a class abstract without repeating its superclass.
     pub fn record(&mut self, source: &[u8], pairs: &mut Vec<BasePair>) {
         let result = parse(source);
         let root = result.node();
@@ -6454,17 +6460,37 @@ impl ModelBases {
             let Some(path) = class_name_path(&class) else { continue };
             let mut full = scope.clone();
             full.extend(path);
-            if !declares_abstract_class(&class) {
-                continue;
+            let owner = full.join("::");
+            let writes = abstract_class_writes(&class);
+            if let Some(parent) = self.resolve_class_superclass(&scope, &nesting, &class) {
+                let pair = (owner.clone(), parent, superclass_enclosing(&scope, &nesting, &class));
+                if abstract_on_self(&writes) {
+                    pairs.push(pair);
+                } else {
+                    self.other_superclasses.push(pair);
+                }
             }
-            // Resolve bare parents (`Record` under `module ActionText`)
-            // before close_over, which matches on the stored parent
-            // spelling against seeded qualified bases.
-            let Some(parent) = self.resolve_class_superclass(&scope, &nesting, &class) else {
-                continue;
-            };
-            pairs.push((full.join("::"), parent, superclass_enclosing(&scope, &nesting, &class)));
+            if !writes.is_empty() {
+                let owners = std::iter::once(owner).chain(nesting).collect();
+                self.abstract_openings.push(AbstractClassOpening { owners, writes });
+            }
         }
+    }
+
+    pub(super) fn resolve_abstract_bases(&mut self, constants: &super::model::EnumConstants, pairs: &mut Vec<BasePair>) {
+        for AbstractClassOpening { owners, writes } in self.abstract_openings.drain(..) {
+            for (receiver, value) in writes {
+                if receiver.as_deref().is_some_and(|path| !constants.names_own_class(path, &owners)) {
+                    continue;
+                }
+                self.abstract_classes.insert(owners[0].clone(), value);
+            }
+        }
+        // Only abstract parents start a new model table. A concrete parent
+        // continues through the existing single-table inheritance path.
+        let is_abstract = |(owner, _, _): &BasePair| self.abstract_classes.get(owner) == Some(&true);
+        pairs.retain(is_abstract);
+        pairs.extend(self.other_superclasses.drain(..).filter(is_abstract));
     }
 
     /// One file's non-abstract `class X < Y` pairs, for `close_over_concrete`.
@@ -6473,19 +6499,20 @@ impl ModelBases {
         let root = result.node();
         for (scope, nesting, class) in find_all_classes_with_nesting(&root) {
             let Some(path) = class_name_path(&class) else { continue };
-            if declares_abstract_class(&class) {
+            let mut full = scope.clone();
+            full.extend(path);
+            let owner = full.join("::");
+            if self.abstract_classes.get(&owner).copied().unwrap_or_else(|| abstract_on_self(&abstract_class_writes(&class))) {
                 continue;
             }
             let Some(parent) = self.resolve_class_superclass(&scope, &nesting, &class) else { continue };
-            let mut full = scope.clone();
-            full.extend(path);
             let table = super::model::table_name_decl(&class, file);
             // A bare parent is kept with the modules it is looked up through ([`superclass_enclosing`]): a concrete `Admin::Base` is found from `module Admin`, and from `module Ledger; class ::Special < Item` its `Ledger::Item`.
             let lexical = if class.superclass().and_then(|n| constant_path_of(&n)).is_some_and(|p| p.len() == 1) { superclass_enclosing(&scope, &nesting, &class) } else { Vec::new() };
             if file.contains(super::source_gems::MOUNT) {
-                self.gem_concrete.insert(full.join("::"));
+                self.gem_concrete.insert(owner.clone());
             }
-            self.concrete_pairs.push((full.join("::"), lexical, parent, table));
+            self.concrete_pairs.push((owner, lexical, parent, table));
         }
     }
 
