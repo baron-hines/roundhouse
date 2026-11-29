@@ -7,6 +7,10 @@ const GREETER: &str = r#"class Greeter
     raise "boom"
   end
 
+  def self.answer_boom
+    raise "answer"
+  end
+
   def self.current
     Greeter.new("real")
   end
@@ -113,6 +117,28 @@ class GreeterTest < ActiveSupport::TestCase
     end
     article = Article.new(title: "t", body: "a body long enough")
     assert_equal "t", article.label
+  end
+
+  test "a chain's arguments raise in the chain's order" do
+    message = nil
+    begin
+      Greeter.expects(:current).times(Greeter.boom).returns(Greeter.answer_boom)
+    rescue RuntimeError => e
+      message = e.message
+    end
+    assert_equal "boom", message
+    # Filed at `expects`, before the count raised: once, with no answer, as Mocha leaves it.
+    assert_nil Greeter.current
+  end
+
+  test "a stub whose answer raises stays filed without one" do
+    article = Article.new(title: "t", body: "a body long enough")
+    begin
+      article.stubs(:label).returns(Greeter.answer_boom)
+    rescue RuntimeError
+      nil
+    end
+    assert_nil article.label
   end
 
   test "a stub from an earlier test is gone" do

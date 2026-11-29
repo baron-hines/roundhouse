@@ -1271,6 +1271,8 @@ fn lower_app_answer(span: crate::span::Span, chain: &Chain, ctx: &mut AppMethods
     let mut raises: Option<String> = None;
     let mut returns: Option<Expr> = None;
     let mut with: Option<Vec<Expr>> = None;
+    // The order the chain's argument-taking links come in, which is the order Ruby evaluates their arguments.
+    let mut order: Vec<&'static str> = Vec::new();
     for op in &chain.ops {
         if op.block.is_some() {
             return None;
@@ -1279,12 +1281,19 @@ fn lower_app_answer(span: crate::span::Span, chain: &Chain, ctx: &mut AppMethods
             if count.replace(n).is_some() {
                 return None;
             }
+            order.push("count");
             continue;
         }
         match (op.name.as_str(), op.args.as_slice()) {
             ("raises", [e]) if raises.is_none() => raises = Some(exception_class_name(e)?),
-            ("returns", [v]) if returns.is_none() => returns = Some(v.clone()),
-            ("with", args) if with.is_none() => with = Some(args.to_vec()),
+            ("returns", [v]) if returns.is_none() => {
+                returns = Some(v.clone());
+                order.push("returns");
+            }
+            ("with", args) if with.is_none() => {
+                with = Some(args.to_vec());
+                order.push("with");
+            }
             _ => return None,
         }
     }
@@ -1335,48 +1344,64 @@ fn lower_app_answer(span: crate::span::Span, chain: &Chain, ctx: &mut AppMethods
         slot.exceptions.insert(e.clone());
     }
 
+    let nil = || Expr::new(span, ExprNode::Lit { value: Literal::Nil });
+    let field = |name: &str| Expr::new(span, ExprNode::Const { path: vec![Symbol::from(SLOTS_CLASS), Symbol::from(format!("{stem}_{name}"))] });
+    let push = |name: &str, value: Expr| call(span, field(name), "<<", vec![value]);
+    let last = || Expr::new(span, ExprNode::Lit { value: Literal::Int { value: -1 } });
+    let set_last = |name: &str, value: Expr| call(span, field(name), "[]=", vec![last(), value]);
+    // As Mocha files it: the receiver, then the whole row at `stubs`/`expects` (no answer, any argument, once for
+    // `expects`), then each later link's arguments in turn, each overwriting its field. An argument that raises leaves
+    // the row filed with what came before it, as Mocha's expectation stands once `expects` has run.
+    let mut stmts: Vec<Expr> = Vec::new();
+    let owner = (!class_side).then(|| {
+        let local = Symbol::from("__mocha_owner");
+        stmts.push(Expr::new(span, ExprNode::Assign { target: LValue::Var { id: crate::ident::VarId(0), name: local.clone() }, value: chain.instance.clone().unwrap_or_else(nil) }));
+        Expr::new(span, ExprNode::Var { id: crate::ident::VarId(0), name: local })
+    });
     let mocha_stub = Expr::new(span, ExprNode::Const { path: vec![Symbol::from("MochaStub")] });
-    let mut stub = match (chain.kind.as_str(), count) {
-        ("expects", count) => call(span, mocha_stub, "expect", vec![str_lit(span, &name), count.unwrap_or_else(|| int_lit(span, 1))]),
-        ("stubs", Some(n)) => call(span, mocha_stub, "expect", vec![str_lit(span, &name), n]),
-        (_, None) => call(span, mocha_stub, "stub", vec![str_lit(span, &name)]),
+    let mut stub = match chain.kind.as_str() {
+        "expects" => call(span, mocha_stub, "expect", vec![str_lit(span, &name), int_lit(span, 1)]),
+        "stubs" => call(span, mocha_stub, "stub", vec![str_lit(span, &name)]),
         _ => return None,
     };
     if let Some(e) = &raises {
         stub = call(span, stub, "raising", vec![str_lit(span, e)]);
     }
-    let nil = || Expr::new(span, ExprNode::Lit { value: Literal::Nil });
-    let push = |field: &str, value: Expr| {
-        let holder = Expr::new(span, ExprNode::Const { path: vec![Symbol::from(SLOTS_CLASS), Symbol::from(format!("{stem}_{field}"))] });
-        call(span, holder, "<<", vec![value])
-    };
-    // The row's values first, in the chain's order (receiver, `with` keys, `returns`), each once: an argument that
-    // raises then files nothing, where pushing as each is read would leave the parallel arrays a row apart.
-    let mut stmts: Vec<Expr> = Vec::new();
-    let hold = |stmts: &mut Vec<Expr>, name: &str, value: Expr| {
-        let local = Symbol::from(format!("__mocha_{name}"));
-        stmts.push(Expr::new(span, ExprNode::Assign { target: LValue::Var { id: crate::ident::VarId(0), name: local.clone() }, value }));
-        Expr::new(span, ExprNode::Var { id: crate::ident::VarId(0), name: local })
-    };
-    let owner = (!class_side).then(|| hold(&mut stmts, "owner", chain.instance.clone().unwrap_or_else(nil)));
-    let keys: Vec<(Expr, bool)> = keys
-        .into_iter()
-        .enumerate()
-        .map(|(j, k)| {
-            let any = k.is_none();
-            (hold(&mut stmts, &format!("key{j}"), k.unwrap_or_else(nil)), any)
-        })
-        .collect();
-    let answer = hold(&mut stmts, "answer", returns.unwrap_or_else(nil));
     stmts.push(push("STUBS", stub));
     if let Some(owner) = owner {
         stmts.push(push("OWNERS", owner));
     }
-    for (j, (k, any)) in keys.into_iter().enumerate() {
-        stmts.push(push(&format!("KEY{j}"), k));
-        stmts.push(push(&format!("ANY{j}"), Expr::new(span, ExprNode::Lit { value: Literal::Bool { value: any } })));
+    for j in 0..keys.len() {
+        stmts.push(push(&format!("KEY{j}"), nil()));
+        stmts.push(push(&format!("ANY{j}"), Expr::new(span, ExprNode::Lit { value: Literal::Bool { value: true } })));
     }
-    stmts.push(push("ANSWERS", answer));
+    stmts.push(push("ANSWERS", nil()));
+    let stub_read = || call(span, field("STUBS"), "[]", vec![last()]);
+    let mut count = count;
+    let mut keys = Some(keys);
+    let mut returns = returns;
+    for link in &order {
+        match *link {
+            "count" => {
+                if let Some(n) = count.take() {
+                    stmts.push(call(span, stub_read(), "expecting", vec![n]));
+                }
+            }
+            "with" => {
+                for (j, k) in keys.take().unwrap_or_default().into_iter().enumerate() {
+                    if let Some(k) = k {
+                        stmts.push(set_last(&format!("KEY{j}"), k));
+                        stmts.push(set_last(&format!("ANY{j}"), Expr::new(span, ExprNode::Lit { value: Literal::Bool { value: false } })));
+                    }
+                }
+            }
+            _ => {
+                if let Some(v) = returns.take() {
+                    stmts.push(set_last("ANSWERS", v));
+                }
+            }
+        }
+    }
     Some(Expr::new(span, ExprNode::Seq { exprs: stmts }))
 }
 
