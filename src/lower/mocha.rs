@@ -1285,7 +1285,10 @@ fn lower_app_answer(span: crate::span::Span, chain: &Chain, ctx: &mut AppMethods
             continue;
         }
         match (op.name.as_str(), op.args.as_slice()) {
-            ("raises", [e]) if raises.is_none() => raises = Some(exception_class_name(e)?),
+            ("raises", [e]) if raises.is_none() => {
+                raises = Some(exception_class_name(e)?);
+                order.push("raises");
+            }
             ("returns", [v]) if returns.is_none() => {
                 returns = Some(v.clone());
                 order.push("returns");
@@ -1359,14 +1362,11 @@ fn lower_app_answer(span: crate::span::Span, chain: &Chain, ctx: &mut AppMethods
         Expr::new(span, ExprNode::Var { id: crate::ident::VarId(0), name: local })
     });
     let mocha_stub = Expr::new(span, ExprNode::Const { path: vec![Symbol::from("MochaStub")] });
-    let mut stub = match chain.kind.as_str() {
+    let stub = match chain.kind.as_str() {
         "expects" => call(span, mocha_stub, "expect", vec![str_lit(span, &name), int_lit(span, 1)]),
         "stubs" => call(span, mocha_stub, "stub", vec![str_lit(span, &name)]),
         _ => return None,
     };
-    if let Some(e) = &raises {
-        stub = call(span, stub, "raising", vec![str_lit(span, e)]);
-    }
     stmts.push(push("STUBS", stub));
     if let Some(owner) = owner {
         stmts.push(push("OWNERS", owner));
@@ -1387,12 +1387,24 @@ fn lower_app_answer(span: crate::span::Span, chain: &Chain, ctx: &mut AppMethods
                     stmts.push(call(span, stub_read(), "expecting", vec![n]));
                 }
             }
+            // Every argument of the `with` read before any key changes: one that raises leaves the row as it was.
             "with" => {
+                let mut held = Vec::new();
                 for (j, k) in keys.take().unwrap_or_default().into_iter().enumerate() {
                     if let Some(k) = k {
-                        stmts.push(set_last(&format!("KEY{j}"), k));
-                        stmts.push(set_last(&format!("ANY{j}"), Expr::new(span, ExprNode::Lit { value: Literal::Bool { value: false } })));
+                        let local = Symbol::from(format!("__mocha_key{j}"));
+                        stmts.push(Expr::new(span, ExprNode::Assign { target: LValue::Var { id: crate::ident::VarId(0), name: local.clone() }, value: k }));
+                        held.push((j, Expr::new(span, ExprNode::Var { id: crate::ident::VarId(0), name: local })));
                     }
+                }
+                for (j, k) in held {
+                    stmts.push(set_last(&format!("KEY{j}"), k));
+                    stmts.push(set_last(&format!("ANY{j}"), Expr::new(span, ExprNode::Lit { value: Literal::Bool { value: false } })));
+                }
+            }
+            "raises" => {
+                if let Some(e) = &raises {
+                    stmts.push(call(span, stub_read(), "raising", vec![str_lit(span, e)]));
                 }
             }
             _ => {

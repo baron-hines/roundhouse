@@ -26,6 +26,10 @@ const GREETER: &str = r#"class Greeter
   def greet(who)
     "hello " + who + " from " + @name
   end
+
+  def pair(a, b)
+    a + b
+  end
 end
 "#;
 
@@ -131,6 +135,25 @@ class GreeterTest < ActiveSupport::TestCase
     assert_nil Greeter.current
   end
 
+  test "a raises after a count that raised is not applied" do
+    begin
+      Greeter.expects(:current).times(Greeter.boom).raises(RuntimeError)
+    rescue RuntimeError
+      nil
+    end
+    assert_nil Greeter.current
+  end
+
+  test "a with whose second argument raises leaves the stub unconstrained" do
+    greeter = Greeter.new("x")
+    begin
+      greeter.stubs(:pair).with("a", Greeter.boom)
+    rescue RuntimeError
+      nil
+    end
+    assert_nil greeter.pair("x", "y")
+  end
+
   test "a stub whose answer raises stays filed without one" do
     article = Article.new(title: "t", body: "a body long enough")
     begin
@@ -152,6 +175,7 @@ fn app(test: &str) -> emit_and_run::Overlay {
         .edit("app/models/article.rb", "class Article < ApplicationRecord\n", "class Article < ApplicationRecord\n  def label\n    title\n  end\n")
         // A model method the app's signatures type, so its stubs take the typed answer slot.
         .write("sig/article_label.rbs", "class Article\n  def label: () -> String?\nend\n")
+        .write("sig/greeter_pair.rbs", "class Greeter\n  def pair: (String a, String b) -> String\nend\n")
         .write("app/models/greeter.rb", GREETER)
         .write("test/models/greeter_test.rb", test)
 }
