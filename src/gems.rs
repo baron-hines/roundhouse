@@ -662,6 +662,15 @@ impl GemCensus {
         GemCensus { gems, transitive, resolved: lock.specs.iter().map(|(n, _)| n.clone()).collect() }
     }
 
+    /// The census as the app was built: a gem whose source ingest compiled into the app (`ingest::auto_source_gems`,
+    /// an unknown gem the app's code names) counts as source, not unknown. Not for attribution, which asks the table.
+    pub fn with_auto_sourced(mut self, sourced: &[String]) -> GemCensus {
+        for gem in self.gems.iter_mut().filter(|g| g.fate == GemFate::Unknown && sourced.contains(&g.name)) {
+            gem.fate = GemFate::Source;
+        }
+        self
+    }
+
     pub fn count(&self, fate: GemFate) -> usize {
         self.gems.iter().filter(|g| g.fate == fate).count()
     }
@@ -773,7 +782,6 @@ const FATES: &[(&str, GemFate)] = &[
     ("yaml", GemFate::Stdlib),
     ("zlib", GemFate::Stdlib),
     // ── Modeled (each row names where) ───────────────────────────
-    ("actionpack-page_caching", GemFate::Modeled), // ingest/caches_page + runtime/spinel/action_controller_page_caching.rb: caches_page as its after_action, cache_page/expire_page by path or String (not the Hash url_for forms, a Proc or Symbol directory)
     ("acts_as_tenant", GemFate::Modeled), // ingest/acts_as_tenant: acts_as_tenant -> belongs_to + dynamic default_scope + create stamp; validates_uniqueness_to_tenant; ActsAsTenant as CurrentAttributes (current_tenant, with_tenant, without_tenant); set_current_tenant_through_filter (not has_global_records/through/polymorphic/require_tenant/subdomain/immutability)
     ("acts_as_votable", GemFate::Modeled), // ingest/acts_as_votable: ActsAsVotable::Vote on `votes`; acts_as_votable/acts_as_voter macros -> votes_for/votes + vote_by/liked_by/unvote_by/update_cached_votes (not vote_up_for/get_voted/association extensions)
     // Not Modeled: the catalog types Addressable::URI, but no tree has a body for it, so it runs as the gem itself.
@@ -781,7 +789,6 @@ const FATES: &[(&str, GemFate)] = &[
     // Not Modeled: its routes depend on the modules every model and gem registers, which only its own source draws.
     ("devise", GemFate::Unknown),
     ("bcrypt", GemFate::Modeled),      // catalog/gems: BCrypt::*; has_secure_password
-    ("builder", GemFate::Modeled),     // src/builder.rs: a `.builder` template compiled to XmlMarkup's output (Rails' handler is the gem's only use here)
     ("commonmarker", GemFate::Modeled), // catalog/gems: Commonmarker, Commonmarker::Node
     ("discard", GemFate::Modeled),
     ("elastic-apm", GemFate::Modeled), // catalog/gems: ElasticAPM, SpanHelpers; the real gem on ruby and jruby, lower/ruby_family_gems refuses every other target     // ingest/discard: include Discard::Model -> scopes + predicates + discard/undiscard (not discard_all/undiscard_all); Relation#unscope(where:)
@@ -818,7 +825,6 @@ const FATES: &[(&str, GemFate)] = &[
     ("ruby-vips", GemFate::Modeled),   // active_storage variants seam
     ("sidekiq", GemFate::Modeled),     // registry/library: Sidekiq::Worker
     ("telebugs", GemFate::Modeled),    // catalog/gems: Telebugs
-    ("typeid", GemFate::Modeled),      // runtime/ruby/typeid.rb port: TypeID.new(prefix) as its String (not a TypeID subclass of String, nor parse/from_uuid)
     ("useragent", GemFate::Modeled),   // useragent port (runtime/ruby)
     ("web-push", GemFate::Modeled),    // WebPush pool (runtime/ruby)
     ("webpush", GemFate::Modeled),     // the gem's former name; same surface
@@ -837,7 +843,6 @@ const FATES: &[(&str, GemFate)] = &[
     ("bullet", GemFate::Infrastructure),
     ("bundler-audit", GemFate::Infrastructure),
     ("capybara", GemFate::Infrastructure),
-    ("crass", GemFate::Infrastructure), // a CSS parser an app's specs call; rails-html-sanitizer's own use is the sanitizer's
     ("climate_control", GemFate::Infrastructure),
     ("database_consistency", GemFate::Infrastructure),
     ("debug", GemFate::Infrastructure),
@@ -2144,6 +2149,14 @@ BUNDLED WITH
         assert_eq!(lock.version_of("nokogiri"), Some("1.18.3-arm64-darwin"));
         assert!(lock.has("actionpack"), "transitive specs are resolved too");
         assert!(!lock.has("activesupport"), "a spec's own dependency lines are not specs");
+    }
+
+    #[test]
+    fn an_auto_sourced_unknown_gem_counts_as_source() {
+        let lock = Lockfile::parse("GEM\n  remote: https://rubygems.org/\n  specs:\n    acme-core (1.0.0)\n    acme-other (1.0.0)\n\nDEPENDENCIES\n  acme-core\n  acme-other\n");
+        let census = GemCensus::of(&lock).with_auto_sourced(&["acme-core".to_string()]);
+        assert_eq!(census.count(GemFate::Source), 1);
+        assert_eq!(census.unknown().map(|g| g.name.as_str()).collect::<Vec<_>>(), vec!["acme-other"]);
     }
 
     #[test]
