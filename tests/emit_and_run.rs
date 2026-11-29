@@ -5069,6 +5069,38 @@ fn webauthn_named_only_by_the_initializer_loads_the_gem_on_ruby() {
     assert!(gemfile.contains("gem \"webauthn\""), "Gemfile does not declare webauthn:\n{gemfile}");
 }
 
+/// `WebAuthn.configure`'s block parameter is the gem's `WebAuthn::Configuration`, so the block reads settings off that
+/// class: one it lacks is a check error rather than an unknown receiver's send that only Spinel's compile would refuse.
+#[test]
+fn a_webauthn_setting_the_configuration_lacks_is_a_check_error() {
+    let dir = std::env::temp_dir().join(format!("rh-webauthn-config-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (path, text) in [
+        ("db/schema.rb", "ActiveRecord::Schema.define do\n  create_table \"posts\", force: :cascade do |t|\n    t.string \"title\"\n  end\nend\n"),
+        ("config/routes.rb", "Rails.application.routes.draw do\nend\n"),
+        (
+            "config/initializers/webauthn.rb",
+            "WebAuthn.configure do |config|\n  config.rp_id = \"example.com\"\n  config.allowed_origins = [config.relying_party_origin]\nend\n",
+        ),
+        ("app/models/post.rb", "class Post < ApplicationRecord\nend\n"),
+    ] {
+        let full = dir.join(path);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(full, text).unwrap();
+    }
+    // What `roundhouse check` reports: the analyzer's diagnostics, the initializers' statements among them.
+    let mut app = roundhouse::ingest::ingest_app(&dir).expect("ingest");
+    roundhouse::analyze::Analyzer::for_source(&app).analyze(&mut app);
+    let errors: Vec<String> = roundhouse::analyze::diagnose(&app)
+        .into_iter()
+        .filter(|d| d.severity == roundhouse::analyze::Severity::Error)
+        .map(|d| d.message)
+        .collect();
+    assert!(errors.iter().any(|e| e.contains("relying_party_origin")), "{errors:#?}");
+    assert!(!errors.iter().any(|e| e.contains("rp_id")), "{errors:#?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// WebAuthn compiles clean on Ruby, JRuby and Spinel. Spinel's tree swaps
 /// the raising façade for the spinel-webauthn package and declares it in
 /// the manifest; each other target refuses each reference.
