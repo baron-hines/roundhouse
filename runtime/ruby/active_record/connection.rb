@@ -2488,7 +2488,8 @@ module ActiveRecord
     def _note_touched
       current = attributes
       @__touched_updated_at = current["updated_at"]
-      @__forced_changes = nil if self.class.schema_columns.include?(:updated_at)
+      cols = self.class.schema_columns
+      @__forced_changes = nil if cols.include?(:updated_at)
       nil
     end
 
