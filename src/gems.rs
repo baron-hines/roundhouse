@@ -42,6 +42,7 @@ pub(crate) fn preloaded_constant(name: &str) -> bool {
 }
 
 mod rack_mini_profiler;
+mod sitemap_generator;
 
 /// Not a section of `gem_facades.rb`: a package keeps one gem's Ruby, signatures and assets under `runtime/gems/<dir>/`, so it moves as a unit.
 pub(crate) struct GemPackage {
@@ -52,7 +53,7 @@ pub(crate) struct GemPackage {
     pub config_setters: &'static [&'static str],
 }
 
-pub(crate) const GEM_PACKAGES: &[GemPackage] = &[rack_mini_profiler::PACKAGE];
+pub(crate) const GEM_PACKAGES: &[GemPackage] = &[rack_mini_profiler::PACKAGE, sitemap_generator::PACKAGE];
 
 /// The emitted constructor call for declared Active Storage variants.
 /// Project assembly uses it to select the image processor. An app without
@@ -91,6 +92,7 @@ pub(crate) const GEM_REQUIRES: &[&str] = &[
     "SVG/Graph/TimeSeries",
     "sentry-ruby",
     "rails-html-sanitizer",
+    "sitemap_generator",
     "net/http/persistent",
     "web-push",
     "faye/websocket",
@@ -114,6 +116,8 @@ pub(crate) const GEM_REQUIRES: &[&str] = &[
 pub(crate) const DEMAND_REQUIRES: &[(&str, &str)] = &[
     ("faye/websocket", "Faye"), ("eventmachine", "EventMachine"),
     ("rest-client", "RestClient"), ("elastic_apm", "ElasticAPM"),
+    // Not every tree: the gem loads builder, whose `Builder` module clashes with an app's own `Builder` class.
+    ("sitemap_generator", "SitemapGenerator"),
 ];
 
 /// Whether the compiler's own tables have a Ruby-family tree declare or
@@ -131,7 +135,7 @@ pub(crate) fn compiler_runtime_gems() -> &'static [(Marker, &'static str)] {
     // (constant an emitted body names, gem that defines it). Only gems
     // whose absence is a RUNTIME error belong here — the list is the
     // façade's, not a survey of what an app might like.
-    const RUNTIME_GEMS: [(Marker, &str); 29] = [
+    const RUNTIME_GEMS: [(Marker, &str); 30] = [
         (Marker::Constant("Faye"), "faye-websocket"),
         (Marker::Constant("EventMachine"), "eventmachine"),
         (Marker::Constant("BCrypt"), "bcrypt"),
@@ -262,6 +266,9 @@ pub(crate) fn compiler_runtime_gems() -> &'static [(Marker, &'static str)] {
         // moderator: the real gem on this lane, its package
         // (`GEM_PACKAGES`) on spinel.
         (Marker::Constant("Rack::MiniProfiler"), "rack-mini-profiler"),
+        // The compiled `config/sitemap.rb` (`ingest::sitemap_config`) reopens its Interpreter: the real gem on this
+        // lane, its package (`GEM_PACKAGES`) on spinel.
+        (Marker::Constant("SitemapGenerator"), "sitemap_generator"),
         // RestClient, the same way.
         (Marker::Constant("RestClient"), "rest-client"),
         (Marker::Constant("ElasticAPM"), "elastic-apm"),
@@ -662,6 +669,15 @@ impl GemCensus {
         GemCensus { gems, transitive, resolved: lock.specs.iter().map(|(n, _)| n.clone()).collect() }
     }
 
+    /// The census as the app was built: a gem whose source ingest compiled into the app (`ingest::auto_source_gems`,
+    /// an unknown gem the app's code names) counts as source, not unknown. Not for attribution, which asks the table.
+    pub fn with_auto_sourced(mut self, sourced: &[String]) -> GemCensus {
+        for gem in self.gems.iter_mut().filter(|g| g.fate == GemFate::Unknown && sourced.contains(&g.name)) {
+            gem.fate = GemFate::Source;
+        }
+        self
+    }
+
     pub fn count(&self, fate: GemFate) -> usize {
         self.gems.iter().filter(|g| g.fate == fate).count()
     }
@@ -814,7 +830,8 @@ const FATES: &[(&str, GemFate)] = &[
     ("rotp", GemFate::Modeled),        // catalog/gems: ROTP::*
     ("rqrcode", GemFate::Modeled),     // catalog/gems: RQRCode::QRCode
     ("ruby-vips", GemFate::Modeled),   // active_storage variants seam
-    ("sidekiq", GemFate::Modeled),     // registry/library: Sidekiq::Worker
+    ("sidekiq", GemFate::Modeled),
+    ("sitemap_generator", GemFate::Modeled), // ingest/sitemap_config + runtime/gems/sitemap_generator: config/sitemap.rb's create/add and the LinkSet settings, the sitemaps and index the gem writes (not group, add_to_index, pinging, adapters, the image/video/news/alternate/mobile/pagemap extensions); ruby family and spinel     // registry/library: Sidekiq::Worker
     ("telebugs", GemFate::Modeled),    // catalog/gems: Telebugs
     ("useragent", GemFate::Modeled),   // useragent port (runtime/ruby)
     ("web-push", GemFate::Modeled),    // WebPush pool (runtime/ruby)
@@ -888,6 +905,7 @@ const FATES: &[(&str, GemFate)] = &[
     ("sassc-embedded", GemFate::Infrastructure),
     ("selenium-webdriver", GemFate::Infrastructure),
     ("shoulda-matchers", GemFate::Infrastructure),
+    ("silencer", GemFate::Infrastructure), // filters Rails::Rack::Logger's request lines, which the compiled app does not write
     ("simplecov", GemFate::Infrastructure),
     ("skylight", GemFate::Infrastructure),
     ("spring", GemFate::Infrastructure),
@@ -2139,6 +2157,14 @@ BUNDLED WITH
         assert_eq!(lock.version_of("nokogiri"), Some("1.18.3-arm64-darwin"));
         assert!(lock.has("actionpack"), "transitive specs are resolved too");
         assert!(!lock.has("activesupport"), "a spec's own dependency lines are not specs");
+    }
+
+    #[test]
+    fn an_auto_sourced_unknown_gem_counts_as_source() {
+        let lock = Lockfile::parse("GEM\n  remote: https://rubygems.org/\n  specs:\n    acme-core (1.0.0)\n    acme-other (1.0.0)\n\nDEPENDENCIES\n  acme-core\n  acme-other\n");
+        let census = GemCensus::of(&lock).with_auto_sourced(&["acme-core".to_string()]);
+        assert_eq!(census.count(GemFate::Source), 1);
+        assert_eq!(census.unknown().map(|g| g.name.as_str()).collect::<Vec<_>>(), vec!["acme-other"]);
     }
 
     #[test]

@@ -1446,6 +1446,38 @@ inside the block is untyped (the gem catalog types no block parameter),
 so a setting the package lacks fails when Spinel compiles the tree, not
 at `check`.
 
+### A gem with a C extension is carried as installed, and Spinel builds its C
+
+An installed gem the app names that nothing models or ports is compiled
+from source when it is plain Ruby (`ingest::auto_source_gems`). A gem
+with an `ext/` used to be refused there, so its constants were an
+unknown gem's on Spinel (and, without a Tapioca RBI, unknown constants
+on every target). Now one whose extension is C (an `extconf.rb` over
+`.c`/`.h` sources, no C++, Rust, Java or assembly) and that depends on
+no other gem is an extension gem (`App::extension_gems`):
+
+- **Spinel.** `carry_extension_gems` copies the installed gem into the
+  tree as a spin path package at `vendor/cext/<gem>/`: its `lib/` at the
+  package root, where its `require`s resolve, and its `ext/` beside it,
+  less CRuby's build output (`Makefile`, objects, the built `.so` /
+  `.bundle`). `spin_shape` adds `<gem> = { path = "vendor/cext/<gem>" }`
+  to `spin.toml`, and spin builds the `ext/` through Spinel's C extension
+  layer (matz/spinel#7210), which runs the gem's `extconf.rb` under the
+  host CRuby for its flags. Each emitted file naming one of the gem's
+  constants requires it, as Bundler would.
+- **Analysis.** `ingest::extension_gem_surface` gives the analyzer the
+  gem's surface as a gem boundary: the classes, methods and constants its
+  `lib/` declares, read as an RBI (a method without a `sig` is untyped),
+  and the ones its C defines through `rb_define_*`. Each class is open
+  (`dynamic`), since a scan of C calls is not an enumeration.
+- **CRuby and JRuby** load the installed gem, as before.
+
+A gem whose C needs an API the layer does not have yet fails `spin build`
+naming the gem, rather than building a tree where the constant raises.
+A C++ or Rust extension keeps the unknown-gem error.
+`tests/emit_and_run/extension_gem_package.rs` builds a small C extension
+gem through `spin test` and pins the C++ case.
+
 ### `ActionCable.server` exists; the registry did not say so
 
 `runtime/spinel/action_cable.rb` has had `ActionCable.server`,

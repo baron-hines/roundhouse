@@ -42,6 +42,29 @@ pub struct Index {
     classes: HashMap<String, Class>,
 }
 
+/// Which runtime supplies a method called in a retained model hook.
+pub(crate) enum ModelHookRuntime {
+    Base,
+    RubyOverlay,
+}
+
+pub(crate) fn model_hook_runtime(name: &str) -> Option<ModelHookRuntime> {
+    static BASE: std::sync::OnceLock<Index> = std::sync::OnceLock::new();
+    static OVERLAY: std::sync::OnceLock<Index> = std::sync::OnceLock::new();
+    for (table, path, provider) in [
+        (&BASE, "runtime/ruby/active_record/base.rb", ModelHookRuntime::Base),
+        (&OVERLAY, "runtime/spinel/scaffold/ruby_overlay/runtime/active_record_runtime_macros.rb", ModelHookRuntime::RubyOverlay),
+    ] {
+        let index = table.get_or_init(|| {
+            Index::of(&[(path.into(), crate::runtime_files::read(path).unwrap_or_default().into())])
+        });
+        if index.defines("ActiveRecord::Base", name, true) == Lookup::Defined {
+            return Some(provider);
+        }
+    }
+    None
+}
+
 impl Index {
     pub fn of(files: &[(String, String)]) -> Self {
         let mut index = Index::default();

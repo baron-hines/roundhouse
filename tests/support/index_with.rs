@@ -41,6 +41,48 @@ pub fn overlay() -> super::emit_and_run::Overlay {
   def self.empty_zeroes
     [].index_with(0)
   end
+
+  RULES = { "identity" => "unverified", "clean" => "dirty" }.freeze
+  STAGES = %w[history checkout].freeze
+
+  def self.unset_rules
+    RULES.keys.index_with { nil }
+  end
+
+  def self.stages_seen
+    STAGES.index_with { true }
+  end
+
+  def self.captured_names
+    __index_with_key = "left"
+    __index_with_elem = "right"
+    %w[x].index_with { __index_with_key + __index_with_elem }
+  end
+
+  def self.__index_with_key
+    "method"
+  end
+
+  def self.called_key
+    %w[x].index_with { __index_with_key }
+  end
+
+  def self.reassigned_outer
+    __index_with_key = "old"
+    seen = %w[x].index_with { _, __index_with_key = "unused", "new"; "seen" }
+    __index_with_key + " " + seen.to_a.flatten.join(",")
+  end
+
+  def self.pattern_bound_outer
+    __index_with_key = "old"
+    seen = %w[x].index_with { "new" => __index_with_key; "seen" }
+    __index_with_key + " " + seen.to_a.flatten.join(",")
+  end
+
+  def self.queried_outer
+    __index_with_key = "old"
+    [1].index_with { defined?(__index_with_key.even?) }
+  end
 "#,
     )
 }
@@ -52,5 +94,12 @@ raise "block: #{Article.counts.inspect}" unless Article.counts == { "x" => 10, "
 raise "next in the block: #{Article.skipped.inspect}" unless Article.skipped == { 1 => nil, 2 => :two, 3 => :three }
 raise "value: #{Article.zeroes.inspect}" unless Article.zeroes == { "p" => 0 }
 raise "empty: #{Article.empty_zeroes.inspect}" unless Article.empty_zeroes == {}
+raise "block without a parameter: #{Article.unset_rules.inspect}" unless Article.unset_rules.to_a == [["identity", nil], ["clean", nil]]
+raise "frozen constant: #{Article.stages_seen.inspect}" unless Article.stages_seen.to_a == [["history", true], ["checkout", true]]
+raise "captured locals: #{Article.captured_names.inspect}" unless Article.captured_names == { "x" => "leftright" }
+raise "multiple assignment to an outer local: #{Article.reassigned_outer.inspect}" unless Article.reassigned_outer == "new x,seen"
+raise "a method called like the key: #{Article.called_key.inspect}" unless Article.called_key == { "x" => "method" }
+raise "a pattern binding an outer local: #{Article.pattern_bound_outer.inspect}" unless Article.pattern_bound_outer == "new x,seen"
+raise "an outer local inside defined?: #{Article.queried_outer.inspect}" unless Article.queried_outer == { 1 => nil }
 puts "index_with contract passed"
 "#;

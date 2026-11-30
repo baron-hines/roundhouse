@@ -1943,22 +1943,12 @@ module ActiveRecord
       all.excluding(*records)
     end
 
-    def self.find_each
-      relation = all
-      records = relation.loaded_records
-      i = 0
-      n = records.length
-      while i < n
-        yield records[i]
-        i += 1
-      end
-      relation
+    def self.find_each(order: :asc)
+      all.find_each(order: order) { |record| yield record }
     end
 
-    def self.find_in_batches
-      relation = all
-      yield relation.loaded_records
-      relation
+    def self.find_in_batches(batch_size: 1000, order: :asc)
+      all.find_in_batches(batch_size: batch_size, order: order) { |batch| yield batch }
     end
 
     def self.first_or_initialize

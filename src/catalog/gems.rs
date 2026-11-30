@@ -52,6 +52,9 @@ pub enum GemTy {
     /// resolve. (`.new` is already universal, so this is only for
     /// non-`new` constructors.)
     Instance(&'static str),
+    /// A method that yields an instance of the named class to its block and answers untyped: a gem's
+    /// `configure { |config| ... }`, so `config.<setting> =` is read against that class.
+    Yields(&'static str),
 }
 
 impl GemTy {
@@ -68,6 +71,12 @@ impl GemTy {
                 id: ClassId(Symbol::from(path)),
                 args: vec![].into(),
             },
+            GemTy::Yields(path) => Ty::Fn(Box::new(crate::ty::FnTy {
+                params: Vec::new().into(),
+                block: Some(std::sync::Arc::new(Ty::Class { id: ClassId(Symbol::from(path)), args: vec![].into() })),
+                ret: std::sync::Arc::new(Ty::Untyped),
+                effects: Default::default(),
+            })),
         }
     }
 }
@@ -399,6 +408,57 @@ pub const GEM_CATALOG: &[GemClass] = &[
         class_methods: &[("authorize_request", GemTy::Untyped)],
         instance_methods: &[],
     },
+    // sitemap_generator — what the compiled `config/sitemap.rb` (`ingest::sitemap_config`) calls: the
+    // `SitemapGenerator::Sitemap` LinkSet's settings and `create`, the yielded LinkSet's `add`, and the Interpreter
+    // whose `run` the app reopens. The real gem on ruby/jruby, `runtime/gems/sitemap_generator` on spinel.
+    GemClass {
+        name: "SitemapGenerator",
+        class_methods: &[],
+        instance_methods: &[],
+    },
+    GemClass {
+        name: "SitemapGenerator::Sitemap",
+        class_methods: &[
+            ("create", GemTy::Instance("SitemapGenerator::LinkSet")),
+            ("add", GemTy::Int),
+            ("default_host=", GemTy::Untyped),
+            ("sitemaps_host=", GemTy::Untyped),
+            ("public_path=", GemTy::Untyped),
+            ("sitemaps_path=", GemTy::Untyped),
+            ("filename=", GemTy::Untyped),
+            ("search_engines=", GemTy::Untyped),
+            ("create_index=", GemTy::Untyped),
+            ("compress=", GemTy::Untyped),
+            ("include_root=", GemTy::Untyped),
+            ("max_sitemap_links=", GemTy::Untyped),
+            ("verbose=", GemTy::Untyped),
+            ("yield_sitemap=", GemTy::Untyped),
+            ("default_host", GemTy::Str),
+            ("sitemap_index_url", GemTy::Str),
+            ("link_count", GemTy::Int),
+        ],
+        instance_methods: &[],
+    },
+    GemClass {
+        name: "SitemapGenerator::LinkSet",
+        class_methods: &[],
+        instance_methods: &[
+            ("add", GemTy::Int),
+            ("default_host", GemTy::Str),
+            ("sitemap_index_url", GemTy::Str),
+            ("link_count", GemTy::Int),
+        ],
+    },
+    GemClass {
+        name: "SitemapGenerator::Interpreter",
+        class_methods: &[],
+        instance_methods: &[("add", GemTy::Int), ("sitemap", GemTy::Instance("SitemapGenerator::LinkSet"))],
+    },
+    GemClass {
+        name: "SitemapGenerator::SitemapError",
+        class_methods: &[],
+        instance_methods: &[("message", GemTy::Str), ("to_s", GemTy::Str)],
+    },
     // pay — Stripe/Braintree/Paddle billing (Jumpstart Pro). First slice:
     // exception classes for `rescue Pay::Error` / `Pay::ActionRequired`,
     // and the model class constants for `is_a?(Pay::Charge)` /
@@ -594,7 +654,7 @@ pub const GEM_CATALOG: &[GemClass] = &[
         name: "WebAuthn",
         class_methods: &[
             ("generate_user_id", GemTy::Str),
-            ("configure", GemTy::Untyped),
+            ("configure", GemTy::Yields("WebAuthn::Configuration")),
             ("configuration", GemTy::Instance("WebAuthn::Configuration")),
         ],
         instance_methods: &[],
@@ -623,6 +683,19 @@ pub const GEM_CATALOG: &[GemClass] = &[
             ("verify_attestation_statement=", GemTy::Untyped),
             ("acceptable_attestation_types", GemTy::Untyped),
             ("acceptable_attestation_types=", GemTy::Untyped),
+            // The rest of the gem's settings (webauthn 3.x `Configuration`'s delegators): `configure`'s block reads
+            // them typed, so one left out here would be a check error on an app the real gem runs.
+            ("allowed_top_origins", GemTy::Untyped),
+            ("allowed_top_origins=", GemTy::Untyped),
+            ("verify_cross_origin", GemTy::Untyped),
+            ("verify_cross_origin=", GemTy::Untyped),
+            ("attestation_root_certificates_finders", GemTy::Untyped),
+            ("attestation_root_certificates_finders=", GemTy::Untyped),
+            ("encoder", GemTy::Untyped),
+            ("encoder=", GemTy::Untyped),
+            ("legacy_u2f_appid", GemTy::Untyped),
+            ("legacy_u2f_appid=", GemTy::Untyped),
+            ("relying_party", GemTy::Untyped),
         ],
     },
     GemClass {

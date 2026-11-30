@@ -134,8 +134,11 @@ fn superseded(body: &[ModelBodyItem], span: Span) -> bool {
             // Not one whose arguments compute: Rails evaluates them as the class loads, before the later one
             // replaces it (`expires_in: ENV.fetch("TTL").to_i` raises there).
             let literal = args[1..].iter().all(|a| match &*a.node {
+                // Not any key: Rails' `generates_token_for(purpose, expires_in: nil, &block)` raises ArgumentError for
+                // another (`expires_at:`) as the class loads. Any literal duration loads, `0.minutes` among them.
                 ExprNode::Hash { entries, .. } => entries.iter().all(|(k, v)| {
-                    matches!(&*k.node, ExprNode::Lit { .. }) && (matches!(&*v.node, ExprNode::Lit { .. }) || literal_seconds(v).is_some())
+                    matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { value } } if value.as_str() == "expires_in")
+                        && (matches!(&*v.node, ExprNode::Lit { .. }) || literal_seconds(v).is_some())
                 }),
                 _ => false,
             });

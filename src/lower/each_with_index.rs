@@ -197,19 +197,21 @@ fn inject_offset_binding(block: &mut Expr, offset: Expr, span: crate::span::Span
 /// Prefer `__with_index_i`. If the block already binds or reads that
 /// name, bump the suffix so the injected param does not shadow it.
 fn unique_index_temp(params: &[Symbol], body: &Expr) -> Symbol {
-    let mut n = 0usize;
-    loop {
-        let name = if n == 0 {
-            "__with_index_i".to_string()
-        } else {
-            format!("__with_index_i{n}")
-        };
-        let taken = params
+    unused_local("__with_index_i", |name| {
+        params
             .iter()
             .enumerate()
             .any(|(i, p)| i != 1 && p.as_str() == name)
-            || mentions_local(body, &name);
-        if !taken {
+            || mentions_local(body, name)
+    })
+}
+
+/// `base`, then `base1`, `base2`, … until `taken` rejects none.
+pub(super) fn unused_local(base: &str, taken: impl Fn(&str) -> bool) -> Symbol {
+    let mut n = 0usize;
+    loop {
+        let name = if n == 0 { base.to_string() } else { format!("{base}{n}") };
+        if !taken(&name) {
             return Symbol::from(name);
         }
         n += 1;
