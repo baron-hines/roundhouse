@@ -611,8 +611,7 @@ module ActiveRecord
     # A `where` value on coded column `col` as the coder dumps it. Only a column `schema_coded_columns` names reaches
     # it, and a model with one overrides both, so this default never dumps.
     def self._coded_where_value(_col, _value)
-      dumped = nil
-      dumped
+      nil
     end
 
     # A `where` value on enum column `col` as its stored value. Only a
