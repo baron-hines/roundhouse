@@ -83,13 +83,6 @@ mod form_builder_fields;
 #[path = "emit_and_run/time_zone_tzinfo.rs"]
 mod time_zone_tzinfo;
 
-<<<<<<< HEAD
-#[path = "support/route_redirect_location_app.rs"]
-mod route_redirect_location_app;
-#[path = "emit_and_run/route_redirect_location.rs"]
-mod route_redirect_location;
-||||||| ac82ee110
-=======
 #[path = "support/singleton_url_options_app.rs"]
 mod singleton_url_options_app;
 #[path = "emit_and_run/singleton_url_options.rs"]
@@ -98,7 +91,6 @@ mod singleton_url_options;
 mod layout_controller_name_app;
 #[path = "emit_and_run/layout_controller_name.rs"]
 mod layout_controller_name;
->>>>>>> dcdcae1f376c478e949845ad5911e431f296de70
 #[path = "emit_and_run/current_page.rs"]
 mod current_page;
 #[path = "emit_and_run/strict_json_render_escape.rs"]
@@ -560,6 +552,10 @@ mod render_to_string_partial_ivar;
 mod active_support_extensions;
 #[path = "emit_and_run/array_pluck_union.rs"]
 mod array_pluck_union;
+#[path = "support/route_redirect_location_app.rs"]
+mod route_redirect_location_app;
+#[path = "emit_and_run/route_redirect_location.rs"]
+mod route_redirect_location;
 #[path = "emit_and_run/routing_redirect_host.rs"]
 mod routing_redirect_host;
 #[path = "emit_and_run/time_find_zone.rs"]
