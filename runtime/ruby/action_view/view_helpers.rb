@@ -147,8 +147,8 @@ module ActionView
 
     BUILDER_TEXT_PATTERN = /[&<>]/.freeze
 
-    def self.builder_text(s)
-      s = builder_xml_chars(s)
+    def self.builder_text(raw)
+      s = builder_xml_chars(raw)
       return s + "" unless s.include?("&") || s.include?("<") || s.include?(">")
       s.gsub(BUILDER_TEXT_PATTERN, BUILDER_TEXT_ESCAPES)
     end
@@ -178,8 +178,8 @@ module ActionView
 
     BUILDER_ATTR_PATTERN = /[&<>"\n\r]/.freeze
 
-    def self.builder_attr(s)
-      s = builder_xml_chars(s)
+    def self.builder_attr(raw)
+      s = builder_xml_chars(raw)
       return s + "" unless s.include?("&") || s.include?("<") || s.include?(">") || s.include?("\"") || s.include?("\n") || s.include?("\r")
       s.gsub(BUILDER_ATTR_PATTERN, BUILDER_ATTR_ESCAPES)
     end
