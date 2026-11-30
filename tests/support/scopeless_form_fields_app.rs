@@ -17,6 +17,7 @@ pub fn app() -> emit_and_run::Overlay {
 <% what = params[:what].to_s == "comments" ? :comments : :stories %>
 <%= form_with url: '/search', method: :get, class: "search-form" do |f| %>
 <%= f.text_field "q", { aria: { label: "Search query" }, value: q, size: 40, autocapitalize: :off, type: "search" }.merge(q.present? ? {} : { :autofocus => "autofocus" }) %>
+<%= f.text_field "t", {}.merge(q.present? ? {placeholder: "first"} : {}).merge(what == :comments ? {} : {placeholder: "last"}) %>
 <%= f.radio_button "what", "stories", checked: what == :stories %>
 <%= f.radio_button "what", "comments", checked: what == :comments %>
 <% end %>
@@ -33,9 +34,11 @@ class ScopelessFormsControllerTest < ActionDispatch::IntegrationTest
     assert_includes response.body, %(<input aria-label="Search query" value="hello" size="40" autocapitalize="off" type="search" name="q" id="q" />)
     assert_includes response.body, %(<input type="radio" value="stories" name="what" id="what_stories" />)
     assert_includes response.body, %(<input type="radio" value="comments" checked="checked" name="what" id="what_comments" />)
+    assert_includes response.body, %(<input placeholder="first" type="text" name="t" id="t" />)
     get articles_url
     assert_includes response.body, %(<input aria-label="Search query" value="" size="40" autocapitalize="off" type="search" autofocus="autofocus" name="q" id="q" />)
     assert_includes response.body, %(<input type="radio" value="stories" checked="checked" name="what" id="what_stories" />)
+    assert_includes response.body, %(<input placeholder="last" type="text" name="t" id="t" />)
   end
 end
 "#,

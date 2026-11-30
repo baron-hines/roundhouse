@@ -42,23 +42,23 @@ pub(super) fn emit_form_builder_inline(
     args: &[Expr],
     ctx: &ViewCtx,
 ) -> Vec<Expr> {
-    let (positional, opts) = split_args(args);
-    // A `merge`d branch's condition is a template condition, grounded as an `if`'s is (`q.present?`).
-    let opts: Vec<(Expr, Expr)> = opts
-        .into_iter()
-        .map(|(k, v)| match &*v.node {
-            ExprNode::If { cond, then_branch, else_branch } if v.span.is_synthetic() => {
-                let cond = super::predicates::rewrite_predicates(
-                    &super::walker::rewrite_helpers_in_expr(cond, ctx),
-                    &ctx.nullable_locals,
-                    &ctx.reference_reads,
-                    &ctx.nilable_scalar_reads,
-                );
-                (k, Expr::new(v.span, ExprNode::If { cond, then_branch: then_branch.clone(), else_branch: else_branch.clone() }))
-            }
-            _ => (k, v),
-        })
-        .collect();
+    // Only where every option is an attribute: `select`'s `multiple:` / `include_blank:` take a literal `true`, so a
+    // merged conditional one would be dropped silently there.
+    let flatten = matches!(
+        kind,
+        FormBuilderMethod::TextField
+            | FormBuilderMethod::TextArea
+            | FormBuilderMethod::PasswordField
+            | FormBuilderMethod::HiddenField
+            | FormBuilderMethod::EmailField
+            | FormBuilderMethod::UrlField
+            | FormBuilderMethod::NumberField
+            | FormBuilderMethod::RangeField
+            | FormBuilderMethod::SearchField
+            | FormBuilderMethod::TelephoneField
+    );
+    let (positional, opts) = split_args(args, flatten);
+    let opts: Vec<(Expr, Expr)> = opts.into_iter().map(|(k, v)| (k, ground_merged(v, ctx))).collect();
     let out = match kind {
         FormBuilderMethod::Label => emit_label(
             positional.first().copied(),
@@ -948,7 +948,7 @@ fn str_or_sym_lit(e: &Expr) -> Option<String> {
 /// story-form "Fetch Title" button). Blockless form only; no corpus
 /// site passes a block.
 pub(super) fn emit_button_tag(args: &[Expr], ctx: &ViewCtx) -> Vec<Expr> {
-    let (positional, opts) = split_args(args);
+    let (positional, opts) = split_args(args, false);
     emit_button(positional.first().copied(), opts.as_slice(), ctx)
 }
 
@@ -985,7 +985,7 @@ pub(super) fn emit_button_tag_block(
     if !extra_params.is_empty() {
         return None;
     }
-    let (_positional, opts) = split_args(args);
+    let (_positional, opts) = split_args(args, false);
     let mut out =
         vec![accumulator_append_call(string_interp(button_open_parts(opts.as_slice())), ctx)];
     let inner = ctx.with_locals(params.iter().map(|p| p.as_str().to_string()));
@@ -1003,7 +1003,7 @@ pub(super) fn emit_button_tag_block(
 /// (messages' delete_all). The third positional is the checked
 /// EXPRESSION (`@filtered_tags.include?(tag.id)`) — a plain ternary.
 pub(super) fn emit_check_box_tag(args: &[Expr], ctx: &ViewCtx) -> Vec<Expr> {
-    let (positional, opts) = split_args(args);
+    let (positional, opts) = split_args(args, false);
     let Some(name) = positional.first() else {
         return vec![accumulator_append_call(lit_str(String::new()), ctx)];
     };
@@ -1099,7 +1099,7 @@ pub(super) fn emit_label_tag(
     block: Option<&Expr>,
     ctx: &ViewCtx,
 ) -> Option<Vec<Expr>> {
-    let (positional, opts) = split_args(args);
+    let (positional, opts) = split_args(args, false);
     let name = positional.first()?;
     let name_lit = match &*name.node {
         ExprNode::Lit { value: Literal::Str { value } } => Some(value.clone()),
@@ -1236,7 +1236,7 @@ pub(super) fn emit_form_builder_block_inline(
     if !extra_params.is_empty() {
         return None;
     }
-    let (positional, opts) = split_args(args);
+    let (positional, opts) = split_args(args, false);
     match kind {
         FormBuilderMethod::Button => {
             let mut out =
@@ -1837,7 +1837,7 @@ fn emit_hidden_field(
 /// the caller can pass them around without cloning. The trailing
 /// Hash, if present, is consumed for opts; everything before it is
 /// positional.
-fn split_args(args: &[Expr]) -> (Vec<&Expr>, Vec<(Expr, Expr)>) {
+fn split_args(args: &[Expr], flatten: bool) -> (Vec<&Expr>, Vec<(Expr, Expr)>) {
     let mut positional: Vec<&Expr> = Vec::new();
     let mut opts: Vec<(Expr, Expr)> = Vec::new();
     for a in args {
@@ -1847,13 +1847,31 @@ fn split_args(args: &[Expr]) -> (Vec<&Expr>, Vec<(Expr, Expr)>) {
                     opts.push((k.clone(), v.clone()));
                 }
             }
-            _ => match merged_opts(a) {
+            _ => match merged_opts(a).filter(|_| flatten) {
                 Some(entries) => opts.extend(entries),
                 None => positional.push(a),
             },
         }
     }
     (positional, opts)
+}
+
+/// A `merge`d branch's condition, at every depth a chained merge nests it, is a template condition, grounded as an
+/// `if`'s is (`q.present?`).
+fn ground_merged(v: Expr, ctx: &ViewCtx) -> Expr {
+    let ExprNode::If { cond, then_branch, else_branch } = &*v.node else { return v };
+    if !v.span.is_synthetic() {
+        return v;
+    }
+    let cond = super::predicates::rewrite_predicates(
+        &super::walker::rewrite_helpers_in_expr(cond, ctx),
+        &ctx.nullable_locals,
+        &ctx.reference_reads,
+        &ctx.nilable_scalar_reads,
+    );
+    let then_branch = ground_merged(then_branch.clone(), ctx);
+    let else_branch = ground_merged(else_branch.clone(), ctx);
+    Expr::new(v.span, ExprNode::If { cond, then_branch, else_branch })
 }
 
 /// `{ size: 40 }.merge(q.present? ? {} : { autofocus: "autofocus" })` (lobsters' search field) as one entry per key:
@@ -2602,7 +2620,7 @@ fn rich_text_markup_read(binding: &FormBuilderBinding, field: Symbol) -> Expr {
 /// runtime refuses. Args split like a builder call: first non-Hash
 /// positional = label, first Hash = opts.
 pub(super) fn emit_submit_tag(args: &[Expr], ctx: &ViewCtx) -> Vec<Expr> {
-    let (positional, opts) = split_args(args);
+    let (positional, opts) = split_args(args, false);
     let label_expr = positional
         .first()
         .copied()
