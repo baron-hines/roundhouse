@@ -401,15 +401,16 @@ fn rebinds(expr: &Expr, name: &str) -> bool {
 
 /// `next v` → `next [key, v]` in the block's own body, outside any block or
 /// loop nested in it: the body now runs inside `to_h`'s block, which takes a
-/// pair. A bare `next` yields `[key, nil]`.
+/// pair. A bare `next` yields `[key, nil]`. A `next` inside `v` is rewritten too.
 fn next_as_pair(e: &mut Expr, key: &Expr) {
     let span = e.span;
     match &mut *e.node {
         ExprNode::Lambda { .. } | ExprNode::While { .. } => return,
         ExprNode::Next { value } => {
-            let v = value
+            let mut v = value
                 .take()
                 .unwrap_or_else(|| Expr::new(span, ExprNode::Lit { value: crate::expr::Literal::Nil }));
+            next_as_pair(&mut v, key);
             *value = Some(Expr::new(span, ExprNode::Array { elements: vec![key.clone(), v], style: Default::default() }));
             return;
         }
@@ -1087,6 +1088,26 @@ mod tests {
         let ExprNode::Next { value: Some(v) } = &*statements[1].node else { panic!("next") };
         let ExprNode::Array { elements: next_pair, .. } = &*v.node else { panic!("next pair") };
         assert!(saved(&next_pair[0]));
+    }
+
+    #[test]
+    fn index_with_rewrites_a_next_inside_a_next_value() {
+        let next = |value: Expr| Expr::new(Span::synthetic(), ExprNode::Next { value: Some(value) });
+        let value = Expr::new(Span::synthetic(), ExprNode::Seq { exprs: vec![next(int(1)), int(2)] });
+        let body = Expr::new(Span::synthetic(), ExprNode::Seq { exprs: vec![next(value), int(0)] });
+        let (_, body) = lowered_block(&["n"], body);
+        let pair_of = |e: &Expr| -> Vec<Expr> {
+            let ExprNode::Next { value: Some(v) } = &*e.node else { panic!("next") };
+            let ExprNode::Array { elements, .. } = &*v.node else { panic!("pair") };
+            assert!(matches!(&*elements[0].node, ExprNode::Var { name, .. } if name.as_str() == "n"));
+            elements.clone()
+        };
+        let ExprNode::Array { elements, .. } = &*body.node else { panic!("pair") };
+        let ExprNode::Seq { exprs } = &*elements[1].node else { panic!("body") };
+        let outer = pair_of(&exprs[0]);
+        let ExprNode::Seq { exprs: value } = &*outer[1].node else { panic!("value") };
+        let inner = pair_of(&value[0]);
+        assert!(matches!(&*inner[1].node, ExprNode::Lit { value: crate::expr::Literal::Int { value: 1 } }));
     }
 
     #[test]

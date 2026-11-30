@@ -48,6 +48,13 @@ pub fn overlay() -> super::emit_and_run::Overlay {
     end
   end
 
+  def self.next_in_a_next
+    [1, 2].index_with do |n|
+      next(begin; next :inner if n == 1; :outer; end) if n > 0
+      :none
+    end
+  end
+
   def self.counts
     %w[x yy].index_with { |n| n.length * 10 }
   end
@@ -112,6 +119,7 @@ raise "block: #{Article.counts.inspect}" unless Article.counts == { "x" => 10, "
 raise "next in the block: #{Article.skipped.inspect}" unless Article.skipped == { 1 => nil, 2 => :two, 3 => :three }
 raise "next in a block without a parameter: #{Article.skipped_without_a_parameter.inspect}" unless Article.skipped_without_a_parameter == { "a" => nil, "b" => :two, "c" => :three }
 raise "a block that assigns its parameter: #{Article.reassigned_parameter.inspect}" unless Article.reassigned_parameter == { 1 => :small, 2 => :big }
+raise "next inside the value of a next: #{Article.next_in_a_next.inspect}" unless Article.next_in_a_next == { 1 => :inner, 2 => :outer }
 raise "value: #{Article.zeroes.inspect}" unless Article.zeroes == { "p" => 0 }
 raise "empty: #{Article.empty_zeroes.inspect}" unless Article.empty_zeroes == {}
 raise "block without a parameter: #{Article.unset_rules.inspect}" unless Article.unset_rules.to_a == [["identity", nil], ["clean", nil]]
