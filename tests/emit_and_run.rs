@@ -83,6 +83,10 @@ mod form_builder_fields;
 #[path = "emit_and_run/time_zone_tzinfo.rs"]
 mod time_zone_tzinfo;
 
+#[path = "support/singleton_url_options_app.rs"]
+mod singleton_url_options_app;
+#[path = "emit_and_run/singleton_url_options.rs"]
+mod singleton_url_options;
 #[path = "emit_and_run/current_page.rs"]
 mod current_page;
 #[path = "emit_and_run/strict_json_render_escape.rs"]
