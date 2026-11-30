@@ -301,7 +301,7 @@ fn keep_initializer_defined(
         // A carried after_initialize body runs at boot, so what it names is live.
         callback_constants.contains(name) || sources.iter().any(|f| {
             let rel = f.path.strip_prefix(root).unwrap_or(&f.path).trim_start_matches('/');
-            if !(rel.starts_with("app/") || rel.starts_with("lib/") || rel == "config/puma.rb") {
+            if !(rel.starts_with("app/") || rel.starts_with("lib/") || rel == "config/puma.rb" || rel == "config/sitemap.rb") {
                 return false;
             }
             // In Ruby, a comment or a string naming it is not a reference.

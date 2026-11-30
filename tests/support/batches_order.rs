@@ -32,7 +32,19 @@ rel.to_a.first.score = 99
 a = []
 rel.find_each { |s| a << [s.id, s.score] }
 got << a
-raise "got: #{got.inspect}" unless got.inspect == "[[1, 2, 3], [3, 2, 1], [1, 2], [[1], [3]], [[1, 2], [3]], [], [[2, 1], [3, 99]]]"
+a = []
+Story.find_each(order: :desc) { |s| a << s.id }
+got << a
+a = []
+Story.find_in_batches(batch_size: 2) { |b| a << b.map(&:id) }
+got << a
+begin
+  Story.all.find_each(order: :descending) { |s| s }
+  got << "no raise"
+rescue ArgumentError => e
+  got << e.message
+end
+raise "got: #{got.inspect}" unless got.inspect == "[[1, 2, 3], [3, 2, 1], [1, 2], [[1], [3]], [[1, 2], [3]], [], [[2, 1], [3, 99]], [3, 2, 1], [[1, 2], [3]], \":order must be :asc or :desc or an array consisting of :asc or :desc, got :descending\"]"
 puts "batches passed"
 "#;
 

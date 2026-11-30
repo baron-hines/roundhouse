@@ -20,7 +20,7 @@ pub const SCHEMA: &str = r#"ActiveRecord::Schema[8.1].define(version: 1) do
 end
 "#;
 
-pub const SITEMAP: &str = r#"SitemapGenerator::Sitemap.default_host = "https://example.test"
+pub const SITEMAP: &str = r#"SitemapGenerator::Sitemap.default_host = SiteSettings.sitemap_host
 SitemapGenerator::Sitemap.search_engines = {}
 
 check_daily = Time.utc(2020, 6, 1)
@@ -65,6 +65,7 @@ pub fn app() -> emit_and_run::Overlay {
         .write("app/controllers/stories_controller.rb", "class StoriesController < ApplicationController\n  def recent\n    head :ok\n  end\n\n  def show\n    head :ok\n  end\nend\n")
         .write("config/routes.rb", "Rails.application.routes.draw do\n  get \"/recent\" => \"stories#recent\", :as => \"recent\"\n  get \"/s/:id\" => \"stories#show\", :as => \"story\"\nend\n")
         .write("config/sitemap.rb", SITEMAP)
+        .write("config/initializers/site_settings.rb", "module SiteSettings\n  def self.sitemap_host\n    \"https://example.test\"\n  end\nend\n")
 }
 
 pub fn script() -> String {

@@ -420,7 +420,7 @@ pub const GEM_CATALOG: &[GemClass] = &[
         name: "SitemapGenerator::Sitemap",
         class_methods: &[
             ("create", GemTy::Instance("SitemapGenerator::LinkSet")),
-            ("add", GemTy::Instance("SitemapGenerator::LinkSet")),
+            ("add", GemTy::Int),
             ("default_host=", GemTy::Untyped),
             ("sitemaps_host=", GemTy::Untyped),
             ("public_path=", GemTy::Untyped),
@@ -443,7 +443,7 @@ pub const GEM_CATALOG: &[GemClass] = &[
         name: "SitemapGenerator::LinkSet",
         class_methods: &[],
         instance_methods: &[
-            ("add", GemTy::Instance("SitemapGenerator::LinkSet")),
+            ("add", GemTy::Int),
             ("default_host", GemTy::Str),
             ("sitemap_index_url", GemTy::Str),
             ("link_count", GemTy::Int),
@@ -452,7 +452,7 @@ pub const GEM_CATALOG: &[GemClass] = &[
     GemClass {
         name: "SitemapGenerator::Interpreter",
         class_methods: &[],
-        instance_methods: &[("add", GemTy::Instance("SitemapGenerator::LinkSet")), ("sitemap", GemTy::Instance("SitemapGenerator::LinkSet"))],
+        instance_methods: &[("add", GemTy::Int), ("sitemap", GemTy::Instance("SitemapGenerator::LinkSet"))],
     },
     GemClass {
         name: "SitemapGenerator::SitemapError",

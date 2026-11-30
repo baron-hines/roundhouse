@@ -2315,6 +2315,7 @@ module ActiveRecord
     # nested `{ |x| yield x }` left `x` as TyVar under Bar A.
     def find_each(order: :asc)
       return self unless block_given?
+      ensure_batch_order!(order)
       records = batch_records(order)
       i = 0
       n = records.length
@@ -2329,6 +2330,7 @@ module ActiveRecord
     # rows in primary-key order, as `find_each` walks them. Campfire's
     # unread fanout / push paths call this on memberships.
     def find_in_batches(batch_size: 1000, order: :asc)
+      ensure_batch_order!(order)
       # (Rails' `LIMIT 0` reads no batch, and SQLite's `LIMIT -1` all of them in one)
       return self if batch_size == 0
       records = batch_records(order)
@@ -2352,6 +2354,12 @@ module ActiveRecord
     # ignores it), within the scope's limit.
     # The rows Rails' batches walk: by primary key, whatever order the scope gave (it logs that it ignores it), within
     # the scope's limit; a loaded relation's own records, sorted so, with what was changed on them.
+    # (an Array of directions, one per cursor column, is not taken: the cursor here is the primary key alone)
+    def ensure_batch_order!(order)
+      return if order == :asc || order == :desc
+      raise ArgumentError, ":order must be :asc or :desc or an array consisting of :asc or :desc, got #{order.inspect}"
+    end
+
     def batch_records(order)
       # (the query's term quotes the key, as `order(id: :asc)` does: a key named after an SQL keyword reads bare as syntax)
       term = @model.primary_key.to_s + (order == :desc ? " DESC" : " ASC")
