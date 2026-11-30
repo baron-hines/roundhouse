@@ -4436,6 +4436,15 @@ pub(crate) fn apply_helper_lowering(lcs: &mut [LibraryClass], app: &App) {
     let helper_modules: BTreeSet<ClassId> =
         app.helper_method_index.values().cloned().collect();
     PLAIN_HELPERS.with(|p| *p.borrow_mut() = plain_text_helpers(&app.library_classes, &helper_modules, &app.html_safe_method_owners));
+    ELEMENT_HELPERS.with(|p| *p.borrow_mut() = element_helpers(&app.library_classes, &helper_modules, &app.html_safe_method_owners));
+    HELPER_METHODS.with(|p| {
+        *p.borrow_mut() = app
+            .library_classes
+            .iter()
+            .filter(|lc| helper_modules.contains(&lc.name))
+            .map(|lc| (lc.name.0.as_str().to_string(), lc.methods.iter().map(|m| m.name.as_str().to_string()).collect()))
+            .collect()
+    });
     // Generated route-helper names (`active_path`, `story_path`, …) —
     // bare calls to these in layout/helper bodies resolve to the
     // generated `RouteHelpers` module. (The view walker rewrites route
@@ -4490,6 +4499,7 @@ pub(crate) fn apply_helper_lowering(lcs: &mut [LibraryClass], app: &App) {
         // methods; the class-side clone for the marked helpers comes
         // from the controller lowering itself).
         let is_helper_module = helper_modules.contains(&lc.name) && !controller_names.contains(&lc.name);
+        CURRENT_HELPER.with(|c| *c.borrow_mut() = is_helper_module.then(|| lc.name.0.as_str().to_string()));
         // Helper and view module functions have no controller context —
         // a bare `request` read there resolves to the per-dispatch
         // `ActionController::Current.request` (controllers keep their
@@ -5257,6 +5267,11 @@ thread_local! {
     /// What each app helper `(module, method)` returns, when the walk can
     /// read it (`plain_text_helpers`), set per `apply_helper_lowering` run.
     static PLAIN_HELPERS: std::cell::RefCell<HashMap<(String, String), HelperReturn>> = Default::default();
+    /// The app helpers `(module, method)` whose every return is an element (`element_helpers`).
+    static ELEMENT_HELPERS: std::cell::RefCell<std::collections::HashSet<(String, String)>> = Default::default();
+    /// Each helper module's own methods, and the module whose method body is being rewritten.
+    static HELPER_METHODS: std::cell::RefCell<HashMap<String, std::collections::HashSet<String>>> = Default::default();
+    static CURRENT_HELPER: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
 /// A helper's return as a template sees it.
@@ -5267,6 +5282,88 @@ enum HelperReturn {
     /// Plain text or one of these positional arguments as given: safe
     /// exactly when each such argument is.
     Args(Vec<usize>),
+}
+
+/// The app helper methods whose every return is an element: a framework tag helper's, another such helper's, or one
+/// whose `.html_safe` was erased. Unlike `plain_text_helpers`' safe default, an unread return (`article.title`) keeps
+/// the method out: a `link_to` label or `content_tag` content is unescaped only on this evidence.
+fn element_helpers(
+    lcs: &[LibraryClass],
+    helper_modules: &BTreeSet<ClassId>,
+    html_safe: &BTreeSet<(String, String)>,
+) -> std::collections::HashSet<(String, String)> {
+    fn tails<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
+        match &*e.node {
+            ExprNode::Seq { exprs } => match exprs.last() {
+                Some(last) => tails(last, out),
+                None => out.push(e),
+            },
+            ExprNode::If { then_branch, else_branch, .. } => {
+                tails(then_branch, out);
+                tails(else_branch, out);
+            }
+            ExprNode::Case { arms, .. } => {
+                for arm in arms {
+                    tails(&arm.body, out);
+                }
+                out.push(e);
+            }
+            ExprNode::Return { value } => tails(value, out),
+            _ => out.push(e),
+        }
+    }
+    fn returns<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
+        e.node.for_each_child(&mut |c| returns(c, out));
+        if let ExprNode::Return { value } = &*e.node {
+            tails(value, out);
+        }
+    }
+    let methods: Vec<(String, &crate::dialect::MethodDef)> = lcs
+        .iter()
+        .filter(|lc| helper_modules.contains(&lc.name))
+        .flat_map(|lc| lc.methods.iter().map(move |m| (lc.name.0.as_str().to_string(), m)))
+        .collect();
+    let defines = |module: &str, name: &str| methods.iter().any(|(md, m)| md == module && m.name.as_str() == name);
+    let mut found: std::collections::HashSet<(String, String)> = html_safe.iter().cloned().collect();
+    loop {
+        let before = found.len();
+        for (module, m) in &methods {
+            let key = (module.clone(), m.name.as_str().to_string());
+            if found.contains(&key) {
+                continue;
+            }
+            let mut out = Vec::new();
+            tails(&m.body, &mut out);
+            returns(&m.body, &mut out);
+            let element = |e: &Expr| match &*strip_to_s(e).node {
+                ExprNode::Send { recv: None, method, .. } => {
+                    if defines(module, method.as_str()) {
+                        found.contains(&(module.clone(), method.as_str().to_string()))
+                    } else {
+                        is_view_helper_element(method.as_str())
+                    }
+                }
+                ExprNode::Send { recv: Some(r), method, .. } => match &*r.node {
+                    ExprNode::Const { path } => {
+                        let joined = path.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("::");
+                        if joined.ends_with("ViewHelpers") {
+                            is_view_helper_element(method.as_str())
+                        } else {
+                            found.contains(&(joined, method.as_str().to_string()))
+                        }
+                    }
+                    _ => false,
+                },
+                _ => false,
+            };
+            if !out.is_empty() && out.iter().all(|e| element(e)) {
+                found.insert(key);
+            }
+        }
+        if found.len() == before {
+            return found;
+        }
+    }
 }
 
 /// The app helper methods whose every return is plain text — a String
@@ -5394,9 +5491,30 @@ fn is_html_safe_call(e: &Expr, index: &HashMap<Symbol, ClassId>) -> bool {
     let joined =
         path.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("::");
     if joined.ends_with("ViewHelpers") {
-        return matches!(
-            method.as_str(),
-            "raw" | "link_to" | "link_to_if" | "link_to_raw" | "button_to" | "mail_to" | "image_tag" | "content_tag"
+        return is_view_helper_element(method.as_str());
+    }
+    // Not every app helper: one whose every return is plain text is a String Rails escapes.
+    if !index.values().any(|cid| cid.0.as_str() == joined) {
+        return false;
+    }
+    match PLAIN_HELPERS.with(|p| p.borrow().get(&(joined.clone(), method.as_str().to_string())).cloned()) {
+        None => true,
+        Some(HelperReturn::Plain) => false,
+        Some(HelperReturn::Args(idxs)) => idxs.iter().all(|&i| {
+            args.get(i).is_some_and(|a| {
+                let a = strip_to_s(a);
+                // An interpolation may be a tag helper the walker inlined (`link_to` → `"<a href=…>"`).
+                matches!(&*a.node, ExprNode::StringInterp { .. }) || is_html_safe_call(a, index)
+            })
+        }),
+    }
+}
+
+/// The framework helpers that answer an element (a safe buffer), not text.
+fn is_view_helper_element(method: &str) -> bool {
+    matches!(
+        method,
+            "raw" | "link_to" | "link_to_if" | "link_to_raw" | "content_tag_html" | "button_to" | "mail_to" | "image_tag" | "content_tag"
                 | "javascript_include_tag" | "label_tag" | "submit_tag" | "form_tag" | "form_with"
                 // The rest of FormTagHelper — the BUILDER-LESS field
                 // tags, which return an element exactly the way
@@ -5434,50 +5552,44 @@ fn is_html_safe_call(e: &Expr, index: &HashMap<Symbol, ClassId>) -> bool {
                 | "options_from_collection_for_select"
                 | "grouped_options_for_select"
                 | "time_zone_options_for_select"
-        );
-    }
-    // Not every app helper: one whose every return is plain text is a String Rails escapes.
-    if !index.values().any(|cid| cid.0.as_str() == joined) {
-        return false;
-    }
-    match PLAIN_HELPERS.with(|p| p.borrow().get(&(joined.clone(), method.as_str().to_string())).cloned()) {
-        None => true,
-        Some(HelperReturn::Plain) => false,
-        Some(HelperReturn::Args(idxs)) => idxs.iter().all(|&i| {
-            args.get(i).is_some_and(|a| {
-                let a = strip_to_s(a);
-                // An interpolation may be a tag helper the walker inlined (`link_to` → `"<a href=…>"`).
-                matches!(&*a.node, ExprNode::StringInterp { .. }) || is_html_safe_call(a, index)
-            })
-        }),
-    }
+    )
 }
 
-/// A `link_to` label or `content_tag` content Rails holds as a safe buffer: an html_safe call
-/// ([`is_html_safe_call`]), or a bare call an app helper module answers (a helper calling its sibling).
+/// A `link_to` label or `content_tag` content Rails holds as a safe buffer: a framework element, or an app helper
+/// known to answer one (`element_helpers`), or one handing back an argument that is (`HelperReturn::Args`). A bare call
+/// is the enclosing helper module's own method when it defines one, as Ruby dispatches it, else the indexed helper's.
 fn is_html_safe_text(e: &Expr, index: &HashMap<Symbol, ClassId>) -> bool {
     let e = strip_to_s(e);
-    if is_html_safe_call(e, index) {
+    let ExprNode::Send { recv, method, args, .. } = &*e.node else {
+        return false;
+    };
+    let module = match recv.as_ref().map(|r| &*r.node) {
+        Some(ExprNode::Const { path }) => {
+            let joined = path.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("::");
+            if joined.ends_with("ViewHelpers") {
+                return is_view_helper_element(method.as_str());
+            }
+            joined
+        }
+        None => {
+            let own = CURRENT_HELPER.with(|c| c.borrow().clone()).filter(|current| {
+                HELPER_METHODS.with(|h| h.borrow().get(current).is_some_and(|ms| ms.contains(method.as_str())))
+            });
+            match own.or_else(|| index.get(method).map(|m| m.0.as_str().to_string())) {
+                Some(module) => module,
+                None => return false,
+            }
+        }
+        _ => return false,
+    };
+    let key = (module, method.as_str().to_string());
+    if ELEMENT_HELPERS.with(|h| h.borrow().contains(&key)) {
         return true;
     }
-    let ExprNode::Send { recv: None, method, args, block, parenthesized } = &*e.node else {
-        return false;
-    };
-    let Some(module) = index.get(method) else {
-        return false;
-    };
-    let path = module.0.as_str().split("::").map(Symbol::from).collect();
-    let qualified = Expr::new(
-        e.span,
-        ExprNode::Send {
-            recv: Some(Expr::new(e.span, ExprNode::Const { path })),
-            method: method.clone(),
-            args: args.clone(),
-            block: block.clone(),
-            parenthesized: *parenthesized,
-        },
-    );
-    is_html_safe_call(&qualified, index)
+    match PLAIN_HELPERS.with(|p| p.borrow().get(&key).cloned()) {
+        Some(HelperReturn::Args(idxs)) => idxs.iter().all(|&i| args.get(i).is_some_and(|a| is_html_safe_text(a, index))),
+        _ => false,
+    }
 }
 
 /// `<Const ending in Base>.helpers` — the Rails idiom
@@ -6275,7 +6387,7 @@ fn rewrite_helper_calls(
             if method.as_str() == "html_escape"
                 && args.len() == 1
                 && is_view_helpers_const(r)
-                && is_html_safe_text(&args[0], index) =>
+                && (is_html_safe_call(strip_to_s(&args[0]), index) || is_html_safe_text(&args[0], index)) =>
         {
             Some(args[0].clone())
         }
