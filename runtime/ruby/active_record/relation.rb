@@ -2501,6 +2501,9 @@ module ActiveRecord
     end
 
     def first
+      # (a loaded relation answers its own first record, as Rails' `find_nth_with_limit` does: a query would drop its edits)
+      loaded = @records
+      return row_at(loaded, 0) unless loaded.nil?
       prior = @limit
       @limit = 1
       rows = to_a

@@ -83,8 +83,14 @@ mod form_builder_fields;
 #[path = "emit_and_run/time_zone_tzinfo.rs"]
 mod time_zone_tzinfo;
 
-#[path = "emit_and_run/spin_test_missing_file.rs"]
-mod spin_test_missing_file;
+#[path = "support/singleton_url_options_app.rs"]
+mod singleton_url_options_app;
+#[path = "emit_and_run/singleton_url_options.rs"]
+mod singleton_url_options;
+#[path = "support/layout_controller_name_app.rs"]
+mod layout_controller_name_app;
+#[path = "emit_and_run/layout_controller_name.rs"]
+mod layout_controller_name;
 #[path = "emit_and_run/current_page.rs"]
 mod current_page;
 #[path = "emit_and_run/strict_json_render_escape.rs"]
@@ -21205,8 +21211,12 @@ mod jbuilder_dynamic_partial_test;
 mod nil_operand;
 #[path = "emit_and_run/descendant_ivar.rs"]
 mod descendant_ivar;
+#[path = "emit_and_run/spin_test_missing_file.rs"]
+mod spin_test_missing_file;
 #[path = "emit_and_run/initializer_top_level_def.rs"]
 mod initializer_top_level_def;
+#[path = "emit_and_run/initializer_nested_class.rs"]
+mod initializer_nested_class;
 #[path = "emit_and_run/unknown_gem_namespace.rs"]
 mod unknown_gem_namespace;
 #[path = "emit_and_run/record_rebinding.rs"]
@@ -23391,6 +23401,10 @@ mod erb_util_json_escape_runs;
 mod sitemap_generator_contract;
 #[path = "emit_and_run/sitemap_generator.rs"]
 mod sitemap_generator;
+#[path = "support/loaded_first.rs"]
+mod loaded_first_contract;
+#[path = "emit_and_run/loaded_first.rs"]
+mod loaded_first;
 #[path = "support/batches_order.rs"]
 mod batches_order_contract;
 #[path = "emit_and_run/batches_order.rs"]
