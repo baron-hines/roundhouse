@@ -1440,16 +1440,17 @@ fn answer_file(
             });
         // Not a top-level declaration for `A::B`: Ruby 2.5+ looks `B` up in `A` and its ancestors short of Object, and
         // raises NameError rather than answer `::B` (Rubydex v0.4.2 searches Object too, so `Net::HTTP::Post` became `::Post`).
+        // Not the char before a byte index: a qualifier may hold any identifier character (`Café::Note`).
         let qualifier = source.text.get(..key as usize).and_then(|before| before.strip_suffix("::")).map(|before| {
-            let start = before.rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).map_or(0, |i| i + 1);
+            let start = before.char_indices().rev().take_while(|(_, c)| c.is_alphanumeric() || *c == '_').last().map_or(before.len(), |(i, _)| i);
             &before[start..]
         });
-        let top_level = |resolved: &ResolvedConstant| match resolved {
-            ResolvedConstant::Namespace { class, .. } => !class.0.as_str().contains("::"),
-            ResolvedConstant::Value { name, .. } => !name.0.as_str().contains("::"),
-        };
-        let target = target.filter(|resolved| {
-            !(qualifier.is_some_and(|q| !q.is_empty() && q != "Object") && top_level(resolved))
+        // Not the answer after alias normalization: `Comment::Mirror = Post` binds a scoped name to a top-level class.
+        let looked_up_top_level = graph.name_id_to_declaration_id(*reference.name_id())
+            .and_then(|id| graph.declarations().get(id))
+            .is_some_and(|declaration| !declaration.name().contains("::"));
+        let target = target.filter(|_| {
+            !(qualifier.is_some_and(|q| !q.is_empty() && q != "Object") && looked_up_top_level)
         });
         match answers.references.entry(key) {
             Entry::Vacant(slot) => {
@@ -1619,24 +1620,28 @@ mod tests {
     use super::*;
 
     /// `A::B` names `A`'s own `B` (or an ancestor's short of Object), as Ruby 2.5+ looks it up: a top-level `B` alone
-    /// answers NameError there. `::B`, `Object::B` and a bare `B` still name the top-level one.
+    /// answers NameError there. `::B`, `Object::B`, a bare `B` and a scoped alias of it (`A::M = B`) still name it.
     #[test]
     fn a_scoped_reference_does_not_reach_a_top_level_constant() {
-        let sources = vec![SourceFile {
-            path: "app/models/probe.rb".into(),
-            text: "\
+        let sources = vec![
+            SourceFile {
+                path: "app/models/probe.rb".into(),
+                text: "\
 class Post; end
 class Comment
   class Note; end
 end
 class Reply < Comment; end
+module Café; end
 class Probe
   def run
-    [Comment::Post, ::Post, Object::Post, Post, Comment::Note, Reply::Note]
+    [Comment::Post, ::Post, Object::Post, Post, Comment::Note, Reply::Note, Café::Post, Comment::Mirror]
   end
 end
 ".into(),
-        }];
+            },
+            SourceFile { path: "app/models/mirror.rb".into(), text: "Comment::Mirror = Post\n".into() },
+        ];
         let resolver = ConstResolver::from_app_sources(&sources);
         let text = &sources[0].text;
         // The reference sits where its final name starts, inside a needle that occurs once.
@@ -1655,6 +1660,8 @@ end
         assert_eq!(at(", Post,", "Post"), post);
         assert_eq!(at("Comment::Note", "Note"), Some("Comment::Note".to_string()));
         assert_eq!(at("Reply::Note", "Note"), Some("Comment::Note".to_string()));
+        assert_eq!(at("Café::Post", "Post"), None);
+        assert_eq!(at("Comment::Mirror", "Mirror"), post);
     }
 
     #[test]
