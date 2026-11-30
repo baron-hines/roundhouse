@@ -301,7 +301,7 @@ fn keep_initializer_defined(
         // A carried after_initialize body runs at boot, so what it names is live.
         callback_constants.contains(name) || sources.iter().any(|f| {
             let rel = f.path.strip_prefix(root).unwrap_or(&f.path).trim_start_matches('/');
-            if !(rel.starts_with("app/") || rel.starts_with("lib/") || rel == "config/puma.rb") {
+            if !(rel.starts_with("app/") || rel.starts_with("lib/") || rel == "config/puma.rb" || rel == "config/sitemap.rb") {
                 return false;
             }
             // In Ruby, a comment or a string naming it is not a reference.
@@ -1263,7 +1263,6 @@ fn ingest_rails_app<V: Vfs + ?Sized>(vfs: &V, dir: &Path, auto_source_gems: &[St
     for (module, prefix) in isolated_prefixes {
         table_prefixes.entry(module).or_insert(prefix);
     }
-    let base_prefixes = super::model::inherited_table_prefixes(&class_prefixes, &base_pairs);
     // What runs at boot, before models load and routes are drawn: a
     // constant an initializer appends to, replaces or reassigns has that
     // value when a validation or a constraint reads it, not the input's.
@@ -1274,6 +1273,8 @@ fn ingest_rails_app<V: Vfs + ?Sized>(vfs: &V, dir: &Path, auto_source_gems: &[St
         }
     }
     enum_constants.finish();
+    model_bases.resolve_abstract_bases(&enum_constants, &mut base_pairs);
+    let base_prefixes = super::model::inherited_table_prefixes(&class_prefixes, &base_pairs);
     model_bases.close_over(&base_pairs);
     model_bases.close_over_tableless();
     for root in &roots {
@@ -3122,6 +3123,14 @@ end
         }
     }
 
+    // `config/sitemap.rb`, which sitemap_generator evaluates as text: compiled into its Interpreter.
+    let sitemap_path = dir.join(super::sitemap_config::CONFIG);
+    if app.gem_lock.as_ref().is_some_and(|l| l.has("sitemap_generator")) && vfs.exists(&sitemap_path) {
+        if let Some(source) = read_to_string_or_ledger(vfs, &sitemap_path)? {
+            super::sitemap_config::ingest(&mut app, &source, &sitemap_path.display().to_string());
+        }
+    }
+
     // `config/importmap.rb` — tiny DSL of `pin` + `pin_all_from`
     // calls. Evaluated at ingest time to build an explicit
     // name→path list; `pin_all_from` expands by walking the
@@ -3877,6 +3886,9 @@ end
     // including declarations contributed by either kind of Concern,
     // and reuses the prepared resolver rather than rebuilding it.
     super::concern_accessors::validate(&mut app, &concern_class_method_spans, &framework_shadow_scopes)?;
+    super::written_names::model_setting_receivers(
+        &mut app.models, &app.const_resolver.for_sources(&app.sources), &model_bases,
+    );
     // After every model and reopen: a model may declare its key anywhere.
     key_composite_tables(&mut app)?;
     // Model-to-database ownership reads every model, concern splice and
@@ -16551,14 +16563,23 @@ pub(super) fn splice_test_helpers(tm: &mut TestModule, helpers: &[LibraryClass])
     // body beats an included module).
     let mut pool: Vec<&crate::dialect::MethodDef> = Vec::new();
     for lc in helpers {
-        for m in &lc.methods {
+        for (i, m) in lc.methods.iter().enumerate() {
             if m.receiver != MethodReceiver::Instance {
+                continue;
+            }
+            // Not an earlier definition a later one in the same module body replaces, as Ruby's last `def` does.
+            if lc.methods[i + 1..].iter().any(|later| later.receiver == MethodReceiver::Instance && later.name == m.name) {
                 continue;
             }
             if tm.helpers.iter().any(|h| h.name == m.name) {
                 continue;
             }
             if tm.tests.iter().any(|t| t.name == m.name.as_str()) {
+                continue;
+            }
+            // Not every module's definition of a name: the one that answers first (`helpers` is in lookup order)
+            // is the method, so a call reached through another helper cannot take a later module's.
+            if pool.iter().any(|p| p.name == m.name) {
                 continue;
             }
             pool.push(m);
