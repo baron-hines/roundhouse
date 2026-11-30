@@ -13,16 +13,17 @@ fn an_initializer_modules_nested_class_is_kept_with_it() {
             "module SiteSettings\n  class Hosts < Support::Base\n    def self.primary\n      \"https://example.test\"\n    end\n  end\nend\n\nclass SiteSettings::Mirror\n  def self.host\n    \"https://mirror.test\"\n  end\nend\n",
         )
         .write("config/initializers/a_support.rb", "module Support\n  PREFIX = \"site\"\n\n  class Base\n    def self.prefix\n      PREFIX\n    end\n  end\nend\n")
+        .write("config/initializers/rooted.rb", "module ::RootedSettings\n  class Hosts\n    def self.primary\n      \"rooted\"\n    end\n  end\nend\n")
         .write("config/initializers/core_reopen.rb", "class String\n  class InitializerProbe\n    def self.call\n      Missing.call\n    end\n  end\nend\n")
         .write("config/initializers/unread.rb", "module UnreadSettings\n  class Hosts\n    def self.primary\n      Missing.call\n    end\n  end\nend\n")
         .edit(
             "app/models/article.rb",
             "class Article < ApplicationRecord\n",
-            "class Article < ApplicationRecord\n  def self.site_hosts\n    [SiteSettings::Hosts.primary, SiteSettings::Mirror.host, SiteSettings::Hosts.prefix, String.new(\"s\")]\n  end\n\n",
+            "class Article < ApplicationRecord\n  def self.site_hosts\n    [SiteSettings::Hosts.primary, SiteSettings::Mirror.host, SiteSettings::Hosts.prefix, String.new(\"s\"), RootedSettings::Hosts.primary]\n  end\n\n",
         )
         .run_ruby(
             r#"got = Article.site_hosts
-raise "got: #{got.inspect}" unless got == ["https://example.test", "https://mirror.test", "site", "s"]
+raise "got: #{got.inspect}" unless got == ["https://example.test", "https://mirror.test", "site", "s", "rooted"]
 puts "PASS"
 "#,
         )

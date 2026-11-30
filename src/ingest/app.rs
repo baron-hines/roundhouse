@@ -463,7 +463,8 @@ fn keep_initializer_defined(
     taken
 }
 
-/// The top-level modules and classes an initializer opens by a bare name (`module SiteSettings`), not through a path
+/// The top-level modules and classes an initializer opens by a bare or rooted name (`module SiteSettings`,
+/// `module ::SiteSettings`), not through a path
 /// (`module WebPush::PersistentRequest` opens `WebPush`'s, which something else defines).
 fn initializer_declared_roots(sources: &[crate::span::SourceFile], root: &str) -> crate::det::HashSet<String> {
     let mut out = crate::det::HashSet::default();
@@ -484,6 +485,10 @@ fn initializer_declared_roots(sources: &[crate::span::SourceFile], root: &str) -
             };
             if let Some(read) = path.as_constant_read_node() {
                 out.insert(super::util::constant_id_str(&read.name()).to_string());
+            } else if let Some(rooted) = path.as_constant_path_node().filter(|p| p.parent().is_none())
+                && let Some(name) = rooted.name()
+            {
+                out.insert(super::util::constant_id_str(&name).to_string());
             }
         }
     }
