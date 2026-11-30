@@ -83,6 +83,10 @@ mod form_builder_fields;
 #[path = "emit_and_run/time_zone_tzinfo.rs"]
 mod time_zone_tzinfo;
 
+#[path = "support/scopeless_form_fields_app.rs"]
+mod scopeless_form_fields_app;
+#[path = "emit_and_run/scopeless_form_fields.rs"]
+mod scopeless_form_fields;
 #[path = "emit_and_run/current_page.rs"]
 mod current_page;
 #[path = "emit_and_run/strict_json_render_escape.rs"]

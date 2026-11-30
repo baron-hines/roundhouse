@@ -365,11 +365,9 @@ fn emit_radio_button(
     });
     // Rails suffixes a radio's id with its VALUE (one input per choice,
     // ids must differ): `edit_user_user_prefers_color_scheme_dark`.
+    let name = if model_name.is_empty() { field_str.to_string() } else { format!("{model_name}[{field_str}]") };
     parts.push(InterpPart::Text {
-        value: format!(
-            " name=\"{model_name}[{field_str}]\" id=\"{}_",
-            super::field_id(&binding.id_prefix, model_name, field_str)
-        ),
+        value: format!(" name=\"{name}\" id=\"{}_", super::field_id(&binding.id_prefix, model_name, field_str)),
     });
     parts.push(InterpPart::Expr {
         expr: view_helpers_call("html_escape", vec![to_s(value.clone())]),
@@ -1833,10 +1831,67 @@ fn split_args(args: &[Expr]) -> (Vec<&Expr>, Vec<(Expr, Expr)>) {
                     opts.push((k.clone(), v.clone()));
                 }
             }
-            _ => positional.push(a),
+            _ => match merged_opts(a) {
+                Some(entries) => opts.extend(entries),
+                None => positional.push(a),
+            },
         }
     }
     (positional, opts)
+}
+
+/// `{ size: 40 }.merge(q.present? ? {} : { autofocus: "autofocus" })` (lobsters' search field) as one entry per key:
+/// a key the merged Hash sets on one branch only is that branch's value or the base's (nil when neither has it, which
+/// drops the attribute as Rails drops a nil option).
+fn merged_opts(e: &Expr) -> Option<Vec<(Expr, Expr)>> {
+    let ExprNode::Send { recv: Some(base), method, args, block: None, .. } = &*e.node else { return None };
+    if method.as_str() != "merge" || args.len() != 1 {
+        return None;
+    }
+    let mut entries: Vec<(Expr, Expr)> = match &*base.node {
+        ExprNode::Hash { entries, .. } => entries.clone(),
+        _ => merged_opts(base)?,
+    };
+    let sym = |k: &Expr| match &*k.node {
+        ExprNode::Lit { value: Literal::Sym { value } } => Some(value.clone()),
+        _ => None,
+    };
+    let hash = |h: &Expr| match &*h.node {
+        ExprNode::Hash { entries, .. } => entries.iter().map(|(k, v)| Some((sym(k)?, v.clone()))).collect::<Option<Vec<_>>>(),
+        _ => None,
+    };
+    let nil = || Expr::new(Span::synthetic(), ExprNode::Lit { value: Literal::Nil });
+    let set = |entries: &mut Vec<(Expr, Expr)>, key: &Symbol, value: Expr| {
+        match entries.iter_mut().find(|(k, _)| sym(k).as_ref() == Some(key)) {
+            Some(entry) => entry.1 = value,
+            None => entries.push((lit_sym(key.clone()), value)),
+        }
+    };
+    let arg = &args[0];
+    if let Some(merged) = hash(arg) {
+        for (k, v) in merged {
+            set(&mut entries, &k, v);
+        }
+        return Some(entries);
+    }
+    let ExprNode::If { cond, then_branch, else_branch } = &*arg.node else { return None };
+    let (then_hash, else_hash) = (hash(then_branch)?, hash(else_branch)?);
+    let mut keys: Vec<Symbol> = Vec::new();
+    for (k, _) in then_hash.iter().chain(else_hash.iter()) {
+        if !keys.contains(k) {
+            keys.push(k.clone());
+        }
+    }
+    for key in keys {
+        let base_value = entries.iter().find(|(k, _)| sym(k).as_ref() == Some(&key)).map(|(_, v)| v.clone());
+        let side = |h: &[(Symbol, Expr)]| h.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone()).or_else(|| base_value.clone()).unwrap_or_else(nil);
+        let value = Expr::new(
+            Span::synthetic(),
+            ExprNode::If { cond: cond.clone(), then_branch: side(&then_hash), else_branch: side(&else_hash) },
+        );
+        set(&mut entries, &key, value);
+    }
+    Some(entries)
 }
 
 /// The ` name="..." id="..."` fragment for a form field. A resource form
