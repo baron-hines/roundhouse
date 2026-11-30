@@ -313,7 +313,7 @@ fn push_store_hash_methods(methods: &mut Vec<MethodDef>, model: &Model, col: &Sy
         style: Default::default(),
     });
     let mut defaults: Vec<crate::expr::Arm> =
-        attrs.iter().map(|a| arm(a.name.as_str(), a.default.clone().unwrap_or_else(nil))).collect();
+        attrs.iter().map(|a| arm(a.name.as_str(), a.default.clone().map(|d| default_cast(a, d)).unwrap_or_else(nil))).collect();
     defaults.push(otherwise(nil()));
     let mut casts: Vec<crate::expr::Arm> = attrs
         .iter()

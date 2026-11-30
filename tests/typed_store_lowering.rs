@@ -159,6 +159,7 @@ fn the_store_column_reads_and_writes_as_a_hash() {
     s.string :plan_name
     s.boolean :gift_cards_activated, default: false
     s.integer :seats
+    s.integer :quota, default: "3"
   end
 
   def plan_name
@@ -183,6 +184,7 @@ shop.settings["plan_name"] = "plus"
 raise "write through #{shop.plan_name.inspect}" unless shop.plan_name == "plus"
 raise "cast bool" unless shop.gift_cards_activated == true
 raise "indifferent" unless shop.settings.fetch("gift_cards_activated") == true
+raise "default int #{shop.settings[:quota].inspect}" unless shop.settings[:quota] == 3
 shop.settings[:seats] = ""
 raise "blank int #{shop.settings[:seats].inspect}" unless shop.settings[:seats].nil?
 shop.settings[:seats] = "7"
