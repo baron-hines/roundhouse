@@ -193,6 +193,8 @@ shop.save!
 again = Shop.find(shop.id)
 raise "persisted #{again.settings.to_h.inspect}" unless again.plan_name == "plus" && again.gift_cards_activated
 raise "to_h" unless again.settings.to_h["timezone"] == "Eastern Time (US & Canada)"
+ActiveRecord::Base.connection.execute("update shops set settings = '---\nseats: \"5\"\n' where id = #{shop.id}")
+raise "stored int #{Shop.find(shop.id).settings[:seats].inspect}" unless Shop.find(shop.id).settings[:seats] == 5
 puts "PASS"
 "#,
         )
