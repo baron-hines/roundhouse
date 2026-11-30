@@ -43,9 +43,13 @@ rescue NotImplementedError
 end
 both = [nil, "q"]
 got << Task.where(arguments: both).order(:name).pluck(:name)
+[[nil, ["q"]], [[], []], [nil, [], []]].each do |v|
+  got << Task.where(arguments: v).order(:name).pluck(:name)
+  got << Task.where.not(arguments: v).order(:name).pluck(:name)
+end
 "#;
 
-pub const WANT: &str = r#"[["a", "c"], [], [], ["b"], ["d"], ["d"], ["a", "c"], "d", true, "d", ["d"], ["d"], :range_refused, ["b", "d"]]"#;
+pub const WANT: &str = r#"[["a", "c"], [], [], ["b"], ["d"], ["d"], ["a", "c"], "d", true, "d", ["d"], ["d"], :range_refused, ["b", "d"], ["b", "d"], ["a", "c"], [], [], ["b"], []]"#;
 
 pub fn app() -> emit_and_run::Overlay {
     emit_and_run::empty_app()

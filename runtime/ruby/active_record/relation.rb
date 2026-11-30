@@ -4319,20 +4319,28 @@ module ActiveRecord
 
     # Rails' ArrayHandler over a serialized column: one element is that element's predicate (an Array again, so a
     # nested one-element Array unwraps), several an `IN` list of what the coder dumps each to.
-    # Of an Array, a value the coder dumps to nil leaves the list (HomogeneousIn), and only a nil given adds `IS NULL`.
+    # Of an Array, the nils given are set aside before counting and add `IS NULL`; a value the coder dumps to nil
+    # leaves the list (HomogeneousIn).
     def coded_predicate(col, qcol, val)
       # (Rails dumps a Range's bounds; read as an untyped value here, they would leave the runtime's typing)
       raise NotImplementedError, "a Range on serialized column #{col} is not carried by this build" if val.is_a?(Range)
       if val.is_a?(Array)
-        return coded_predicate(col, qcol, val[0]) if val.length == 1
-        dumped = []
-        val.each do |v|
-          next if v.nil?
-          d = @model._coded_where_value(col, v)
-          dumped << d unless d.nil?
+        given = val.compact
+        return coded_predicate(col, qcol, given[0]) if given.length == 1 && given.length == val.length
+        return "#{qcol} IS NULL" if given.empty? && !val.empty?
+        values_sql = if given.length == 1
+          coded_predicate(col, qcol, given[0])
+        else
+          dumped = []
+          given.each do |v|
+            d = @model._coded_where_value(col, v)
+            dumped << d unless d.nil?
+          end
+          # (HomogeneousIn keeps `IN (NULL)` when every value dumps to nil; an empty list would read as 1=0 and flip under NOT)
+          dumped.empty? && !given.empty? ? "#{qcol} IN (NULL)" : list_predicate(col, qcol, dumped)
         end
-        dumped << nil if val.include?(nil)
-        return list_predicate(col, qcol, dumped)
+        return values_sql if given.length == val.length
+        return "(#{values_sql} OR #{qcol} IS NULL)"
       end
       dumped = @model._coded_where_value(col, val)
       dumped.nil? ? "#{qcol} IS NULL" : "#{qcol} = #{bind_literal(dumped)}"
