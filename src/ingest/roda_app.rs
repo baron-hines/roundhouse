@@ -136,9 +136,11 @@ pub fn ingest_roda_app_with_vfs<V: Vfs + ?Sized>(vfs: &V, dir: &Path) -> IngestR
         enum_defaults: indexmap::IndexMap::new(),
         class_attr_defaults: indexmap::IndexMap::new(),
         lexical_json_shadow: false,
+        singleton_coders: Vec::new(),
         sti_subclass_names: Vec::new(),
         mixin_sends: Vec::new(),
         select_aliases: Vec::new(),
+        refused_class_macros: Vec::new(),
         i18n: Default::default(),
     });
     let models_dir = dir.join("models");

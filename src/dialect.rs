@@ -117,6 +117,11 @@ pub struct Model {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lexical_json_shadow: bool,
 
+    /// `serialize … coder: Const` paths that resolve to a program class with its own `load` and `dump` (stamped by
+    /// `lower::serialize::stamp_singleton_coders` at the end of ingest). Only these are claimed as coder classes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub singleton_coders: Vec<Vec<Symbol>>,
+
     /// STI subclass class-ids whose rows live in THIS model's table
     /// (stamped by `lower::sti_scope`, which already derives the
     /// subclass->base map for scoping and `becomes!`). Non-empty turns
@@ -126,13 +131,18 @@ pub struct Model {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sti_subclass_names: Vec<ClassId>,
     /// The per-column Dirty methods a module the model includes sends (Devise's `DirtyTrackingNewMethods`'
-    /// `will_save_change_to_email?`): run on the model, they are its own demand.
+    /// `will_save_change_to_email?`): run on the model, they are its own demand. Also the ones a library class
+    /// sends that name one of the model's columns, as on a record it was handed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mixin_sends: Vec<Symbol>,
 
     // Stamped at ingest, not derived per model: the `select` naming them may sit on another model or class.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub select_aliases: Vec<SelectAlias>,
+
+    /// Spans of the class-body calls `ingest::class_macros` refused and reported itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused_class_macros: Vec<crate::span::Span>,
 
     /// The catalog entries this model's messages can reach, its i18n
     /// scope and lookup keys; stamped by `i18n::stamp_models`. Default
@@ -1479,8 +1489,8 @@ pub enum LibraryClassOrigin {
     /// source order, and a read of any of them requires the file. The
     /// analyzer gives it no class entry (an alias of a class resolves to
     /// that class through the source index) and types each
-    /// value as a top-level constant; the CRuby and JRuby trees write the
-    /// constants at the top level of the file, and every other target
+    /// value as a top-level constant; the CRuby, JRuby and Spinel trees
+    /// write the constants at the top level of the file, and every other target
     /// refuses it (`project::refuse_file_constants`).
     FileConstants,
 }

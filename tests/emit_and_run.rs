@@ -14,6 +14,8 @@ mod data_record_siblings;
 mod scratch;
 #[path = "support/emit_and_run.rs"]
 mod emit_and_run;
+#[path = "emit_and_run/session_read_untyped.rs"]
+mod session_read_untyped;
 #[path = "support/native_http.rs"]
 #[allow(dead_code)]
 mod native_http;
@@ -81,6 +83,14 @@ mod form_builder_fields;
 #[path = "emit_and_run/time_zone_tzinfo.rs"]
 mod time_zone_tzinfo;
 
+#[path = "support/singleton_url_options_app.rs"]
+mod singleton_url_options_app;
+#[path = "emit_and_run/singleton_url_options.rs"]
+mod singleton_url_options;
+#[path = "support/layout_controller_name_app.rs"]
+mod layout_controller_name_app;
+#[path = "emit_and_run/layout_controller_name.rs"]
+mod layout_controller_name;
 #[path = "emit_and_run/current_page.rs"]
 mod current_page;
 #[path = "emit_and_run/strict_json_render_escape.rs"]
@@ -145,8 +155,12 @@ mod interval_columns;
 mod branch_local_join;
 #[path = "emit_and_run/utc_zone_time.rs"]
 mod utc_zone_time;
+#[path = "emit_and_run/model_body_unknown_call.rs"]
+mod model_body_unknown_call;
 #[path = "emit_and_run/rspec_specs.rs"]
 mod rspec_specs;
+#[path = "emit_and_run/mocha_app_answers.rs"]
+mod mocha_app_answers;
 #[path = "support/after_initialize_boot.rs"]
 mod after_initialize_boot_contract;
 #[path = "emit_and_run/after_initialize.rs"]
@@ -157,6 +171,10 @@ mod discard;
 mod callback_abort;
 #[path = "emit_and_run/dirty_clear_restore.rs"]
 mod dirty_clear_restore;
+#[path = "support/dirty_will_change.rs"]
+mod dirty_will_change_contract;
+#[path = "emit_and_run/dirty_will_change.rs"]
+mod dirty_will_change;
 #[path = "emit_and_run/partial_writes.rs"]
 mod partial_writes;
 #[path = "emit_and_run/will_save_change_to_attribute.rs"]
@@ -351,8 +369,12 @@ mod assert_recognizes;
 mod assert_routing;
 #[path = "emit_and_run/class_new_constants.rs"]
 mod class_new_constants;
+#[path = "emit_and_run/missing_class_method.rs"]
+mod missing_class_method;
 #[path = "emit_and_run/i18n_subtree.rs"]
 mod i18n_subtree;
+#[path = "emit_and_run/i18n_subtree_json.rs"]
+mod i18n_subtree_json;
 #[path = "emit_and_run/i18n_values.rs"]
 mod i18n_values;
 #[path = "emit_and_run/i18n_locale_tag.rs"]
@@ -462,6 +484,10 @@ mod cable_stop_all_streams;
 mod cable_stop_all_streams_replacement;
 #[path = "emit_and_run/cable_broadcast_json.rs"]
 mod cable_broadcast_json;
+#[path = "support/encrypted_session_cookie.rs"]
+mod encrypted_session_cookie_contract;
+#[path = "emit_and_run/encrypted_session_cookie.rs"]
+mod encrypted_session_cookie;
 #[path = "support/index_with.rs"]
 mod index_with_contract;
 #[path = "emit_and_run/index_with.rs"]
@@ -526,6 +552,10 @@ mod render_to_string_partial_ivar;
 mod active_support_extensions;
 #[path = "emit_and_run/array_pluck_union.rs"]
 mod array_pluck_union;
+#[path = "support/route_redirect_location_app.rs"]
+mod route_redirect_location_app;
+#[path = "emit_and_run/route_redirect_location.rs"]
+mod route_redirect_location;
 #[path = "emit_and_run/routing_redirect_host.rs"]
 mod routing_redirect_host;
 #[path = "emit_and_run/time_find_zone.rs"]
@@ -706,6 +736,8 @@ mod constant_arithmetic_bounds;
 mod validates_symbol_or_conditions;
 #[path = "emit_and_run/stdlib_uri_make_regexp.rs"]
 mod stdlib_uri_make_regexp;
+#[path = "emit_and_run/kernel_uri.rs"]
+mod kernel_uri;
 #[path = "emit_and_run/validates_inclusion_hash_constants.rs"]
 mod validates_inclusion_hash_constants;
 
@@ -4961,6 +4993,175 @@ fn jwt_is_refused_off_ruby_and_jruby() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[path = "support/webauthn_lib.rs"]
+mod webauthn_lib;
+use webauthn_lib::WEBAUTHN_LIB;
+
+/// WebAuthn runs as the real gem on Ruby: the options' JSON is the gem's,
+/// a registration and an assertion from the gem's software authenticator
+/// verify, and a stale challenge or a sign count that went backwards
+/// raises its own `WebAuthn::Error`. The relying party is the one the
+/// initializer's `WebAuthn.configure` block sets, which the boot program runs.
+#[test]
+fn webauthn_runs_as_the_real_gem_on_ruby() {
+    let run = emit_and_run::real_blog()
+        .write("lib/passkeys.rb", WEBAUTHN_LIB)
+        .write(
+            "config/initializers/webauthn.rb",
+            "WebAuthn.configure do |config|\n  config.allowed_origins = [ENV.fetch(\"WEBAUTHN_ORIGIN\", \"https://example.com\")]\n  config.rp_name = \"Example\"\n  config.rp_id = \"example.com\"\nend\n",
+        )
+        .run_ruby(
+            r#"require "webauthn/fake_client"
+client = WebAuthn::FakeClient.new("https://example.com")
+challenge, json = Passkeys.registration_request(WebAuthn.generate_user_id, ["old-id"])
+raise json.inspect unless json[:rp] == { name: "Example", id: "example.com" }
+raise json.inspect unless json[:excludeCredentials] == [{ type: "public-key", id: "old-id" }]
+raise json.inspect unless json[:authenticatorSelection] == { userVerification: "preferred", residentKey: "preferred" }
+attestation = client.create(challenge: challenge)
+id, public_key, count = Passkeys.register(attestation, challenge)
+raise "registered #{id.inspect}" unless id == attestation["id"] && count == 0
+stale, _json = Passkeys.registration_request("other", [])
+raise "stale challenge" unless Passkeys.register(client.create(challenge: challenge), stale) == "WebAuthn::ChallengeVerificationError"
+challenge, json = Passkeys.sign_in_request([id])
+raise json.inspect unless json[:allowCredentials] == [{ type: "public-key", id: id }] && json[:rpId] == "example.com"
+raise "sign in" unless Passkeys.sign_in(client.get(challenge: challenge, sign_count: 5), challenge, public_key, count) == 5
+raise "replay" unless Passkeys.sign_in(client.get(challenge: challenge, sign_count: 2), challenge, public_key, 5) == "WebAuthn::SignCountVerificationError""#,
+        );
+    run.assert_passes();
+    let gemfile = std::fs::read_to_string(run.emitted.join("Gemfile")).expect("Gemfile");
+    assert!(gemfile.contains("gem \"webauthn\""), "Gemfile does not declare webauthn:\n{gemfile}");
+}
+
+/// An app that names WebAuthn only in its initializer still loads the gem:
+/// the boot program is the app's code, so the Gemfile declares webauthn and
+/// the carried `WebAuthn.configure` runs against it.
+#[test]
+fn webauthn_named_only_by_the_initializer_loads_the_gem_on_ruby() {
+    let run = emit_and_run::real_blog()
+        .write(
+            "config/initializers/webauthn.rb",
+            "WebAuthn.configure do |config|\n  config.allowed_origins = [\"https://example.com\"]\n  config.rp_id = \"example.com\"\nend\n",
+        )
+        .run_ruby(r#"raise WebAuthn.configuration.rp_id.inspect unless WebAuthn.configuration.rp_id == "example.com""#);
+    run.assert_passes();
+    let gemfile = std::fs::read_to_string(run.emitted.join("Gemfile")).expect("Gemfile");
+    assert!(gemfile.contains("gem \"webauthn\""), "Gemfile does not declare webauthn:\n{gemfile}");
+}
+
+/// `WebAuthn.configure`'s block parameter is the gem's `WebAuthn::Configuration`, so the block reads settings off that
+/// class: one it lacks is a check error rather than an unknown receiver's send that only Spinel's compile would refuse.
+#[test]
+fn a_webauthn_setting_the_configuration_lacks_is_a_check_error() {
+    let dir = std::env::temp_dir().join(format!("rh-webauthn-config-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (path, text) in [
+        ("db/schema.rb", "ActiveRecord::Schema.define do\n  create_table \"posts\", force: :cascade do |t|\n    t.string \"title\"\n  end\nend\n"),
+        ("config/routes.rb", "Rails.application.routes.draw do\nend\n"),
+        (
+            "config/initializers/webauthn.rb",
+            "WebAuthn.configure do |config|\n  config.rp_id = \"example.com\"\n  config.allowed_origins = [config.relying_party_origin]\nend\n",
+        ),
+        ("app/models/post.rb", "class Post < ApplicationRecord\nend\n"),
+    ] {
+        let full = dir.join(path);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(full, text).unwrap();
+    }
+    // What `roundhouse check` reports: the analyzer's diagnostics, the initializers' statements among them.
+    let mut app = roundhouse::ingest::ingest_app(&dir).expect("ingest");
+    roundhouse::analyze::Analyzer::for_source(&app).analyze(&mut app);
+    let errors: Vec<String> = roundhouse::analyze::diagnose(&app)
+        .into_iter()
+        .filter(|d| d.severity == roundhouse::analyze::Severity::Error)
+        .map(|d| d.message)
+        .collect();
+    assert!(errors.iter().any(|e| e.contains("relying_party_origin")), "{errors:#?}");
+    assert!(!errors.iter().any(|e| e.contains("rp_id")), "{errors:#?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// WebAuthn compiles clean on Ruby, JRuby and Spinel. Spinel's tree swaps
+/// the raising façade for the spinel-webauthn package and declares it in
+/// the manifest; each other target refuses each reference.
+#[test]
+fn webauthn_is_refused_off_ruby_jruby_and_spinel() {
+    let dir = std::env::temp_dir().join(format!("rh-webauthn-targets-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (path, text) in [
+        (
+            "db/schema.rb",
+            "ActiveRecord::Schema.define do\n  create_table \"posts\", force: :cascade do |t|\n    t.string \"title\"\n  end\nend\n",
+        ),
+        ("config/routes.rb", "Rails.application.routes.draw do\n  get \"/posts\", to: \"posts#index\"\nend\n"),
+        (
+            "config/initializers/webauthn.rb",
+            "WebAuthn.configure do |config|\n  config.allowed_origins = [\"https://example.com\"]\n  config.rp_name = \"Example\"\n  config.rp_id = \"example.com\"\nend\n",
+        ),
+        ("app/models/post.rb", "class Post < ApplicationRecord\nend\n"),
+        ("app/models/passkeys.rb", WEBAUTHN_LIB),
+        (
+            "app/controllers/posts_controller.rb",
+            "class PostsController < ApplicationController\n  def index\n    \
+             options = Passkeys.sign_in_options([\"id\"])\n    \
+             render json: options.as_json.merge(hints: [\"client-device\"])\n  \
+             rescue WebAuthn::Error => e\n    \
+             render json: { error: e.message }, status: :unprocessable_entity\n  end\nend\n",
+        ),
+    ] {
+        let full = dir.join(path);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(full, text).unwrap();
+    }
+    let mut app = roundhouse::ingest::ingest_app(&dir).expect("ingest");
+    let lower_diags = roundhouse::session::analyze_and_lower(&mut app);
+    assert!(
+        lower_diags.iter().all(|d| d.severity != roundhouse::diagnostic::Severity::Error),
+        "check is not clean: {lower_diags:?}"
+    );
+    for target in [roundhouse::project::BuildTarget::Ruby, roundhouse::project::BuildTarget::Jruby] {
+        let (errors, files) = oj_target_errors_and_text(&app, &dir, target);
+        assert!(!errors.iter().any(|e| e.contains("WebAuthn")), "{target:?} refused a gem it ships:\n{}", errors.join("\n"));
+        let gemfile = files.get("Gemfile").map(String::as_str).unwrap_or("");
+        assert!(gemfile.contains("gem \"webauthn\""), "{target:?} Gemfile:\n{gemfile}");
+    }
+    let (errors, files) = oj_target_errors_and_text(&app, &dir, roundhouse::project::BuildTarget::Spinel);
+    assert!(!errors.iter().any(|e| e.contains("WebAuthn")), "Spinel refused a gem its spin package ships:\n{}", errors.join("\n"));
+    let facade = files.get("runtime/webauthn_facade.rb").map(String::as_str).unwrap_or("");
+    assert!(facade.contains("require \"webauthn\"") && !facade.contains("GemFacade"), "{facade}");
+    let manifest = files.get("spin.toml").map(String::as_str).unwrap_or("");
+    assert!(manifest.contains("webauthn = { git = \"https://github.com/sology/spinel-webauthn\""), "{manifest}");
+    let configured: Vec<_> = files.iter().filter(|(path, text)| path.ends_with(".rb") && text.contains("WebAuthn.configure")).map(|(path, _)| path.clone()).collect();
+    assert!(!configured.is_empty(), "Spinel's tree does not run the initializer's WebAuthn.configure");
+    for target in [
+        roundhouse::project::BuildTarget::Roda,
+        roundhouse::project::BuildTarget::Python,
+        roundhouse::project::BuildTarget::Crystal,
+        roundhouse::project::BuildTarget::Typescript,
+        roundhouse::project::BuildTarget::Rust,
+        roundhouse::project::BuildTarget::Go,
+        roundhouse::project::BuildTarget::Elixir,
+        roundhouse::project::BuildTarget::CSharp,
+        roundhouse::project::BuildTarget::Kotlin,
+        roundhouse::project::BuildTarget::Swift,
+    ] {
+        let (errors, files) = oj_target_errors_and_text(&app, &dir, target);
+        for site in ["`WebAuthn::Credential`", "`WebAuthn::Error`"] {
+            assert!(
+                errors.iter().any(|e| e.contains(site) && e.contains("only the ruby, jruby and spinel trees ship")),
+                "{target:?} did not refuse {site}:\n{}",
+                errors.join("\n")
+            );
+        }
+        let hits: Vec<_> = files
+            .iter()
+            .filter(|(path, text)| !path.ends_with(".map") && path.contains("passkeys") && text.contains("WebAuthn"))
+            .map(|(path, _)| path.clone())
+            .collect();
+        assert!(hits.is_empty(), "{target:?} emitted a WebAuthn reference in {hits:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 const ELASTIC_APM_LIB: &str = "module Traced
   include ElasticAPM::SpanHelpers
 
@@ -7480,7 +7681,7 @@ async fn record_json_is_rails_serializable_hash() {
             _ => server.get(path).await,
         };
         assert_eq!(response.status_code(), 200, "{method} {path}");
-        assert_eq!(response.header("content-type"), "application/json", "{method} {path}");
+        assert_eq!(response.header("content-type"), "application/json; charset=utf-8", "{method} {path}");
         assert_eq!(response.text(), want, "{method} {path}");
     }
 }
@@ -21014,8 +21215,12 @@ mod jbuilder_dynamic_partial_test;
 mod nil_operand;
 #[path = "emit_and_run/descendant_ivar.rs"]
 mod descendant_ivar;
+#[path = "emit_and_run/spin_test_missing_file.rs"]
+mod spin_test_missing_file;
 #[path = "emit_and_run/initializer_top_level_def.rs"]
 mod initializer_top_level_def;
+#[path = "emit_and_run/initializer_nested_class.rs"]
+mod initializer_nested_class;
 #[path = "emit_and_run/unknown_gem_namespace.rs"]
 mod unknown_gem_namespace;
 #[path = "emit_and_run/record_rebinding.rs"]
@@ -22332,6 +22537,14 @@ mod content_security_policy;
 mod find_or_create_variable_block;
 #[path = "emit_and_run/lowered_sends.rs"]
 mod lowered_sends;
+#[path = "emit_and_run/own_try.rs"]
+mod own_try;
+#[path = "emit_and_run/attr_reader_splat_constant.rs"]
+mod attr_reader_splat_constant;
+#[path = "emit_and_run/load_time_callee_requires.rs"]
+mod load_time_callee_requires;
+#[path = "emit_and_run/library_parameterize.rs"]
+mod library_parameterize;
 #[path = "emit_and_run/included_alias.rs"]
 mod included_alias;
 #[path = "emit_and_run/simple_format_sanitize.rs"]
@@ -22424,6 +22637,10 @@ mod view_statement_helper_call;
 mod helper_view_context;
 #[path = "emit_and_run/view_keyword_splat.rs"]
 mod view_keyword_splat;
+#[path = "support/keyword_splat_beside_keywords.rs"]
+mod keyword_splat_beside_keywords_contract;
+#[path = "emit_and_run/keyword_splat_beside_keywords.rs"]
+mod keyword_splat_beside_keywords;
 #[path = "emit_and_run/link_to_app_helper_path.rs"]
 mod link_to_app_helper_path;
 #[path = "emit_and_run/partial_object_as.rs"]
@@ -22831,10 +23048,22 @@ mod nested_validate_new_children;
 mod decimal_before_type_cast;
 #[path = "emit_and_run/declared_type_read_after_save.rs"]
 mod declared_type_read_after_save;
+#[path = "support/json_changed_in_place_app.rs"]
+mod json_changed_in_place_app;
 #[path = "emit_and_run/json_changed_in_place.rs"]
 mod json_changed_in_place;
+#[path = "support/json_update_columns_app.rs"]
+mod json_update_columns_app;
 #[path = "emit_and_run/json_update_columns.rs"]
 mod json_update_columns;
+#[path = "support/extension_gem_package_app.rs"]
+mod extension_gem_package_app;
+#[path = "emit_and_run/extension_gem_package.rs"]
+mod extension_gem_package;
+#[path = "support/json_held_values_app.rs"]
+mod json_held_values_app;
+#[path = "emit_and_run/json_held_values.rs"]
+mod json_held_values;
 
 // Concern shapes: an `included do` block's class/instance attributes.
 #[path = "emit_and_run/concern_included_cattr.rs"]
@@ -23156,3 +23385,47 @@ fn only_kernel_s_require_of_a_built_name_is_reported_on_spinel() {
     let own = errors("  def self.load(name)\n    name.to_s\n  end\n\n  def self.fetch(name)\n    load(name)\n  end\n");
     assert!(!own.iter().any(|e| e.contains("require of a name built at run time")), "{own:#?}");
 }
+#[path = "emit_and_run/url_class_side_options.rs"]
+mod url_class_side_options;
+#[path = "emit_and_run/enumerable_many.rs"]
+mod enumerable_many;
+#[path = "emit_and_run/validate_blocks.rs"]
+mod validate_blocks;
+#[path = "emit_and_run/serialize_coder.rs"]
+mod serialize_coder;
+#[path = "support/nested_record_form_app.rs"]
+mod nested_record_form_app;
+#[path = "emit_and_run/nested_record_form.rs"]
+mod nested_record_form;
+#[path = "support/erb_util_json_escape.rs"]
+mod erb_util_json_escape;
+#[path = "emit_and_run/erb_util_json_escape.rs"]
+mod erb_util_json_escape_runs;
+#[path = "support/sitemap_generator.rs"]
+mod sitemap_generator_contract;
+#[path = "emit_and_run/sitemap_generator.rs"]
+mod sitemap_generator;
+#[path = "support/loaded_first.rs"]
+mod loaded_first_contract;
+#[path = "emit_and_run/loaded_first.rs"]
+mod loaded_first;
+#[path = "support/batches_order.rs"]
+mod batches_order_contract;
+#[path = "emit_and_run/batches_order.rs"]
+mod batches_order;
+#[path = "support/command_argument_parens_app.rs"]
+mod command_argument_parens_app;
+#[path = "emit_and_run/command_argument_parens.rs"]
+mod command_argument_parens;
+#[path = "support/application_message_verifier.rs"]
+mod application_message_verifier;
+#[path = "emit_and_run/application_message_verifier.rs"]
+mod application_message_verifier_runs;
+#[path = "support/typed_store_rails.rs"]
+mod typed_store_rails_contract;
+#[path = "emit_and_run/typed_store_rails.rs"]
+mod typed_store_rails;
+#[path = "support/serialize_coder_where.rs"]
+mod serialize_coder_where_contract;
+#[path = "emit_and_run/serialize_coder_where.rs"]
+mod serialize_coder_where;

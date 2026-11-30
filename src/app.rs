@@ -92,6 +92,12 @@ pub struct EachValidatorCall {
 pub struct App {
     pub schema_version: u32,
     pub schema: Schema,
+    /// `db/migrate/*.rb` in version order, each with the schema changes it
+    /// makes, read whatever the schema source is (schema.rb stays
+    /// canonical for the schema itself): what an emitted app's `db:migrate`
+    /// applies to a database an earlier build created.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub migrations: Vec<crate::schema::Migration>,
     pub models: Vec<Model>,
     /// Non-model classes living under `app/models/` (e.g. specialized
     /// has_many proxies). Classified at ingest time by superclass:
@@ -108,6 +114,11 @@ pub struct App {
     /// preservation requires a source library declaration.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub native_library_keywords: bool,
+    /// `Data.define` subclass `initialize` `super(..., **rest)` rejects unknown
+    /// keywords at runtime (Ruby/JRuby). False on Spinel until Spinel enforces
+    /// unknown keywords through `super` into `Data#initialize`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub native_data_super_keywords: bool,
     /// Each gem-source file whose top level runs more than declarations
     /// when Ruby loads it (`ingest::library_class::file_program`): its
     /// declarations, statements and requires, in source order. The Ruby
@@ -171,6 +182,12 @@ pub struct App {
     /// The Rack env keys a stacked middleware writes, and the class there (`"warden"` → `Warden::Proxy`).
     #[serde(default, skip_serializing_if = "crate::det::HashMap::is_empty")]
     pub rack_env_writes: crate::det::HashMap<String, String>,
+    /// The Rack middleware `config/application.rb` inserts at position 0,
+    /// outermost first (`ingest::railtie_middleware`): stacked in front of
+    /// the static file server, RequestId and Runtime, where Rails puts them.
+    /// Their blocks are in [`App::gem_middleware_blocks`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub app_outermost_middlewares: Vec<String>,
     /// The insertions it could not read, reported by analyze.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gem_middleware_refusals: Vec<crate::diagnostic::Diagnostic>,
@@ -186,6 +203,9 @@ pub struct App {
     /// Routes a gem's routing method draws that are left out (`ingest::gem_hooks::omits_on_failure`), at the call.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gem_route_gaps: Vec<crate::diagnostic::Diagnostic>,
+    /// What `config/sitemap.rb` asks of sitemap_generator that the compiled config does not carry (`ingest::sitemap_config`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sitemap_gaps: Vec<crate::diagnostic::Diagnostic>,
     /// `RouteHelpers` methods a gem's load generates from its route tables (Devise's `new_session_path(resource_or_scope)`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub generated_route_helpers: Vec<crate::dialect::MethodDef>,
@@ -598,6 +618,10 @@ pub struct App {
     /// gem instead.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub auto_source_gems: Vec<String>,
+    /// Installed gems with a C extension the app's code needs, as `auto_source_gems` finds them, that the Spinel tree
+    /// carries unchanged as spin path packages: Spinel's C extension layer builds their `ext/`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extension_gems: Vec<String>,
     /// `X.after_action(only: …) { response.set_header(k, v) }` from a
     /// `config/initializers/` file, bare or inside `ActiveSupport.on_load`:
     /// campfire marks the disk service's file responses cacheable this
@@ -1188,11 +1212,17 @@ impl App {
         fn parent(p: &Option<ClassId>) -> Option<&str> {
             p.as_ref().map(|p| p.0.as_str().trim_start_matches("::"))
         }
-        self.models
+        let mut parents = HashMap::default();
+        for (name, superclass) in self.models
             .iter()
             .map(|m| (m.name.0.as_str(), parent(&m.parent)))
             .chain(self.library_classes.iter().map(|c| (c.name.0.as_str(), parent(&c.parent))))
-            .collect()
+        {
+            // A reopening without a superclass keeps the original inheritance.
+            let known = parents.entry(name).or_insert(None);
+            *known = superclass.or(*known);
+        }
+        parents
     }
 
     /// Drop the spare capacity ingest leaves in the unit collections.
@@ -1406,6 +1436,7 @@ impl App {
     pub fn new() -> Self {
         Self {
             schema_version: Self::SCHEMA_VERSION,
+            migrations: Vec::new(),
             schema: Schema::default(),
             binary_assets: Vec::new(),
             i18n: Default::default(),
@@ -1416,6 +1447,7 @@ impl App {
             library_classes: Vec::new(),
             pins_unresolved_params: false,
             native_library_keywords: false,
+            native_data_super_keywords: false,
             file_programs: Vec::new(),
             boot_gem_entries: Vec::new(),
             controllers: Vec::new(),
@@ -1432,11 +1464,13 @@ impl App {
             gem_middleware_blocks: Default::default(),
             gem_middleware_args: Default::default(),
             rack_env_writes: Default::default(),
+            app_outermost_middlewares: Vec::new(),
             gem_middleware_refusals: Vec::new(),
             included_hoist_conflicts: Vec::new(),
             superclass_refusals: Vec::new(),
             current_attribute_refusals: Vec::new(),
             gem_route_gaps: Vec::new(),
+            sitemap_gaps: Vec::new(),
             generated_route_helpers: Vec::new(),
             importmap: None,
             engine_importmaps: Vec::new(),
@@ -1489,6 +1523,7 @@ impl App {
             initializer_defs: Vec::new(),
             gem_package_settings: Vec::new(),
             auto_source_gems: Vec::new(),
+            extension_gems: Vec::new(),
             initializer_response_headers: Vec::new(),
             runs_after_initialize: false,
             collection_cache_store: None,
@@ -1883,7 +1918,7 @@ pub(crate) fn model_include_ancestors(
 
 /// Whether a module runs `extend ActiveSupport::Concern` (or
 /// `self.extend`), which the ingest keeps as one of its unmodelled calls.
-fn extends_active_support_concern(lc: &crate::dialect::LibraryClass) -> bool {
+pub(crate) fn extends_active_support_concern(lc: &crate::dialect::LibraryClass) -> bool {
     lc.unknown_calls.iter().any(|call| {
         let crate::expr::ExprNode::Send { recv, method, args, block: None, .. } = &*call.node else { return false };
         if !recv.as_ref().is_none_or(|r| matches!(&*r.node, crate::expr::ExprNode::SelfRef)) {
