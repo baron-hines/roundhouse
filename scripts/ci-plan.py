@@ -681,6 +681,10 @@ def native_coverage(path):
     focused = re.fullmatch(r"tests/([^/]+)\.(?:rs|rb)", path)
     if focused and focused[1] in SPINEL_TESTS:
         suites.add(focused[1])
+    # A fixture shared as tests/support/<name>.rs by `emit_and_run` and tests/<name>_spinel.rs selects that lane.
+    shared = re.fullmatch(r"tests/support/([^/]+)\.rs", path)
+    if shared and f"{shared[1]}_spinel" in SPINEL_TESTS:
+        suites.add(f"{shared[1]}_spinel")
     if path in {"src/emit/ruby/rbs.rs", "src/emit/ruby/library.rs", "src/rbs.rs", "src/ingest/sorbet_sig.rs", "src/app.rs", "src/ingest/app.rs"}:
         suites.add("qualified_constant_rbs")
     if path in {

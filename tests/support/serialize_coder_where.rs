@@ -47,9 +47,16 @@ got << Task.where(arguments: both).order(:name).pluck(:name)
   got << Task.where(arguments: v).order(:name).pluck(:name)
   got << Task.where.not(arguments: v).order(:name).pluck(:name)
 end
+rel = Task.order(:name)
+rel.to_a.first.name = "edited"
+begin
+  rel.find_by(arguments: lo..hi)
+rescue NotImplementedError
+end
+got << rel.to_a.first.name
 "#;
 
-pub const WANT: &str = r#"[["a", "c"], [], [], ["b"], ["d"], ["d"], ["a", "c"], "d", true, "d", ["d"], ["d"], :range_refused, ["b", "d"], ["b", "d"], ["a", "c"], [], [], ["b"], []]"#;
+pub const WANT: &str = r#"[["a", "c"], [], [], ["b"], ["d"], ["d"], ["a", "c"], "d", true, "d", ["d"], ["d"], :range_refused, ["b", "d"], ["b", "d"], ["a", "c"], [], [], ["b"], [], "edited"]"#;
 
 pub fn app() -> emit_and_run::Overlay {
     emit_and_run::empty_app()

@@ -3660,8 +3660,10 @@ module ActiveRecord
     def with_borrowed_condition(conditions)
       prior_null = @null
       prior_records = @records
-      pushed = add_condition(conditions, [], false)
+      pushed = false
       begin
+        # (inside the ensure: a refused predicate raises after add_condition has cleared @records)
+        pushed = add_condition(conditions, [], false)
         yield
       ensure
         pop_where if pushed
