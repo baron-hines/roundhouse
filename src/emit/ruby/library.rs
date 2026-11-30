@@ -5453,6 +5453,33 @@ fn is_html_safe_call(e: &Expr, index: &HashMap<Symbol, ClassId>) -> bool {
     }
 }
 
+/// A `link_to` label or `content_tag` content Rails holds as a safe buffer: an html_safe call
+/// ([`is_html_safe_call`]), or a bare call an app helper module answers (a helper calling its sibling).
+fn is_html_safe_text(e: &Expr, index: &HashMap<Symbol, ClassId>) -> bool {
+    let e = strip_to_s(e);
+    if is_html_safe_call(e, index) {
+        return true;
+    }
+    let ExprNode::Send { recv: None, method, args, block, parenthesized } = &*e.node else {
+        return false;
+    };
+    let Some(module) = index.get(method) else {
+        return false;
+    };
+    let path = module.0.as_str().split("::").map(Symbol::from).collect();
+    let qualified = Expr::new(
+        e.span,
+        ExprNode::Send {
+            recv: Some(Expr::new(e.span, ExprNode::Const { path })),
+            method: method.clone(),
+            args: args.clone(),
+            block: block.clone(),
+            parenthesized: *parenthesized,
+        },
+    );
+    is_html_safe_call(&qualified, index)
+}
+
 /// `<Const ending in Base>.helpers` — the Rails idiom
 /// `ActionController::Base.helpers.image_path(...)` used to reach view
 /// helpers from a model. Collapses to the ViewHelpers module so the
@@ -6196,7 +6223,16 @@ fn rewrite_helper_calls(
             if let Some(inner) = raw_inner {
                 *method = Symbol::from("link_to_raw");
                 args[0] = inner;
+            } else if is_html_safe_text(&args[0], index) {
+                // A tag helper's element, or an app helper composing one, is a safe buffer `link_to` takes unescaped.
+                *method = Symbol::from("link_to_raw");
             }
+        }
+        // `content_tag(:a, how_long_ago_label(t), href: url)`: the same for an element's content.
+        if method.as_str() == "content_tag" && is_view_helpers_const(r) && args.len() >= 2 && is_html_safe_text(&args[1], index) {
+            *method = Symbol::from("content_tag_html");
+            let inner = strip_to_s(&args[1]).clone();
+            args[1] = inner;
         }
     }
 
@@ -6239,7 +6275,7 @@ fn rewrite_helper_calls(
             if method.as_str() == "html_escape"
                 && args.len() == 1
                 && is_view_helpers_const(r)
-                && is_html_safe_call(strip_to_s(&args[0]), index) =>
+                && is_html_safe_text(&args[0], index) =>
         {
             Some(args[0].clone())
         }

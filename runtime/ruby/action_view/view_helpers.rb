@@ -970,10 +970,13 @@ module ActionView
 
     # `link_to raw("Page 2 &gt;&gt;"), url` — the html_safe-text form.
     # There's no safe-buffer type in the transpiled runtime, so the
-    # Ruby emit path rewrites `link_to(raw(x), ...)` to this variant,
-    # which skips the label escape Rails would skip for a safe buffer.
+    # Ruby emit path rewrites `link_to(raw(x), ...)` (and a tag helper's or
+    # an app helper's element) to this variant, which skips the label escape
+    # Rails would skip for a safe buffer. Attributes as `link_to` writes them.
     def self.link_to_raw(text, href, opts = EMPTY_HTML_OPTS)
-      attrs = render_attrs({ href: href }.merge(opts.to_h))
+      given = opts.to_h
+      attrs = render_attrs(given)
+      attrs = attrs + " href=\"" + html_escape(href) + "\"" unless given.key?(:href)
       "<a#{attrs}>#{text}</a>"
     end
 
