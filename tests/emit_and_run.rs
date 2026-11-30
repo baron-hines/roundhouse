@@ -21211,6 +21211,8 @@ mod jbuilder_dynamic_partial_test;
 mod nil_operand;
 #[path = "emit_and_run/descendant_ivar.rs"]
 mod descendant_ivar;
+#[path = "emit_and_run/spin_test_missing_file.rs"]
+mod spin_test_missing_file;
 #[path = "emit_and_run/initializer_top_level_def.rs"]
 mod initializer_top_level_def;
 #[path = "emit_and_run/initializer_nested_class.rs"]
