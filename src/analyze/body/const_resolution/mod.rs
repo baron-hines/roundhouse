@@ -1438,6 +1438,8 @@ fn answer_file(
                     ResolvedConstant::Value { declaration: id, name: Arc::new(ClassId(Symbol::from(hoisted_name(name).as_ref()))), runtime, runtime_decl, singleton: name.contains("::<") }
                 }
             });
+        // Workaround for Rubydex (Shopify/rubydex#1110): remove this check and `scoped_elsewhere`/`looked_up_top_level` once the
+        // pinned rubydex includes that fix and `a_scoped_reference_does_not_reach_a_top_level_constant` passes without it.
         // Not a top-level declaration for `A::B`: Ruby 2.5+ looks `B` up in `A` and its ancestors short of Object, and
         // raises NameError rather than answer `::B` (Rubydex v0.4.2 searches Object too, so `Net::HTTP::Post` became `::Post`).
         // Not the written qualifier: `Root::Post` with `Root = Object` is Object's own lookup, so the scope Rubydex
@@ -1621,6 +1623,7 @@ fn answer_file(
 mod tests {
     use super::*;
 
+    /// Pins the Rubydex workaround in `answer_file` (Shopify/rubydex#1110); keep it after the workaround is removed.
     /// `A::B` names `A`'s own `B` (or an ancestor's short of Object), as Ruby 2.5+ looks it up: a top-level `B` alone
     /// answers NameError there. `::B`, `Object::B`, a bare `B` and a scoped alias of it (`A::M = B`) still name it.
     #[test]
