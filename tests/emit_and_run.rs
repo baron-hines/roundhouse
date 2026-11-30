@@ -83,6 +83,10 @@ mod form_builder_fields;
 #[path = "emit_and_run/time_zone_tzinfo.rs"]
 mod time_zone_tzinfo;
 
+#[path = "support/layout_controller_name_app.rs"]
+mod layout_controller_name_app;
+#[path = "emit_and_run/layout_controller_name.rs"]
+mod layout_controller_name;
 #[path = "emit_and_run/current_page.rs"]
 mod current_page;
 #[path = "emit_and_run/strict_json_render_escape.rs"]

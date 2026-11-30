@@ -98,6 +98,10 @@ mod command_argument_parens;
 mod extension_gem_package_app;
 #[path = "spinel_toolchain/extension_gem_package.rs"]
 mod extension_gem_package;
+#[path = "support/layout_controller_name_app.rs"]
+mod layout_controller_name_app;
+#[path = "spinel_toolchain/layout_controller_name.rs"]
+mod layout_controller_name;
 #[path = "support/json_held_values_app.rs"]
 mod json_held_values_app;
 #[path = "spinel_toolchain/json_held_values.rs"]
