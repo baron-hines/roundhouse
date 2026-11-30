@@ -86,6 +86,34 @@ mod class_ext;
 mod aasm_gem;
 #[path = "spinel_toolchain/aasm.rs"]
 mod aasm;
+#[path = "support/nested_record_form_app.rs"]
+mod nested_record_form_app;
+#[path = "spinel_toolchain/nested_record_form.rs"]
+mod nested_record_form;
+#[path = "support/command_argument_parens_app.rs"]
+mod command_argument_parens_app;
+#[path = "spinel_toolchain/command_argument_parens.rs"]
+mod command_argument_parens;
+#[path = "support/extension_gem_package_app.rs"]
+mod extension_gem_package_app;
+#[path = "spinel_toolchain/extension_gem_package.rs"]
+mod extension_gem_package;
+#[path = "support/json_held_values_app.rs"]
+mod json_held_values_app;
+#[path = "spinel_toolchain/json_held_values.rs"]
+mod json_held_values;
+#[path = "support/json_update_columns_app.rs"]
+mod json_update_columns_app;
+#[path = "spinel_toolchain/json_update_columns.rs"]
+mod json_update_columns;
+#[path = "support/json_changed_in_place_app.rs"]
+mod json_changed_in_place_app;
+#[path = "spinel_toolchain/json_changed_in_place.rs"]
+mod json_changed_in_place;
+#[path = "support/webauthn_lib.rs"]
+mod webauthn_lib;
+#[path = "spinel_toolchain/webauthn_native.rs"]
+mod webauthn_native;
 #[path = "support/view_component_gem.rs"]
 mod view_component_gem;
 #[path = "spinel_toolchain/view_component.rs"]
@@ -982,3 +1010,7 @@ mod data_declaration_composition;
 mod erb_util_json_escape;
 #[path = "spinel_toolchain/erb_util_json_escape.rs"]
 mod erb_util_json_escape_native;
+#[path = "support/keyword_splat_beside_keywords.rs"]
+mod keyword_splat_beside_keywords_contract;
+#[path = "spinel_toolchain/keyword_splat_beside_keywords.rs"]
+mod keyword_splat_beside_keywords;

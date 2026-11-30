@@ -601,15 +601,30 @@ impl Reader<'_> {
             }
         }
 
-        let included: Vec<LibraryClass> = self
-            .config
-            .includes
-            .iter()
-            .filter(|(f, _)| f.applies_to(spec_type.as_deref()))
-            // Ruby's lookup order: the module included last answers first.
-            .rev()
-            .filter_map(|(_, name)| self.config.support_modules.iter().find(|lc| &lc.name == name).cloned())
-            .collect();
+        // Not the innermost group's type alone: each group is a subclass of the one around it, so a module
+        // `config.include` gives an outer group (by that group's type) is the inner one's too. A group's type is the
+        // nearest one its chain declares, else the folder's (`spec_type` for the innermost).
+        let file_type: Option<String> = if self.config.infer_spec_types || !self.config.helpers_loaded {
+            inferred_type(self.file).filter(|t| SUPPORTED_TYPES.contains(t)).map(str::to_string)
+        } else {
+            None
+        };
+        let mut included: Vec<LibraryClass> = Vec::new();
+        for depth in 0..chain.len() {
+            let at = chain[..=depth].iter().rev().find_map(|f| f.spec_type.clone()).or_else(|| file_type.clone());
+            let mut here: Vec<LibraryClass> = self
+                .config
+                .includes
+                .iter()
+                .filter(|(f, _)| f.applies_to(at.as_deref()))
+                .filter_map(|(_, name)| self.config.support_modules.iter().find(|lc| &lc.name == name).cloned())
+                .filter(|lc| !included.iter().any(|i| i.name == lc.name))
+                .collect();
+            // Ruby's lookup order: a module the inner group includes, and of those the one included last, answers first.
+            here.reverse();
+            here.append(&mut included);
+            included = here;
+        }
         // Not the session's `response` when the group, or a module it includes, defines its own.
         let session_response = spec_type.as_deref() == Some("request")
             && !lets.iter().any(|(n, _, _)| n == "response")
@@ -730,7 +745,7 @@ impl Reader<'_> {
         loop {
             let before = module.helpers.len();
             super::app::splice_test_helpers(&mut module, &included);
-            splice_helper_defs(&mut module, &self.config.helper_defs);
+            splice_helper_defs(&mut module, &self.config.helper_defs, &included);
             if module.helpers.len() == before {
                 break;
             }
@@ -1232,7 +1247,7 @@ fn first_line(text: &str) -> &str {
 
 /// Add the helper files' top-level `def`s a module reaches (its own code
 /// names them, or a def it took names them) and does not define itself.
-fn splice_helper_defs(module: &mut TestModule, defs: &[MethodDef]) {
+fn splice_helper_defs(module: &mut TestModule, defs: &[MethodDef], included: &[LibraryClass]) {
     let mut names = crate::det::HashSet::default();
     for t in &module.tests {
         referenced_names(&t.body, &mut names);
@@ -1247,6 +1262,11 @@ fn splice_helper_defs(module: &mut TestModule, defs: &[MethodDef]) {
         let mut grew = false;
         for def in defs {
             if !names.contains(def.name.as_str()) || module.helpers.iter().any(|h| h.name == def.name) {
+                continue;
+            }
+            // Not Object's where an included module defines the name: Ruby finds the module first, and the next
+            // round of `splice_test_helpers` takes its method.
+            if included.iter().any(|lc| lc.methods.iter().any(|m| m.receiver == MethodReceiver::Instance && m.name == def.name)) {
                 continue;
             }
             referenced_names(&def.body, &mut names);
