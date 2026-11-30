@@ -163,6 +163,10 @@ mod discard;
 mod callback_abort;
 #[path = "emit_and_run/dirty_clear_restore.rs"]
 mod dirty_clear_restore;
+#[path = "support/dirty_will_change.rs"]
+mod dirty_will_change_contract;
+#[path = "emit_and_run/dirty_will_change.rs"]
+mod dirty_will_change;
 #[path = "emit_and_run/partial_writes.rs"]
 mod partial_writes;
 #[path = "emit_and_run/will_save_change_to_attribute.rs"]
@@ -23393,6 +23397,10 @@ mod command_argument_parens;
 mod application_message_verifier;
 #[path = "emit_and_run/application_message_verifier.rs"]
 mod application_message_verifier_runs;
+#[path = "support/typed_store_rails.rs"]
+mod typed_store_rails_contract;
+#[path = "emit_and_run/typed_store_rails.rs"]
+mod typed_store_rails;
 #[path = "support/serialize_coder_where.rs"]
 mod serialize_coder_where_contract;
 #[path = "emit_and_run/serialize_coder_where.rs"]

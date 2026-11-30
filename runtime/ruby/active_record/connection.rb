@@ -2456,6 +2456,7 @@ module ActiveRecord
           @__last_saved_attributes = _attributes_snapshot
           @__touched_updated_at = nil
           @__unloaded_writes = nil
+          @__forced_changes = nil
         end
         after_touch
         _save_committed(false)
@@ -2465,7 +2466,11 @@ module ActiveRecord
 
     # The timestamp a touch wrote is saved, not pending: Rails clears
     # the touched attribute's change, so `changed?` stays false after a
-    # rich text touches its record. Other pending changes stay pending.
+    # rich text touches its record. Other pending changes stay pending,
+    # but every `<col>_will_change!` mark ends: Rails' touch runs
+    # `changes_applied` and writes back only the values that differ. A
+    # model without `updated_at` writes nothing and keeps its marks, as
+    # Rails' touch returns early with no timestamp to write.
     # Kept beside the snapshot rather than written into it: the snapshot
     # IS the Hash `attributes` built, and a write into it widens every
     # model's `attributes` literal to one value type (Spinel then types
@@ -2473,6 +2478,8 @@ module ActiveRecord
     def _note_touched
       current = attributes
       @__touched_updated_at = current["updated_at"]
+      cols = self.class.schema_columns
+      @__forced_changes = nil if cols.include?(:updated_at)
       nil
     end
 
@@ -2654,6 +2661,7 @@ module ActiveRecord
         @__last_saved_attributes = @__rollback_baseline
         # A partial row's assigned left-out columns are pending again too.
         @__unloaded_writes = @__rollback_unloaded_writes
+        @__forced_changes = nil
         _forget_rollback_state
       end
       nil
@@ -2672,14 +2680,16 @@ module ActiveRecord
     def __track_saved_changes(was_new)
       previous = @__last_saved_attributes
       current = attributes
+      forced = @__forced_changes
       changes = {}
       current.each do |key, value|
         prev = previous.nil? ? nil : previous[key]
-        changes[key] = [prev, value] if prev != value
+        changes[key] = [prev, value] if prev != value || (!forced.nil? && forced.include?(key))
       end
       @__last_saved_attributes = _attributes_snapshot
       @__touched_updated_at = nil
       @__unloaded_writes = nil
+      @__forced_changes = nil
       @saved_changes = changes
       @id_previously_changed = was_new
       nil
@@ -2719,13 +2729,20 @@ module ActiveRecord
       snap
     end
 
+    # A model with a typed_store column defines its own: the text each such column held as loaded.
+    def _typed_store_stored
+      {}
+    end
+
     # A model with a JSON column defines its own; an update reaches it through `attributes`, which Dirty reads.
     def _settle_held_columns
       nil
     end
 
     def _note_hydrated
-      @__last_saved_attributes = _attributes_snapshot
+      # (the text a typed_store column was loaded with, which the snapshot's settled value is not)
+      stored = _typed_store_stored
+      @__last_saved_attributes = _attributes_snapshot.merge(stored)
       @__touched_updated_at = nil
       @__unloaded_writes = nil
       nil
@@ -2809,13 +2826,31 @@ module ActiveRecord
     def changes_to_save
       previous = @__last_saved_attributes
       touched = @__touched_updated_at
+      forced = @__forced_changes
       changes = {}
       attributes.each do |key, value|
         prev = previous.nil? ? nil : previous[key]
         prev = touched if key == "updated_at" && !touched.nil?
-        changes[key] = [prev, value] if prev != value
+        changes[key] = [prev, value] if prev != value || (!forced.nil? && forced.include?(key))
       end
       changes
+    end
+
+    # Rails' `<col>_will_change!` (ActiveModel::Dirty#attribute_will_change!):
+    # the column is pending even though its value equals the baseline, so
+    # `changes_to_save` answers `[value, value]` for it and the next save
+    # writes it. The mark lasts until a save, a touch, `clear_<col>_change`,
+    # `restore_<col>!` or a rollback drops it, as Rails' forced change lasts
+    # until its mutation tracker is replaced or forgets the attribute.
+    def attribute_will_change!(name)
+      key = name.to_s
+      forced = @__forced_changes
+      if forced.nil?
+        @__forced_changes = [key]
+      else
+        forced.push(key) unless forced.include?(key)
+      end
+      nil
     end
 
     # Rails' `merge_target_lists`: the rows an association query answered,
@@ -2892,6 +2927,8 @@ module ActiveRecord
       @__touched_updated_at = nil if name == "updated_at"
       wrote = @__unloaded_writes
       wrote.delete(name) unless wrote.nil?
+      forced = @__forced_changes
+      forced.delete(name) unless forced.nil?
       nil
     end
 
