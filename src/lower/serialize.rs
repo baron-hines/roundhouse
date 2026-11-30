@@ -279,6 +279,11 @@ pub fn stamp_singleton_coders(app: &mut crate::App) {
                 if let [only] = present.as_slice()
                     && has_own(only)
                 {
+                    // (and as later passes may write it, qualified from the model's namespace)
+                    let resolved: Vec<Symbol> = only.split("::").map(Symbol::from).collect();
+                    if resolved != coder {
+                        found.push(resolved);
+                    }
                     found.push(coder);
                 }
             }
