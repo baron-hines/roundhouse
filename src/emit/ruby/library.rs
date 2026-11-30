@@ -5298,6 +5298,16 @@ enum HelperReturn {
     Args(Vec<usize>),
 }
 
+/// Whether a call's block holds a `break`, whose value answers the call (or what it captures) in place of its own.
+fn block_breaks(block: &Option<Expr>) -> bool {
+    fn walk(e: &Expr) -> bool {
+        let mut found = matches!(&*e.node, ExprNode::Break { .. });
+        e.node.for_each_child(&mut |c| found |= walk(c));
+        found
+    }
+    block.as_ref().is_some_and(walk)
+}
+
 /// The app helper methods whose every return is an element: a framework tag helper's, another such helper's, or one
 /// whose every return was marked (`html_safe_whole_defs`). Unlike `plain_text_helpers`' safe default, an unread return (`article.title`) keeps
 /// the method out: a `link_to` label or `content_tag` content is unescaped only on this evidence.
@@ -5362,7 +5372,7 @@ fn element_helpers(
             returns(&m.body, &mut out);
             let element = |e: &Expr| match &*strip_to_s(e).node {
                 ExprNode::Send { recv: None, method, block, .. } => {
-                    if block.is_some() && (defines(module, method.as_str()) || index.contains_key(method)) {
+                    if block_breaks(block) || (block.is_some() && (defines(module, method.as_str()) || index.contains_key(method))) {
                         false
                     } else if defines(module, method.as_str()) {
                         found.contains(&(module.clone(), method.as_str().to_string()))
@@ -5377,7 +5387,7 @@ fn element_helpers(
                     ExprNode::Const { path } => {
                         let joined = path.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("::");
                         if joined == "ActionView::ViewHelpers" {
-                            is_view_helper_element(method.as_str())
+                            !block_breaks(block) && is_view_helper_element(method.as_str())
                         } else {
                             block.is_none() && found.contains(&(joined, method.as_str().to_string()))
                         }
@@ -5597,7 +5607,7 @@ fn is_html_safe_text(e: &Expr, index: &HashMap<Symbol, ClassId>) -> bool {
         Some(ExprNode::Const { path }) => {
             let joined = path.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("::");
             if joined == "ActionView::ViewHelpers" {
-                return is_view_helper_element(method.as_str());
+                return !block_breaks(block) && is_view_helper_element(method.as_str());
             }
             // Not an app helper given a block: a `break` in it answers the call with the block's value instead.
             if block.is_some() || !HELPER_METHODS.with(|h| h.borrow().contains_key(&joined)) {
