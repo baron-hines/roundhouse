@@ -94,6 +94,10 @@ mod route_redirect_location;
 mod nested_record_form_app;
 #[path = "spinel_toolchain/nested_record_form.rs"]
 mod nested_record_form;
+#[path = "support/scopeless_form_fields_app.rs"]
+mod scopeless_form_fields_app;
+#[path = "spinel_toolchain/scopeless_form_fields.rs"]
+mod scopeless_form_fields;
 #[path = "support/command_argument_parens_app.rs"]
 mod command_argument_parens_app;
 #[path = "spinel_toolchain/command_argument_parens.rs"]

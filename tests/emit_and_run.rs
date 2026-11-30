@@ -21582,6 +21582,10 @@ fn an_html_safe_method_is_trusted_by_its_owner_on_spinel() {
     html_safe_method_owner::app().run_spinel(&html_safe_method_owner::render_script()).assert_passes();
 }
 
+#[path = "support/scopeless_form_fields_app.rs"]
+mod scopeless_form_fields_app;
+#[path = "emit_and_run/scopeless_form_fields.rs"]
+mod scopeless_form_fields;
 #[path = "support/content_tag_options.rs"]
 mod content_tag_options;
 
