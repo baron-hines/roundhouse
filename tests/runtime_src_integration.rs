@@ -1419,7 +1419,14 @@ fn every_runtime_method_body_concretely_typed() {
     // `find_each` walks its own records by key, copied from `@records` as
     // `order_parts!` copies them (+2 in active_record/relation.rb); the
     // unloaded relation's primary-key reorder adds none.
-    const CEILING: usize = 1024;
+    // MEASURED 1033 on Rails.application.message_verifier (main d993cc300:
+    // 1024): `ActiveSupport::MessageVerifier#generate` signs a value of any
+    // type, and `verify` answers the JSON value it reads back, a value of
+    // any shape, as the signed cookie jar's is (+9 in
+    // action_controller/application_message_verifier.rb); `decode` and
+    // `url_safe_as_strict` are typed and add none. Every other file equals
+    // main's. The ceiling is the measure.
+    const CEILING: usize = 1033;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"
