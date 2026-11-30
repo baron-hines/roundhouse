@@ -596,6 +596,24 @@ pub(crate) fn keyword_refusal(span: Span, policy: KeywordPolicy) -> Diagnostic {
     )
 }
 
+/// Collapse identical `keyword_refusal` diagnostics produced by both
+/// `lower::forwarding::apply` (before post-analyze rewrites) and
+/// `analyze::forwarding::diagnose`.
+pub fn dedup_keyword_refusals(diags: &mut Vec<Diagnostic>) {
+    let mut seen = HashSet::default();
+    diags.retain(|d| {
+        let is_kw_refusal = matches!(
+            &d.kind,
+            crate::diagnostic::DiagnosticKind::Unsupported { target: None, construct, .. }
+                if matches!(
+                    construct.as_str(),
+                    "keyword splat into full argument forwarding" | "keyword splat in ordinary super"
+                )
+        );
+        !is_kw_refusal || seen.insert((d.span, d.message.clone()))
+    });
+}
+
 /// Classify before projection. Source copies sharing a span must agree:
 /// a cloned concern body can have different contracts in two includers.
 pub(crate) fn keyword_calls(app: &App) -> HashMap<Span, KeywordPolicy> {
