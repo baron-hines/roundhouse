@@ -1438,6 +1438,19 @@ fn answer_file(
                     ResolvedConstant::Value { declaration: id, name: Arc::new(ClassId(Symbol::from(hoisted_name(name).as_ref()))), runtime, runtime_decl, singleton: name.contains("::<") }
                 }
             });
+        // Not a top-level declaration for `A::B`: Ruby 2.5+ looks `B` up in `A` and its ancestors short of Object, and
+        // raises NameError rather than answer `::B` (Rubydex v0.4.2 searches Object too, so `Net::HTTP::Post` became `::Post`).
+        let qualifier = source.text.get(..key as usize).and_then(|before| before.strip_suffix("::")).map(|before| {
+            let start = before.rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).map_or(0, |i| i + 1);
+            &before[start..]
+        });
+        let top_level = |resolved: &ResolvedConstant| match resolved {
+            ResolvedConstant::Namespace { class, .. } => !class.0.as_str().contains("::"),
+            ResolvedConstant::Value { name, .. } => !name.0.as_str().contains("::"),
+        };
+        let target = target.filter(|resolved| {
+            !(qualifier.is_some_and(|q| !q.is_empty() && q != "Object") && top_level(resolved))
+        });
         match answers.references.entry(key) {
             Entry::Vacant(slot) => {
                 if !exact {
@@ -1604,6 +1617,45 @@ fn answer_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `A::B` names `A`'s own `B` (or an ancestor's short of Object), as Ruby 2.5+ looks it up: a top-level `B` alone
+    /// answers NameError there. `::B`, `Object::B` and a bare `B` still name the top-level one.
+    #[test]
+    fn a_scoped_reference_does_not_reach_a_top_level_constant() {
+        let sources = vec![SourceFile {
+            path: "app/models/probe.rb".into(),
+            text: "\
+class Post; end
+class Comment
+  class Note; end
+end
+class Reply < Comment; end
+class Probe
+  def run
+    [Comment::Post, ::Post, Object::Post, Post, Comment::Note, Reply::Note]
+  end
+end
+".into(),
+        }];
+        let resolver = ConstResolver::from_app_sources(&sources);
+        let text = &sources[0].text;
+        // The reference sits where its final name starts, inside a needle that occurs once.
+        let at = |needle: &str, name: &str| {
+            let start = (text.find(needle).unwrap() + needle.rfind(name).unwrap()) as u32;
+            let span = Span { file: FileId(1), start, end: start + name.len() as u32 };
+            match resolver.reference(span, &[Symbol::from(name)]) {
+                Some(Some(ResolvedConstant::Namespace { class, .. })) => Some(class.0.to_string()),
+                _ => None,
+            }
+        };
+        let post = Some("Post".to_string());
+        assert_eq!(at("[Comment::Post", "Post"), None);
+        assert_eq!(at(", ::Post", "Post"), post);
+        assert_eq!(at(", Object::Post", "Post"), post);
+        assert_eq!(at(", Post,", "Post"), post);
+        assert_eq!(at("Comment::Note", "Note"), Some("Comment::Note".to_string()));
+        assert_eq!(at("Reply::Note", "Note"), Some("Comment::Note".to_string()));
+    }
 
     #[test]
     fn singleton_namespace_answers_use_hoisted_names() {
