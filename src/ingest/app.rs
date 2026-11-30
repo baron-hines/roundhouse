@@ -4515,7 +4515,8 @@ fn drop_discarded_permits(body: &mut crate::expr::Expr) {
 }
 
 /// Each model's [`crate::dialect::Model::mixin_sends`]: the Dirty spellings the instance methods of the modules it
-/// includes send, through the modules those include.
+/// includes send, through the modules those include, and the ones a library class sends that name one of its
+/// columns (a service object's `run.answered_at_will_change!`).
 fn record_mixin_sends(app: &mut App) {
     use crate::dialect::MethodReceiver;
     use crate::expr::{Expr, ExprNode};
@@ -4537,6 +4538,12 @@ fn record_mixin_sends(app: &mut App) {
             by.entry(&c.name).or_default().push(c);
             by
         });
+    let mut library_sends = crate::det::HashSet::default();
+    for class in &app.library_classes {
+        for method in &class.methods {
+            walk(&method.body, &mut library_sends);
+        }
+    }
     let mut found: Vec<Vec<crate::ident::Symbol>> = Vec::new();
     for model in &app.models {
         let mut pending = crate::analyze::model_includes(model);
@@ -4553,6 +4560,7 @@ fn record_mixin_sends(app: &mut App) {
                 pending.extend(module.includes.iter().cloned());
             }
         }
+        sends.extend(library_sends.iter().filter(|s| names_a_column_of(model, s.as_str())).cloned());
         // Only the names the model's demand reads: the per-column Dirty spellings it synthesizes on demand.
         let mut sends: Vec<_> = sends.into_iter().filter(|s| crate::lower::model_to_library::schema::is_pending_change_spelling(s.as_str())).collect();
         sends.sort_by(|a, b| a.as_str().cmp(b.as_str()));
@@ -4561,6 +4569,15 @@ fn record_mixin_sends(app: &mut App) {
     for (model, sends) in app.models.iter_mut().zip(found) {
         model.mixin_sends = sends;
     }
+}
+
+/// Whether `name` is a per-column Dirty spelling of one of `model`'s columns.
+fn names_a_column_of(model: &crate::dialect::Model, name: &str) -> bool {
+    model.attributes.fields.keys().any(|column| {
+        super::built_send::DIRTY_AFFIXES
+            .iter()
+            .any(|(prefix, suffix)| name.strip_prefix(prefix).and_then(|n| n.strip_suffix(suffix)) == Some(column.as_str()))
+    })
 }
 
 /// Drop every Validation item of each refused `validates` call, as an

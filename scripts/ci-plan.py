@@ -121,6 +121,7 @@ SPINEL_TESTS = [
     "routes_segment_pattern_spinel",
     "open_telemetry_stub_spinel",
     "spinel_mini_profiler",
+    "typed_store_rails_spinel",
     "sitemap_generator_spinel",
     "batches_order_spinel",
     "serialize_coder_where_spinel",
