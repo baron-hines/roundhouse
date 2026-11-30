@@ -83,13 +83,6 @@ mod form_builder_fields;
 #[path = "emit_and_run/time_zone_tzinfo.rs"]
 mod time_zone_tzinfo;
 
-<<<<<<< HEAD
-#[path = "support/scopeless_form_fields_app.rs"]
-mod scopeless_form_fields_app;
-#[path = "emit_and_run/scopeless_form_fields.rs"]
-mod scopeless_form_fields;
-||||||| ac82ee110
-=======
 #[path = "support/singleton_url_options_app.rs"]
 mod singleton_url_options_app;
 #[path = "emit_and_run/singleton_url_options.rs"]
@@ -98,7 +91,6 @@ mod singleton_url_options;
 mod layout_controller_name_app;
 #[path = "emit_and_run/layout_controller_name.rs"]
 mod layout_controller_name;
->>>>>>> dcdcae1f376c478e949845ad5911e431f296de70
 #[path = "emit_and_run/current_page.rs"]
 mod current_page;
 #[path = "emit_and_run/strict_json_render_escape.rs"]
@@ -21584,6 +21576,10 @@ fn an_html_safe_method_is_trusted_by_its_owner_on_spinel() {
     html_safe_method_owner::app().run_spinel(&html_safe_method_owner::render_script()).assert_passes();
 }
 
+#[path = "support/scopeless_form_fields_app.rs"]
+mod scopeless_form_fields_app;
+#[path = "emit_and_run/scopeless_form_fields.rs"]
+mod scopeless_form_fields;
 #[path = "support/content_tag_options.rs"]
 mod content_tag_options;
 

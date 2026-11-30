@@ -90,6 +90,10 @@ mod aasm;
 mod nested_record_form_app;
 #[path = "spinel_toolchain/nested_record_form.rs"]
 mod nested_record_form;
+#[path = "support/scopeless_form_fields_app.rs"]
+mod scopeless_form_fields_app;
+#[path = "spinel_toolchain/scopeless_form_fields.rs"]
+mod scopeless_form_fields;
 #[path = "support/command_argument_parens_app.rs"]
 mod command_argument_parens_app;
 #[path = "spinel_toolchain/command_argument_parens.rs"]
@@ -98,13 +102,6 @@ mod command_argument_parens;
 mod extension_gem_package_app;
 #[path = "spinel_toolchain/extension_gem_package.rs"]
 mod extension_gem_package;
-<<<<<<< HEAD
-#[path = "support/scopeless_form_fields_app.rs"]
-mod scopeless_form_fields_app;
-#[path = "spinel_toolchain/scopeless_form_fields.rs"]
-mod scopeless_form_fields;
-||||||| ac82ee110
-=======
 #[path = "support/singleton_url_options_app.rs"]
 mod singleton_url_options_app;
 #[path = "spinel_toolchain/singleton_url_options.rs"]
@@ -113,7 +110,6 @@ mod singleton_url_options;
 mod layout_controller_name_app;
 #[path = "spinel_toolchain/layout_controller_name.rs"]
 mod layout_controller_name;
->>>>>>> dcdcae1f376c478e949845ad5911e431f296de70
 #[path = "support/json_held_values_app.rs"]
 mod json_held_values_app;
 #[path = "spinel_toolchain/json_held_values.rs"]
