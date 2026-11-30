@@ -937,7 +937,7 @@ fn handle_alter_column_default(after: &str, words: &[(usize, String)], table_sym
     let Some(value) = try_read_string_literal(after, expr_start) else { return };
     if let Some(table) = schema.tables.get_mut(&table_sym) {
         if let Some(col) = table.columns.iter_mut().find(|c| c.name.as_str() == col_name) {
-            col.default = Some(value);
+            col.default = if col.array { array_default_json(&value, &col.col_type) } else { Some(value) };
         }
     }
 }
@@ -1664,7 +1664,8 @@ mod tests {
     use super::*;
 
     /// An array column reads as the schema.rb `array: true` column it dumps to, so the targets that store arrays
-    /// (`tests/array_column_storage.rs`) read it alike; a non-empty default of another kind stays no default, as there.
+    /// (`tests/array_column_storage.rs`) read it alike, its default set inline or by `ALTER COLUMN`; a non-empty default
+    /// of another kind stays no default, as there.
     #[test]
     fn an_array_column_reads_as_its_schema_rb_array_column() {
         let sql = br#"CREATE TABLE public.articles (
@@ -1672,8 +1673,12 @@ mod tests {
     tag_ids bigint[],
     labels character varying[] DEFAULT '{}'::character varying[] NOT NULL,
     owner_ids bigint[] DEFAULT '{1,2}'::bigint[] NOT NULL,
-    aliases text[] DEFAULT '{a}'::text[]
+    aliases text[] DEFAULT '{a}'::text[],
+    later_ids bigint[],
+    later_empty bigint[]
 );
+ALTER TABLE ONLY public.articles ALTER COLUMN later_ids SET DEFAULT '{3,4}'::bigint[];
+ALTER TABLE ONLY public.articles ALTER COLUMN later_empty SET DEFAULT '{}'::bigint[];
 "#;
         let rb = br#"ActiveRecord::Schema[8.1].define(version: 1) do
   create_table "articles", force: :cascade do |t|
@@ -1681,6 +1686,8 @@ mod tests {
     t.string "labels", array: true, default: [], null: false
     t.bigint "owner_ids", array: true, default: [1, 2], null: false
     t.text "aliases", array: true, default: [5]
+    t.bigint "later_ids", array: true, default: [3, 4]
+    t.bigint "later_empty", array: true, default: []
   end
 end
 "#;
@@ -1690,7 +1697,7 @@ end
             schema.tables.get(&Symbol::from("articles")).unwrap()
                 .columns.iter().find(|c| c.name.as_str() == name).cloned().unwrap()
         };
-        for name in ["tag_ids", "labels", "owner_ids", "aliases"] {
+        for name in ["tag_ids", "labels", "owner_ids", "aliases", "later_ids", "later_empty"] {
             let (sql_column, rb_column) = (column(&from_sql, name), column(&from_rb, name));
             assert!(sql_column.array, "{name}");
             assert_eq!(format!("{:?}", sql_column.col_type), format!("{:?}", rb_column.col_type), "{name}");
