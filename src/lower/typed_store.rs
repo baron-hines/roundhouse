@@ -244,16 +244,9 @@ pub(crate) fn push_typed_store_methods(methods: &mut Vec<MethodDef>, model: &Mod
             // narrows it immediately, so nothing downstream stays wide.
             let (writer_ty, writer_value) = if a.is_bool {
                 (Ty::Untyped, bool_cast(value_ref()))
-            } else if !a.is_array && matches!(a.decl_ty.as_str(), "integer" | "big_integer") {
+            } else if is_integer(a) {
                 // (ActiveModel's Integer cast: a form's "3" is stored as 3, "" as nil)
-                let cast = sp_expr(ExprNode::Send {
-                    recv: Some(sp_expr(ExprNode::Const { path: vec![Symbol::from("TypedStore")] })),
-                    method: Symbol::from("cast_integer"),
-                    args: vec![value_ref()],
-                    block: None,
-                    parenthesized: true,
-                });
-                (Ty::Untyped, cast)
+                (Ty::Untyped, integer_cast(value_ref()))
             } else {
                 (attr_ty, value_ref())
             };
@@ -282,7 +275,7 @@ pub(crate) fn push_typed_store_methods(methods: &mut Vec<MethodDef>, model: &Mod
 /// runtime's `TypedStore::Accessor` over three generated private
 /// methods: `__rh_<col>_keys`, `__rh_<col>_default(key)` (the
 /// declared default, evaluated when that key is read) and
-/// `__rh_<col>_cast(key, value)` (a boolean attribute's cast). Only a
+/// `__rh_<col>_cast(key, value)` (a boolean or integer attribute's cast). Only a
 /// model whose own body reads the column as a Hash gets it, so a store
 /// read through its accessors alone (lobsters' `User#settings`) keeps
 /// the column reader every target has.
@@ -324,10 +317,18 @@ fn push_store_hash_methods(methods: &mut Vec<MethodDef>, model: &Model, col: &Sy
     defaults.push(otherwise(nil()));
     let mut casts: Vec<crate::expr::Arm> = attrs
         .iter()
-        .filter(|a| a.is_bool)
-        .map(|a| arm(a.name.as_str(), bool_cast(sp_expr(ExprNode::Var { id: VarId(0), name: value.clone() }))))
+        .filter_map(|a| {
+            let v = sp_expr(ExprNode::Var { id: VarId(0), name: value.clone() });
+            if a.is_bool {
+                Some(arm(a.name.as_str(), bool_cast(v)))
+            } else if is_integer(a) {
+                Some(arm(a.name.as_str(), integer_cast(v)))
+            } else {
+                None
+            }
+        })
         .collect();
-    // No boolean attribute, no cast: a `case` with only an `else` is not
+    // No boolean or integer attribute, no cast: a `case` with only an `else` is not
     // Ruby, so the body is the value itself.
     let cast_body = if casts.is_empty() {
         sp_expr(ExprNode::Var { id: VarId(0), name: value.clone() })
@@ -399,13 +400,7 @@ fn read_body(col: &Symbol, a: &TypedStoreAttr) -> Expr {
     let read = read_send(col, a, default);
     // (a stored "5" is 5 to the gem's TypedHash, which casts what it loads through the field)
     if is_integer(a) {
-        return sp_expr(ExprNode::Send {
-            recv: Some(sp_expr(ExprNode::Const { path: vec![Symbol::from("TypedStore")] })),
-            method: Symbol::from("cast_integer"),
-            args: vec![read],
-            block: None,
-            parenthesized: true,
-        });
+        return integer_cast(read);
     }
     read
 }
@@ -496,13 +491,17 @@ fn defaults_hash(attrs: &[TypedStoreAttr]) -> Expr {
 
 /// The gem casts a declared default through the attribute's type: an `s.integer` default of "3" is 3.
 fn default_cast(a: &TypedStoreAttr, default: Expr) -> Expr {
-    if a.is_array || !matches!(a.decl_ty.as_str(), "integer" | "big_integer") || matches!(&*default.node, ExprNode::Lit { value: Literal::Int { .. } }) {
+    if !is_integer(a) || matches!(&*default.node, ExprNode::Lit { value: Literal::Int { .. } }) {
         return default;
     }
+    integer_cast(default)
+}
+
+fn integer_cast(value: Expr) -> Expr {
     sp_expr(ExprNode::Send {
         recv: Some(sp_expr(ExprNode::Const { path: vec![Symbol::from("TypedStore")] })),
         method: Symbol::from("cast_integer"),
-        args: vec![default],
+        args: vec![value],
         block: None,
         parenthesized: true,
     })

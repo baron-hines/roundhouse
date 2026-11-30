@@ -158,6 +158,7 @@ fn the_store_column_reads_and_writes_as_a_hash() {
     s.string :timezone, blank: false, default: DEFAULT_TIMEZONE
     s.string :plan_name
     s.boolean :gift_cards_activated, default: false
+    s.integer :seats
   end
 
   def plan_name
@@ -182,6 +183,10 @@ shop.settings["plan_name"] = "plus"
 raise "write through #{shop.plan_name.inspect}" unless shop.plan_name == "plus"
 raise "cast bool" unless shop.gift_cards_activated == true
 raise "indifferent" unless shop.settings.fetch("gift_cards_activated") == true
+shop.settings[:seats] = ""
+raise "blank int #{shop.settings[:seats].inspect}" unless shop.settings[:seats].nil?
+shop.settings[:seats] = "7"
+raise "cast int #{shop.settings[:seats].inspect}" unless shop.settings[:seats] == 7
 shop.save!
 again = Shop.find(shop.id)
 raise "persisted #{again.settings.to_h.inspect}" unless again.plan_name == "plus" && again.gift_cards_activated
