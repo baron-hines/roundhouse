@@ -23385,3 +23385,7 @@ mod batches_order;
 mod command_argument_parens_app;
 #[path = "emit_and_run/command_argument_parens.rs"]
 mod command_argument_parens;
+#[path = "support/serialize_coder_where.rs"]
+mod serialize_coder_where_contract;
+#[path = "emit_and_run/serialize_coder_where.rs"]
+mod serialize_coder_where;
