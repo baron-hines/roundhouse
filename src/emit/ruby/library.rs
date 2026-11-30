@@ -4436,7 +4436,8 @@ pub(crate) fn apply_helper_lowering(lcs: &mut [LibraryClass], app: &App) {
     let helper_modules: BTreeSet<ClassId> =
         app.helper_method_index.values().cloned().collect();
     PLAIN_HELPERS.with(|p| *p.borrow_mut() = plain_text_helpers(&app.library_classes, &helper_modules, &app.html_safe_method_owners));
-    ELEMENT_HELPERS.with(|p| *p.borrow_mut() = element_helpers(&app.library_classes, &helper_modules, &app.html_safe_method_owners));
+    ELEMENT_HELPERS.with(|p| *p.borrow_mut() = element_helpers(&app.library_classes, &helper_modules, &app.html_safe_method_owners, &app.helper_method_index));
+    PASSTHROUGH_HELPERS.with(|p| *p.borrow_mut() = passthrough_helpers(&app.library_classes, &helper_modules));
     HELPER_METHODS.with(|p| {
         *p.borrow_mut() = app
             .library_classes
@@ -5269,6 +5270,8 @@ thread_local! {
     static PLAIN_HELPERS: std::cell::RefCell<HashMap<(String, String), HelperReturn>> = Default::default();
     /// The app helpers `(module, method)` whose every return is an element (`element_helpers`).
     static ELEMENT_HELPERS: std::cell::RefCell<std::collections::HashSet<(String, String)>> = Default::default();
+    /// The app helpers whose every return is one of these positional arguments as given (`passthrough_helpers`).
+    static PASSTHROUGH_HELPERS: std::cell::RefCell<HashMap<(String, String), Vec<usize>>> = Default::default();
     /// Each helper module's own methods, and the module whose method body is being rewritten.
     static HELPER_METHODS: std::cell::RefCell<HashMap<String, std::collections::HashSet<String>>> = Default::default();
     static CURRENT_HELPER: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
@@ -5284,6 +5287,63 @@ enum HelperReturn {
     Args(Vec<usize>),
 }
 
+/// The app helper methods whose every return is a fixed positional parameter as given (`def identity(v) = v`), with
+/// those parameters' positions. Not `HelperReturn::Args`, which also admits a plain-text alternative: a helper that
+/// may answer its own text is no safe buffer whatever its argument.
+fn passthrough_helpers(lcs: &[LibraryClass], helper_modules: &BTreeSet<ClassId>) -> HashMap<(String, String), Vec<usize>> {
+    fn tails<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
+        match &*e.node {
+            ExprNode::Seq { exprs } => match exprs.last() {
+                Some(last) => tails(last, out),
+                None => out.push(e),
+            },
+            ExprNode::If { then_branch, else_branch, .. } => {
+                tails(then_branch, out);
+                tails(else_branch, out);
+            }
+            ExprNode::Case { arms, .. } => {
+                for arm in arms {
+                    tails(&arm.body, out);
+                }
+                out.push(e);
+            }
+            ExprNode::Return { value } => tails(value, out),
+            _ => out.push(e),
+        }
+    }
+    fn returns<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
+        e.node.for_each_child(&mut |c| returns(c, out));
+        if let ExprNode::Return { value } = &*e.node {
+            tails(value, out);
+        }
+    }
+    let mut out = HashMap::default();
+    for lc in lcs.iter().filter(|lc| helper_modules.contains(&lc.name)) {
+        for m in &lc.methods {
+            let fixed_arity = m.params.iter().all(|p| p.keyword || (p.default.is_none() && !p.rest && !p.forwarding));
+            if !fixed_arity {
+                continue;
+            }
+            let mut ends = Vec::new();
+            tails(&m.body, &mut ends);
+            returns(&m.body, &mut ends);
+            let positions: Option<Vec<usize>> = ends
+                .iter()
+                .map(|e| match &*e.node {
+                    ExprNode::Var { name, .. } => m.params.iter().position(|p| p.name == *name && !p.keyword),
+                    _ => None,
+                })
+                .collect();
+            if let Some(mut positions) = positions.filter(|p| !p.is_empty()) {
+                positions.sort_unstable();
+                positions.dedup();
+                out.insert((lc.name.0.as_str().to_string(), m.name.as_str().to_string()), positions);
+            }
+        }
+    }
+    out
+}
+
 /// The app helper methods whose every return is an element: a framework tag helper's, another such helper's, or one
 /// whose `.html_safe` was erased. Unlike `plain_text_helpers`' safe default, an unread return (`article.title`) keeps
 /// the method out: a `link_to` label or `content_tag` content is unescaped only on this evidence.
@@ -5291,6 +5351,7 @@ fn element_helpers(
     lcs: &[LibraryClass],
     helper_modules: &BTreeSet<ClassId>,
     html_safe: &BTreeSet<(String, String)>,
+    index: &HashMap<Symbol, ClassId>,
 ) -> std::collections::HashSet<(String, String)> {
     fn tails<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
         match &*e.node {
@@ -5324,7 +5385,11 @@ fn element_helpers(
         .flat_map(|lc| lc.methods.iter().map(move |m| (lc.name.0.as_str().to_string(), m)))
         .collect();
     let defines = |module: &str, name: &str| methods.iter().any(|(md, m)| md == module && m.name.as_str() == name);
-    let mut found: std::collections::HashSet<(String, String)> = html_safe.iter().cloned().collect();
+    // Not every marked method: a mark names a module and a method, not which side, and only a helper module's
+    // methods are its module functions here (`Twin1#badge` is marked, `Twin1.badge` is plain).
+    let helper_names: std::collections::HashSet<&str> = helper_modules.iter().map(|m| m.0.as_str()).collect();
+    let mut found: std::collections::HashSet<(String, String)> =
+        html_safe.iter().filter(|(m, _)| helper_names.contains(m.as_str())).cloned().collect();
     loop {
         let before = found.len();
         for (module, m) in &methods {
@@ -5339,6 +5404,9 @@ fn element_helpers(
                 ExprNode::Send { recv: None, method, .. } => {
                     if defines(module, method.as_str()) {
                         found.contains(&(module.clone(), method.as_str().to_string()))
+                    } else if let Some(owner) = index.get(method) {
+                        // An app helper of the name is what the bare call reaches before the framework's.
+                        found.contains(&(owner.0.as_str().to_string(), method.as_str().to_string()))
                     } else {
                         is_view_helper_element(method.as_str())
                     }
@@ -5556,7 +5624,7 @@ fn is_view_helper_element(method: &str) -> bool {
 }
 
 /// A `link_to` label or `content_tag` content Rails holds as a safe buffer: a framework element, or an app helper
-/// known to answer one (`element_helpers`), or one handing back an argument that is (`HelperReturn::Args`). A bare call
+/// known to answer one (`element_helpers`), or one only handing back an argument that is (`passthrough_helpers`). A bare call
 /// is the enclosing helper module's own method when it defines one, as Ruby dispatches it, else the indexed helper's.
 fn is_html_safe_text(e: &Expr, index: &HashMap<Symbol, ClassId>) -> bool {
     let e = strip_to_s(e);
@@ -5568,6 +5636,9 @@ fn is_html_safe_text(e: &Expr, index: &HashMap<Symbol, ClassId>) -> bool {
             let joined = path.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("::");
             if joined.ends_with("ViewHelpers") {
                 return is_view_helper_element(method.as_str());
+            }
+            if !HELPER_METHODS.with(|h| h.borrow().contains_key(&joined)) {
+                return false;
             }
             joined
         }
@@ -5586,9 +5657,9 @@ fn is_html_safe_text(e: &Expr, index: &HashMap<Symbol, ClassId>) -> bool {
     if ELEMENT_HELPERS.with(|h| h.borrow().contains(&key)) {
         return true;
     }
-    match PLAIN_HELPERS.with(|p| p.borrow().get(&key).cloned()) {
-        Some(HelperReturn::Args(idxs)) => idxs.iter().all(|&i| args.get(i).is_some_and(|a| is_html_safe_text(a, index))),
-        _ => false,
+    match PASSTHROUGH_HELPERS.with(|p| p.borrow().get(&key).cloned()) {
+        Some(idxs) => idxs.iter().all(|&i| args.get(i).is_some_and(|a| is_html_safe_text(a, index))),
+        None => false,
     }
 }
 
