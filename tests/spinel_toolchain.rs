@@ -98,10 +98,22 @@ mod command_argument_parens;
 mod extension_gem_package_app;
 #[path = "spinel_toolchain/extension_gem_package.rs"]
 mod extension_gem_package;
+<<<<<<< HEAD
 #[path = "support/scopeless_form_fields_app.rs"]
 mod scopeless_form_fields_app;
 #[path = "spinel_toolchain/scopeless_form_fields.rs"]
 mod scopeless_form_fields;
+||||||| ac82ee110
+=======
+#[path = "support/singleton_url_options_app.rs"]
+mod singleton_url_options_app;
+#[path = "spinel_toolchain/singleton_url_options.rs"]
+mod singleton_url_options;
+#[path = "support/layout_controller_name_app.rs"]
+mod layout_controller_name_app;
+#[path = "spinel_toolchain/layout_controller_name.rs"]
+mod layout_controller_name;
+>>>>>>> dcdcae1f376c478e949845ad5911e431f296de70
 #[path = "support/json_held_values_app.rs"]
 mod json_held_values_app;
 #[path = "spinel_toolchain/json_held_values.rs"]
@@ -580,8 +592,8 @@ fn rails_root_join_takes_any_number_of_parts_natively() {
 
 /// The native half of `rails_health_check::the_rails_health_check_answers_up`:
 /// `/up` routes to the synthesized `Rails::HealthController`, which
-/// compiles and answers the green page. `main.rb` boots the server
-/// under AOT, so its `instantiate_controller` arm is checked as text.
+/// compiles and answers the green page. The `instantiate_controller`
+/// arm of `main.rb` is checked as text.
 #[test]
 #[ignore = "requires the Spinel toolchain, run in its CI lane"]
 fn the_rails_health_check_answers_up_natively() {
@@ -1026,3 +1038,7 @@ mod dirty_will_change;
 mod keyword_splat_beside_keywords_contract;
 #[path = "spinel_toolchain/keyword_splat_beside_keywords.rs"]
 mod keyword_splat_beside_keywords;
+#[path = "support/forwarding_spinel_native.rs"]
+mod forwarding_spinel_native;
+#[path = "spinel_toolchain/forwarding_spinel_native.rs"]
+mod forwarding_spinel_native_tests;

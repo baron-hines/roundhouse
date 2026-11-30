@@ -608,6 +608,7 @@ impl Overlay {
             roundhouse::session::analyze_and_lower(&mut app)
         };
         let mut found: Vec<_> = ingest_diags.into_iter().chain(diagnose(&app)).chain(lower_diags).collect();
+        roundhouse::analyze::dedup_keyword_refusals(&mut found);
         // As the CLI does: a gem's code the app does not reach is no error of the emitted program.
         roundhouse::source_gem_shake::demote_unreached_gem_errors(&app, &mut found);
         // As the CLI does: what the target's runtime answers is no error of its tree.
