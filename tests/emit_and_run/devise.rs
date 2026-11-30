@@ -211,7 +211,7 @@ fn devise_authenticated_asks_the_warden_proxy_its_engine_stacks() {
         .emit(BuildTarget::Ruby);
     assert!(!errors.iter().any(|e| e.contains("request constraint")), "{errors:#?}");
     let guards = std::fs::read_to_string(tree.join("app/models/roundhouse_route_guards.rb")).expect("guards");
-    assert!(guards.contains("request.env[\"warden\"].send(:authenticate?, scope: :user) && true"), "{guards}");
+    assert!(guards.contains("request.env[\"warden\"].__send__(:authenticate?, scope: :user) && true"), "{guards}");
 }
 
 /// A gem's `Devise.token` (devise-jwt's `Devise.jwt` is written this way) yields a settings object of the gem's own, not `Devise`:
@@ -1364,7 +1364,9 @@ def req(verb, path, body = "")
   [status, headers, chunks.join]
 end
 flashes = lambda do
-  $jar.select { |k, _| k.start_with?("flash_") }.map { |k, v| ActionDispatch::Flash.cookie_flashes(URI.decode_www_form_component(v), k) }.reduce({}, :merge)
+  key = Rails.application.session_cookie_key
+  raw = $jar[key]
+  raw.nil? ? {} : ActionDispatch::CookieStore.inbound_flash(ActionDispatch::CookieStore.restore(URI.decode_www_form_component(raw), key))
 end
 
 req("GET", "/account/new")

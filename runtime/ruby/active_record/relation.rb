@@ -2309,12 +2309,14 @@ module ActiveRecord
       h
     end
 
-    # `find_each` — Rails batches; corpus sizes make one load the same
-    # answer. Loop duplicated from `each`: a nested `{ |x| yield x }`
-    # left `x` as TyVar under Bar A.
-    def find_each
+    # `find_each` — Rails batches in primary-key order, the scope's own
+    # order ignored (8.1 `batches.rb`, `order:` :asc or :desc); one load
+    # in that order walks the same rows. Loop duplicated from `each`: a
+    # nested `{ |x| yield x }` left `x` as TyVar under Bar A.
+    def find_each(order: :asc)
       return self unless block_given?
-      records = loaded_records
+      ensure_batch_order!(order)
+      records = batch_records(order)
       i = 0
       n = records.length
       while i < n
@@ -2324,14 +2326,61 @@ module ActiveRecord
       self
     end
 
-    # `find_in_batches` — Rails yields successive Arrays of rows.
-    # Corpus sizes make one load the same answer as find_each; yield
-    # the whole page as a single batch. Campfire's unread fanout /
-    # push paths call this on memberships.
-    def find_in_batches
-      records = loaded_records
-      yield records
+    # `find_in_batches` — Rails yields successive Arrays of `batch_size`
+    # rows in primary-key order, as `find_each` walks them. Campfire's
+    # unread fanout / push paths call this on memberships.
+    def find_in_batches(batch_size: 1000, order: :asc)
+      ensure_batch_order!(order)
+      # (Rails' `LIMIT 0` reads no batch, and SQLite's `LIMIT -1` all of them in one)
+      return self if batch_size == 0
+      records = batch_records(order)
+      size = batch_size < 0 ? records.length : batch_size
+      i = 0
+      n = records.length
+      while i < n
+        batch = []
+        j = i
+        while j < n && j < i + size
+          batch << records[j]
+          j += 1
+        end
+        yield batch
+        i = j
+      end
       self
+    end
+
+    # The relation Rails' batches walk: its rows by primary key, whatever order the scope gave (it logs that it
+    # ignores it), within the scope's limit.
+    # The rows Rails' batches walk: by primary key, whatever order the scope gave (it logs that it ignores it), within
+    # the scope's limit; a loaded relation's own records, sorted so, with what was changed on them.
+    # (an Array of directions, one per cursor column, is not taken: the cursor here is the primary key alone)
+    def ensure_batch_order!(order)
+      return if order == :asc || order == :desc
+      raise ArgumentError, ":order must be :asc or :desc or an array consisting of :asc or :desc, got #{order.inspect}"
+    end
+
+    def batch_records(order)
+      # (the query's term quotes the key, as `order(id: :asc)` does: a key named after an SQL keyword reads bare as syntax)
+      term = @model.primary_key.to_s + (order == :desc ? " DESC" : " ASC")
+      query = format_order_hash({ @model.primary_key.to_s.to_sym => (order == :desc ? :desc : :asc) })
+      loaded = @records
+      return batch_query(query) if loaded.nil?
+      # (copied as `order_parts!` copies its loaded cache: built by pushes, the copy has the records' own type)
+      sorted = []
+      i = 0
+      while i < loaded.length
+        sorted << loaded[i]
+        i += 1
+      end
+      sort_in_place!(sorted, [term]) ? sorted : batch_query(query)
+    end
+
+    def batch_query(term)
+      rel = spawn
+      rel.clear_ordering
+      rel.reordered!
+      rel.order_sql!(term).loaded_records
     end
 
     # Not split into `of:`-row relations: one batch is the same answer at corpus sizes (as `find_in_batches`), so the block and the enumerator are this relation.
@@ -2452,6 +2501,9 @@ module ActiveRecord
     end
 
     def first
+      # (a loaded relation answers its own first record, as Rails' `find_nth_with_limit` does: a query would drop its edits)
+      loaded = @records
+      return row_at(loaded, 0) unless loaded.nil?
       prior = @limit
       @limit = 1
       rows = to_a
@@ -3660,8 +3712,10 @@ module ActiveRecord
     def with_borrowed_condition(conditions)
       prior_null = @null
       prior_records = @records
-      pushed = add_condition(conditions, [], false)
+      pushed = false
       begin
+        # (inside the ensure: a refused predicate raises after add_condition has cleared @records)
+        pushed = add_condition(conditions, [], false)
         yield
       ensure
         pop_where if pushed
@@ -4069,6 +4123,10 @@ module ActiveRecord
     def column_predicate(col, val)
       col = sql_ident(col)
       qcol = col.include?(".") ? quote_qualified_ident(col) : "#{@table}.#{ActiveRecord.adapter.quote_column_name(col)}"
+      # A coded column's value, or each of an Array's (an `IN` list), is what the coder dumps, as Rails' serialized type
+      # casts it for the database.
+      coded = own_column_name(col)
+      return coded_predicate(coded, qcol, val) if coded_column?(coded) && !val.is_a?(Relation)
       if val.is_a?(Relation)
         # A relation value is Rails' subquery form —
         # `where(story_id: Tagging.where(...).select(:story_id))` →
@@ -4311,6 +4369,47 @@ module ActiveRecord
       return 1 if val == true && integer_column?(col)
       return 0 if val == false && integer_column?(col)
       val
+    end
+
+    # Rails' ArrayHandler over a serialized column: one element is that element's predicate (an Array again, so a
+    # nested one-element Array unwraps), several an `IN` list of what the coder dumps each to.
+    # Of an Array, the nils given are set aside before counting and add `IS NULL`; a value the coder dumps to nil
+    # leaves the list (HomogeneousIn).
+    def coded_predicate(col, qcol, val)
+      # (Rails dumps a Range's bounds; read as an untyped value here, they would leave the runtime's typing)
+      raise NotImplementedError, "a Range on serialized column #{col} is not carried by this build" if val.is_a?(Range)
+      return coded_predicate(col, qcol, val._primary_key_value) if val.is_a?(Base)
+      if val.is_a?(Array)
+        given = val.compact.map { |x| x.is_a?(Base) ? x._primary_key_value : x }
+        return coded_predicate(col, qcol, given[0]) if given.length == 1 && given.length == val.length
+        return "#{qcol} IS NULL" if given.empty? && !val.empty?
+        values_sql = if given.length == 1
+          coded_predicate(col, qcol, given[0])
+        else
+          dumped = []
+          given.each do |v|
+            d = @model._coded_where_value(col, v)
+            dumped << d unless d.nil?
+          end
+          # (HomogeneousIn keeps `IN (NULL)` when every value dumps to nil; an empty list would read as 1=0 and flip under NOT)
+          dumped.empty? && !given.empty? ? "#{qcol} IN (NULL)" : list_predicate(col, qcol, dumped)
+        end
+        return values_sql if given.length == val.length
+        return "(#{values_sql} OR #{qcol} IS NULL)"
+      end
+      dumped = @model._coded_where_value(col, val)
+      dumped.nil? ? "#{qcol} IS NULL" : "#{qcol} = #{bind_literal(dumped)}"
+    end
+
+    # `tasks.arguments` on Task's own relation is its `arguments`; a column of another table keeps its name.
+    def own_column_name(col)
+      return col unless col.include?(".")
+      table, name = col.split(".", 2)
+      table == @model.table_name.to_s ? name.to_s : col
+    end
+
+    def coded_column?(col)
+      !col.include?(".") && @model.schema_coded_columns.include?(col.to_sym)
     end
 
     def enum_column?(col)

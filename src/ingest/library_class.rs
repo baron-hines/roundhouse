@@ -4722,12 +4722,37 @@ fn walk_decl_body_hosted<'pr>(
                         let is_class_attr =
                             kw.starts_with("cattr_") || kw.starts_with("mattr_");
                         let mut names: Vec<Symbol> = Vec::new();
+                        let mut unread_splat = false;
                         if let Some(args) = call.arguments() {
                             for arg in args.arguments().iter() {
                                 if let Some(s) = symbol_value(&arg) {
                                     names.push(Symbol::from(s));
+                                } else if let Some(splat) = arg.as_splat_node() {
+                                    // `attr_reader *PROPERTIES` (mission_control's JobsRelation): the names a constant of the
+                                    // body above holds as a literal list. Not dropped where it holds no such list.
+                                    // Nor read off its value where the body changes it (`PROPERTIES.replace(…)`).
+                                    let held = splat.expression().and_then(|e| e.as_constant_read_node()).and_then(|c| {
+                                        let name = constant_id_str(&c.name()).to_string();
+                                        let own = owner.0.as_str().rsplit("::").next().unwrap_or_default().to_string();
+                                        if out.unknown_calls.iter().any(|e| calls_on_constant(e, &name, &own))
+                                            || out.methods.iter().any(|m| mutates_constant(&m.body, &name))
+                                        {
+                                            return None;
+                                        }
+                                        out.constants.iter().rev().find(|(n, _)| n.as_str() == name).and_then(|(_, v)| literal_symbols(v))
+                                    });
+                                    match held {
+                                        Some(list) => names.extend(list),
+                                        None => unread_splat = true,
+                                    }
                                 }
                             }
+                        }
+                        if unread_splat {
+                            if let Ok(e) = ingest_expr(&stmt, file) {
+                                out.unknown_calls.push(e);
+                            }
+                            continue;
                         }
                         // Unmodeled mattr/cattr options (instance_*, splats,
                         // uningestible defaults) stay as unknown_calls — same
@@ -6337,31 +6362,42 @@ pub(super) fn ingest_library_method_with_keywords(
     })
 }
 
-/// Quick classifier: does the file's first class extend
-/// `ApplicationRecord` or `ActiveRecord::Base`? If yes the file is a
-/// model; otherwise it's a library class. Files with no class at all
-/// return `None`.
-/// `self.abstract_class = true` or `primary_abstract_class` in a class
-/// body.
-///
-/// Both spellings: the marker is what Rails 7 added, and the
-/// assignment is what its own multiple-database guide still writes.
-fn declares_abstract_class(class: &ruby_prism::ClassNode<'_>) -> bool {
-    let Some(body) = class.body() else { return false };
-    let Some(stmts) = body.as_statements_node() else { return false };
-    stmts.body().iter().any(|stmt| {
-        let Some(call) = stmt.as_call_node() else { return false };
-        let name = constant_id_str(&call.name());
-        if call.receiver().is_none() {
-            return name == "primary_abstract_class";
+/// Literal abstract-class writes in class-body order. A missing receiver
+/// path denotes the class itself, including its primary_abstract_class marker.
+fn abstract_class_writes(class: &ruby_prism::ClassNode<'_>) -> Vec<(Option<String>, bool)> {
+    let mut writes = Vec::new();
+    let Some(stmts) = class.body().and_then(|body| body.as_statements_node()) else { return writes };
+    for stmt in stmts.body().iter() {
+        let Some(call) = stmt.as_call_node() else { continue };
+        let Some(recv) = call.receiver() else {
+            if call.name().as_slice() == b"primary_abstract_class" {
+                writes.push((None, true));
+            }
+            continue;
+        };
+        if call.name().as_slice() != b"abstract_class=" { continue; }
+        let Some(arg) = call.arguments().and_then(|a| a.arguments().iter().next()) else { continue };
+        let value = arg.as_true_node().is_some();
+        if !value && arg.as_false_node().is_none() { continue; }
+        if recv.as_self_node().is_some() {
+            writes.push((None, value));
+        } else if let Some(path) = super::model::EnumConstants::path(&recv) {
+            writes.push((Some(path), value));
         }
-        if call.receiver().and_then(|r| r.as_self_node()).is_none() || name != "abstract_class=" {
-            return false;
-        }
-        call.arguments()
-            .and_then(|a| a.arguments().iter().next())
-            .is_some_and(|arg| arg.as_true_node().is_some())
-    })
+    }
+    writes
+}
+
+fn abstract_on_self(writes: &[(Option<String>, bool)]) -> bool {
+    writes.iter().rev().find(|(recv, _)| recv.is_none()).is_some_and(|(_, value)| *value)
+}
+
+#[derive(Debug, Clone)]
+struct AbstractClassOpening {
+    owners: Vec<String>,
+    writes: Vec<(Option<String>, bool)>,
+    /// The opening names a superclass (`class X < Y`), so it is the declaration.
+    declares: bool,
 }
 
 /// The classes an app declares as ActiveRecord bases, resolved
@@ -6378,6 +6414,11 @@ fn declares_abstract_class(class: &ruby_prism::ClassNode<'_>) -> bool {
 #[derive(Debug, Default, Clone)]
 pub struct ModelBases {
     names: crate::det::HashSet<String>,
+    // A constant receiver on an abstract marker can be resolved once all
+    // files have contributed their lexical and inherited names.
+    abstract_openings: Vec<AbstractClassOpening>,
+    other_superclasses: Vec<BasePair>,
+    abstract_classes: crate::det::HashMap<String, bool>,
     /// Tableless models a subclass extends on the model path (see
     /// `record_tableless`).
     tableless: crate::det::HashSet<String>,
@@ -6469,16 +6510,8 @@ impl ModelBases {
         Some(joined)
     }
 
-    /// One file's `class X < Y` pairs, for the closure below — but
-    /// only for classes that declare themselves ABSTRACT.
-    ///
-    /// Closing over every model would reclassify a single-table
-    /// inheritance subclass (`class Rooms::Open < Room`) as a model,
-    /// which it is in Rails but not in this ingest: STI is handled
-    /// elsewhere, and the library-class path is what feeds it. A
-    /// concrete parent with a table of its own means STI; an abstract
-    /// one means a base chain. The full suite caught the difference
-    /// after targeted tests missed it.
+    /// Collect superclass declarations and markers independently. A reopening
+    /// can mark a class abstract without repeating its superclass.
     pub fn record(&mut self, source: &[u8], pairs: &mut Vec<BasePair>) {
         let result = parse(source);
         let root = result.node();
@@ -6486,17 +6519,46 @@ impl ModelBases {
             let Some(path) = class_name_path(&class) else { continue };
             let mut full = scope.clone();
             full.extend(path);
-            if !declares_abstract_class(&class) {
-                continue;
+            let owner = full.join("::");
+            let writes = abstract_class_writes(&class);
+            if let Some(parent) = self.resolve_class_superclass(&scope, &nesting, &class) {
+                let pair = (owner.clone(), parent, superclass_enclosing(&scope, &nesting, &class));
+                if abstract_on_self(&writes) {
+                    pairs.push(pair);
+                } else {
+                    self.other_superclasses.push(pair);
+                }
             }
-            // Resolve bare parents (`Record` under `module ActionText`)
-            // before close_over, which matches on the stored parent
-            // spelling against seeded qualified bases.
-            let Some(parent) = self.resolve_class_superclass(&scope, &nesting, &class) else {
-                continue;
-            };
-            pairs.push((full.join("::"), parent, superclass_enclosing(&scope, &nesting, &class)));
+            if !writes.is_empty() {
+                let owners = std::iter::once(owner).chain(nesting).collect();
+                let declares = class.superclass().is_some();
+                self.abstract_openings.push(AbstractClassOpening { owners, writes, declares });
+            }
         }
+    }
+
+    pub(super) fn resolve_abstract_bases(&mut self, constants: &super::model::EnumConstants, pairs: &mut Vec<BasePair>) {
+        // The declaration's marker decides. A reopening's applies only when the
+        // declaration writes none: Rails reads the marker as each subclass is
+        // declared, and ingest does not know whether a reopening loaded first.
+        let mut reopened = crate::det::HashMap::default();
+        for AbstractClassOpening { owners, writes, declares } in self.abstract_openings.drain(..) {
+            for (receiver, value) in writes {
+                if receiver.as_deref().is_some_and(|path| !constants.names_own_class(path, &owners)) {
+                    continue;
+                }
+                let decided = if declares { &mut self.abstract_classes } else { &mut reopened };
+                decided.insert(owners[0].clone(), value);
+            }
+        }
+        for (owner, value) in reopened {
+            self.abstract_classes.entry(owner).or_insert(value);
+        }
+        // Only abstract parents start a new model table. A concrete parent
+        // continues through the existing single-table inheritance path.
+        let is_abstract = |(owner, _, _): &BasePair| self.abstract_classes.get(owner) == Some(&true);
+        pairs.retain(is_abstract);
+        pairs.extend(self.other_superclasses.drain(..).filter(is_abstract));
     }
 
     /// One file's non-abstract `class X < Y` pairs, for `close_over_concrete`.
@@ -6505,19 +6567,20 @@ impl ModelBases {
         let root = result.node();
         for (scope, nesting, class) in find_all_classes_with_nesting(&root) {
             let Some(path) = class_name_path(&class) else { continue };
-            if declares_abstract_class(&class) {
+            let mut full = scope.clone();
+            full.extend(path);
+            let owner = full.join("::");
+            if self.abstract_classes.get(&owner).copied().unwrap_or_else(|| abstract_on_self(&abstract_class_writes(&class))) {
                 continue;
             }
             let Some(parent) = self.resolve_class_superclass(&scope, &nesting, &class) else { continue };
-            let mut full = scope.clone();
-            full.extend(path);
             let table = super::model::table_name_decl(&class, file);
             // A bare parent is kept with the modules it is looked up through ([`superclass_enclosing`]): a concrete `Admin::Base` is found from `module Admin`, and from `module Ledger; class ::Special < Item` its `Ledger::Item`.
             let lexical = if class.superclass().and_then(|n| constant_path_of(&n)).is_some_and(|p| p.len() == 1) { superclass_enclosing(&scope, &nesting, &class) } else { Vec::new() };
             if file.contains(super::source_gems::MOUNT) {
-                self.gem_concrete.insert(full.join("::"));
+                self.gem_concrete.insert(owner.clone());
             }
-            self.concrete_pairs.push((full.join("::"), lexical, parent, table));
+            self.concrete_pairs.push((owner, lexical, parent, table));
         }
     }
 
@@ -9236,4 +9299,49 @@ fn file_constants_holder(file: &str, constants: &[(Symbol, Expr)]) -> LibraryCla
         unknown_calls: Vec::new(),
         class_ivar_initializers: Vec::new(),
     }
+}
+
+/// The names an Array literal of Symbols holds (`%i[queue_name status]`, frozen or not); `None` for any other value.
+fn literal_symbols(e: &Expr) -> Option<Vec<Symbol>> {
+    match &*e.node {
+        ExprNode::Array { elements, .. } => elements
+            .iter()
+            .map(|el| match &*el.node {
+                ExprNode::Lit { value: crate::expr::Literal::Sym { value } } => Some(value.clone()),
+                _ => None,
+            })
+            .collect(),
+        ExprNode::Send { recv: Some(r), method, args, .. } if method.as_str() == "freeze" && args.is_empty() => literal_symbols(r),
+        _ => None,
+    }
+}
+
+/// Does `e` call a method on the body's own constant `name`, bare or qualified by the class's own name `own` (a class
+/// body's `PROPERTIES.replace(…)` or `Probe::PROPERTIES.replace(…)`; not `Other::PROPERTIES`)?
+fn calls_on_constant(e: &Expr, name: &str, own: &str) -> bool {
+    if let ExprNode::Send { recv: Some(r), .. } = &*e.node
+        && let ExprNode::Const { path } = &*r.node
+        && path.last().is_some_and(|p| p.as_str() == name)
+        && (path.len() == 1 || path[path.len() - 2].as_str() == own)
+    {
+        return true;
+    }
+    let mut found = false;
+    e.node.for_each_child(&mut |child| found = found || calls_on_constant(child, name, own));
+    found
+}
+
+/// Does a method body call one that changes the constant `name` on it (`PROPERTIES.replace(…)` in a `configure` the
+/// body may run before the `attr_reader`)?
+fn mutates_constant(e: &Expr, name: &str) -> bool {
+    if let ExprNode::Send { recv: Some(r), method, .. } = &*e.node
+        && let ExprNode::Const { path } = &*r.node
+        && path.last().is_some_and(|p| p.as_str() == name)
+        && (method.as_str().ends_with('!') || matches!(method.as_str(), "<<" | "push" | "append" | "concat" | "replace" | "unshift" | "prepend" | "insert" | "clear" | "delete" | "delete_at" | "delete_if" | "keep_if" | "pop" | "shift" | "fill" | "[]="))
+    {
+        return true;
+    }
+    let mut found = false;
+    e.node.for_each_child(&mut |child| found = found || mutates_constant(child, name));
+    found
 }

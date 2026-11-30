@@ -84,9 +84,11 @@ fn tiny_blog_round_trips() {
         enum_defaults: Default::default(),
         class_attr_defaults: Default::default(),
         lexical_json_shadow: false,
+        singleton_coders: Vec::new(),
         sti_subclass_names: Vec::new(),
         mixin_sends: Vec::new(),
         select_aliases: Vec::new(),
+        refused_class_macros: Vec::new(),
         i18n: Default::default(),
         span: Span::synthetic(),
     };
@@ -155,6 +157,7 @@ fn tiny_blog_round_trips() {
     let app = App {
         schema_version: App::SCHEMA_VERSION,
         schema,
+        migrations: Vec::new(),
         // Passthrough-only and `serde(skip)` — it never round-trips, so
         // the roundtrip fixture has nothing to say about it.
         binary_assets: Vec::new(),
@@ -167,6 +170,7 @@ fn tiny_blog_round_trips() {
         models: vec![post_model],
         library_classes: vec![],
         native_library_keywords: false,
+        native_data_super_keywords: false,
         pins_unresolved_params: false,
         file_programs: vec![],
         boot_gem_entries: vec![],
@@ -175,6 +179,7 @@ fn tiny_blog_round_trips() {
         initializer_defs: Vec::new(),
         gem_package_settings: Vec::new(),
         auto_source_gems: Vec::new(),
+        extension_gems: Vec::new(),
         gem_load_statements: Vec::new(),
         gem_loaded_files: Default::default(),
         initializer_response_headers: Vec::new(),
@@ -204,10 +209,12 @@ fn tiny_blog_round_trips() {
         gem_middleware_args: Default::default(),
         gem_middleware_blocks: Default::default(),
         rack_env_writes: Default::default(),
+        app_outermost_middlewares: vec!["OuterGate".to_string(), "InnerGate".to_string()],
         gem_middleware_refusals: Vec::new(),
         included_hoist_conflicts: Vec::new(),
         superclass_refusals: Vec::new(),
         gem_route_gaps: Vec::new(),
+        sitemap_gaps: Vec::new(),
         generated_route_helpers: Vec::new(),
         importmap: None,
         engine_importmaps: Vec::new(),

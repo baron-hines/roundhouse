@@ -1402,7 +1402,31 @@ fn every_runtime_method_body_concretely_typed() {
     // its block gives (+1 in active_storage.rb), as `transaction` does; the
     // thread-held url_options are read through `.to_s` and add none.
     // The ceiling is the measure.
-    const CEILING: usize = 1014;
+    // MEASURED 1015 on the webauthn façade (1014): `WebAuthn.configure`'s
+    // yield is its block's value (+1 in webauthn_facade.rb), as `set` and
+    // `transaction` are; the method itself answers nil and adds none.
+    // MEASURED 1018 on a coded column's `where` (1015): the value a coder
+    // dumps is whatever the app gives it, so `coded_predicate`'s value,
+    // its Array elements and `_coded_where_value`'s parameter stay untyped
+    // (+3 in active_record/relation.rb and base.rb), as the coder's own are.
+    // MEASURED 1020 on the coded `where`'s Rails edges (1018): an Array's
+    // elements, read one by one to drop what the coder dumps to nil, and the
+    // Range refusal's message (+2 in active_record/relation.rb).
+    // MEASURED 1022 on a coded `where` taking a record as its id (1020): the
+    // untyped value's `_primary_key_value`, scalar and per element (+2 in
+    // active_record/relation.rb), as `column_predicate`'s own record arm reads it.
+    // MEASURED 1024 on Rails' batches order (1022): a loaded relation's
+    // `find_each` walks its own records by key, copied from `@records` as
+    // `order_parts!` copies them (+2 in active_record/relation.rb); the
+    // unloaded relation's primary-key reorder adds none.
+    // MEASURED 1033 on Rails.application.message_verifier (main d993cc300:
+    // 1024): `ActiveSupport::MessageVerifier#generate` signs a value of any
+    // type, and `verify` answers the JSON value it reads back, a value of
+    // any shape, as the signed cookie jar's is (+9 in
+    // action_controller/application_message_verifier.rb); `decode` and
+    // `url_safe_as_strict` are typed and add none. Every other file equals
+    // main's. The ceiling is the measure.
+    const CEILING: usize = 1033;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"
@@ -1471,4 +1495,24 @@ fn empty_html_opts_emits_string_keyed_maps_on_csharp_and_kotlin() {
         emitted, "mutableMapOf<String, Any?>()",
         "empty untyped hash arg must pin String keys for Kotlin invariance"
     );
+}
+
+/// The lowering calls the same `RoundhouseJsonColumn` methods on every ruby-family target, so the Spinel runtime
+/// defines each one the CRuby overlay does. A `store :col, coder: JSON` a source gem declares (solid_queue's
+/// `SolidQueue::Process`) reaches Spinel's even though check refuses an app's own, and a missing `hold_store` refused
+/// lobsters' whole build.
+#[test]
+fn the_spinel_json_column_runtime_defines_what_the_overlay_does() {
+    let defs = |path: &str| -> std::collections::BTreeSet<String> {
+        std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .filter_map(|l| l.trim_start().strip_prefix("def self."))
+            .map(|rest| rest.split(|c: char| c == '(' || c.is_whitespace()).next().unwrap().to_string())
+            .collect()
+    };
+    let overlay = defs("runtime/spinel/scaffold/ruby_overlay/runtime/json_column.rb");
+    let spinel = defs("runtime/spinel/json_column.rb");
+    let missing: Vec<_> = overlay.difference(&spinel).collect();
+    assert!(missing.is_empty(), "runtime/spinel/json_column.rb lacks {missing:?}");
 }

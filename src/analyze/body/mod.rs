@@ -58,7 +58,10 @@ fn forwarded_block_may_be_nil(ty: &Ty) -> bool {
     matches!(ty, Ty::Union { variants } if variants.iter().any(|v| matches!(v, Ty::Nil)))
 }
 
+mod class_side_miss;
 mod diagnostic;
+mod session_keys;
+pub(crate) use session_keys::app_session_key_types;
 pub(crate) use diagnostic::some_operands_take_it;
 mod const_resolution;
 mod lambda_local;
@@ -398,6 +401,10 @@ pub struct ClassInfo {
     /// mixin, an ancestor the RBI could not name): a lookup that misses
     /// is unknown, not wrong.
     pub open: bool,
+    /// An app library class whose class-side surface the registry holds
+    /// whole (`registry::class_side`). A class-side call it does not
+    /// answer is a NoMethodError, not a gradual escape.
+    pub class_side_closed: bool,
     /// Declared in the app's own source (a model, controller, or
     /// library class), as opposed to the framework catalog. An app class
     /// is reachable from a bare name only through Ruby's constant
@@ -591,6 +598,8 @@ pub struct BodyTyper<'a> {
     constant_predicates: Option<&'a HashMap<(ClassId, Symbol), bool>>,
     predicate_bodies: Option<&'a HashMap<(ClassId, Symbol), (Vec<Symbol>, Expr)>>,
     relation_params: Option<&'a crate::analyze::relation_params::RelationParams>,
+    /// What the app stores under each session key (`session_keys`).
+    session_key_types: Option<&'a HashMap<String, Ty>>,
     /// Methods whose value is an ActiveSupport inquirer (see
     /// [`crate::analyze::inquiry`]); empty for the bare constructor,
     /// which the runtime-source typer and tests use.
@@ -681,6 +690,39 @@ impl<'a> BodyTyper<'a> {
             stack.extend(cls.parent.iter());
         }
         false
+    }
+
+    /// The controller scope a receiver-less translate call (or, with
+    /// `translate` false, any call) here reads for a lazy key, when it is
+    /// AbstractController::Translation's `t`.
+    fn translate_scope(&self, ctx: &Ctx, translate: bool, bare: bool) -> Option<String> {
+        match (!translate || ctx.in_view, bare && !ctx.class_side) {
+            (false, true) => self.translating_controller(ctx.self_ty.as_ref()),
+            _ => None,
+        }
+    }
+
+    /// Whose `t` a call here is (`lower::i18n_translate::Site`), given
+    /// `translate_scope`'s answer and the call's own decisions.
+    fn translate_site<'s>(
+        &self,
+        ctx: &'s Ctx,
+        scope: &'s Option<String>,
+        mailer: &'s Option<(String, String)>,
+        decisions: u64,
+    ) -> crate::lower::i18n_translate::Site<'s> {
+        // An `app/helpers` module runs in the view, so its `t` is ActionView's (with no template for a lazy key).
+        let in_helper = !ctx.class_side
+            && matches!(ctx.self_ty.as_ref(), Some(Ty::Class { id, .. }) if self.helper_modules.is_some_and(|h| h.contains(id)));
+        let helper_copy = decisions & (crate::expr::HELPER_COPY_TRANSLATE | crate::expr::HELPER_BODY_TRANSLATE) != 0;
+        match (scope, ctx.in_view) {
+            (_, true) => crate::lower::i18n_translate::Site::View(ctx.view_name.as_ref().map(|v| v.as_str())),
+            (None, false) if let Some((scope, action)) = mailer => crate::lower::i18n_translate::Site::Mailer(scope, action),
+            _ if helper_copy => crate::lower::i18n_translate::Site::View(None),
+            (None, false) if in_helper => crate::lower::i18n_translate::Site::View(None),
+            (Some(scope), false) => crate::lower::i18n_translate::Site::Controller(scope),
+            (None, false) => crate::lower::i18n_translate::Site::Other,
+        }
     }
 
     /// The lazy-lookup scope of a controller whose instance methods have
@@ -777,6 +819,34 @@ impl<'a> BodyTyper<'a> {
         false
     }
 
+    /// The value of `URI(arg)`, as CRuby's Kernel#URI answers it: a URI
+    /// object is returned unchanged, so it keeps its own class; a String
+    /// parses to a `URI::Generic` (RBS's return type, the class every URI
+    /// shares). An argument still unresolved or gradual is taken as RBS
+    /// takes it. A known other type (nil, an Integer) is not answered:
+    /// CRuby raises ArgumentError there.
+    fn kernel_uri(&self, arg: Option<&Ty>) -> Option<Ty> {
+        let generic = || Ty::Class { id: ClassId(Symbol::from("URI::Generic")), args: vec![].into() };
+        match arg {
+            None | Some(Ty::Str | Ty::Var { .. } | Ty::Untyped) => Some(generic()),
+            Some(ty @ Ty::Class { id, .. }) => {
+                let mut current = Some(id);
+                let mut seen = crate::det::HashSet::default();
+                while let Some(cid) = current {
+                    if cid.0.as_str() == "URI::Generic" {
+                        return Some(ty.clone());
+                    }
+                    if !seen.insert(cid) {
+                        break;
+                    }
+                    current = self.classes.get(cid).and_then(|c| c.parent.as_ref());
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
     pub fn new(classes: &'a HashMap<ClassId, ClassInfo>) -> Self {
         Self {
             classes,
@@ -789,6 +859,7 @@ impl<'a> BodyTyper<'a> {
             constant_predicates: None,
             predicate_bodies: None,
             relation_params: None,
+            session_key_types: None,
             inquirers: None,
             i18n: None,
             helper_modules: None,
@@ -973,6 +1044,11 @@ impl<'a> BodyTyper<'a> {
 
     pub(super) fn with_relation_params(mut self, params: &'a crate::analyze::relation_params::RelationParams) -> Self {
         self.relation_params = Some(params);
+        self
+    }
+
+    pub(super) fn with_session_key_types(mut self, keys: &'a HashMap<String, Ty>) -> Self {
+        self.session_key_types = Some(keys);
         self
     }
 
@@ -2774,6 +2850,7 @@ impl<'a> BodyTyper<'a> {
                 }
                 if matches!(&crate::expr::ExprCold::diagnostic(&expr.cold), Some(crate::diagnostic::DiagnosticKind::Unsupported { construct, .. })
                     if matches!(construct.as_str(), "Module protocol" | "ActiveModel::Errors" | "ActiveModel::Error" | "Rails" | "ActiveRecord::Base" | "String extension" | "Hash extension" | "not_nil!" | "Object extension" | "Module callback argument" | RUNTIME_MIXIN))
+                    || matches!(&crate::expr::ExprCold::diagnostic(&expr.cold), Some(crate::diagnostic::DiagnosticKind::SendDispatchFailed { .. }))
                 { crate::expr::ExprCold::set_diagnostic(&mut expr.cold, None); }
                 if self.inquirers.is_some()
                     && matches!(crate::expr::ExprCold::diagnostic(&expr.cold), Some(crate::diagnostic::DiagnosticKind::Unsupported { construct, .. })
@@ -2893,6 +2970,25 @@ impl<'a> BodyTyper<'a> {
                     Some(r) => Some(self.analyze_receiver(r, ctx)),
                     None => ctx.self_ty.clone(),
                 };
+                // `t("term.js").to_json`: the Hash a key naming a node of Strings answers, written as JSON, which `lower::i18n_translate` folds to its text.
+                if method.as_str() == "to_json" && args.is_empty() && block.is_none()
+                    && let Some(r) = recv.as_mut()
+                    && let ExprNode::Send { recv: inner_recv, method: inner_method, .. } = &*r.node
+                    && matches!(inner_method.as_str(), "t" | "translate")
+                    && matches!(crate::expr::ExprCold::diagnostic(&r.cold), Some(crate::diagnostic::DiagnosticKind::Unsupported { construct, .. }) if construct.as_str() == "I18n")
+                {
+                    let catalog = self.i18n.map_or(crate::i18n::Catalog::rails_default(), |c| c.or_rails_default());
+                    let scope = self.translate_scope(ctx, true, inner_recv.is_none());
+                    let mailer = match (!ctx.in_view && inner_recv.is_none() && !ctx.class_side, &scope) {
+                        (true, None) => self.translating_mailer(ctx),
+                        _ => None,
+                    };
+                    let site = self.translate_site(ctx, &scope, &mailer, r.decisions);
+                    if crate::lower::i18n_translate::subtree_json(catalog, r, site).is_some() {
+                        r.set_diagnostic(None);
+                        return Ty::Str;
+                    }
+                }
                 // Not by name alone: an application `tap`/`each` may answer its block's value.
                 if matches!(method.as_str(), "tap" | "each")
                     && let Some(b) = block.as_mut()
@@ -3391,6 +3487,12 @@ impl<'a> BodyTyper<'a> {
                         .clone()
                         .filter(|t| !matches!(t, Ty::Var { .. } | Ty::Untyped))
                     {
+                        // A writer nothing defines still raises; the value stays the argument's type.
+                        if self.inquirers.is_some() && crate::expr::ExprCold::diagnostic(&expr.cold).is_none() {
+                            if let Some(kind) = self.class_side_miss(recv.as_ref(), recv_ty.as_ref(), method, ctx) {
+                                crate::expr::ExprCold::set_diagnostic(&mut expr.cold, Some(kind));
+                            }
+                        }
                         return t;
                     }
                 }
@@ -3512,11 +3614,16 @@ impl<'a> BodyTyper<'a> {
                         }));
                     }
                 }
-                let mut dispatched =
+                let on_self = recv.as_ref().is_none_or(|r| matches!(&*r.node, ExprNode::SelfRef));
+                let mut dispatched = send::implicit_self_dispatch(on_self, || {
                     self.dispatch_on(recv_ty.as_ref(), method, block_ret.as_ref(), args, instance_receiver
-                        || (receiver_is_instance && matches!(recv_ty.as_ref(), Some(Ty::Union { .. }))));
+                        || (receiver_is_instance && matches!(recv_ty.as_ref(), Some(Ty::Union { .. }))))
+                });
                 if let Some(rel) = self.coerced_operator(recv_ty.as_ref(), method, args) {
                     dispatched = rel;
+                }
+                if let Some(stored) = self.session_read(recv_ty.as_ref(), method, args) {
+                    dispatched = stored;
                 }
                 if block.is_none()
                     && let Some(r) = recv.as_ref()
@@ -3667,6 +3774,18 @@ impl<'a> BodyTyper<'a> {
                 {
                     return if method.as_str() == "Integer" { Ty::Int } else { Ty::Float };
                 }
+                // `URI(x)`: Kernel#URI from the uri library, which the ruby family bundles and spinel's
+                // `packages/uri` defines: a String gives URI::Generic, a URI its own class, unchanged.
+                if recv.is_none() && block.is_none() && method.as_str() == "URI" && args.len() == 1
+                    && !matches!(&*args[0].node, ExprNode::Hash { .. })
+                    && !self.app_defines_on_side(ctx.self_ty.as_ref(), method, ctx.instance_body)
+                    && (matches!(dispatched, Ty::Var { .. } | Ty::Untyped)
+                        || self.app_defines_on_side(ctx.self_ty.as_ref(), method, !ctx.instance_body))
+                    && let Some(ty) = self.kernel_uri(args[0].ty.as_ref())
+                {
+                    expr.decisions |= crate::expr::KERNEL_CONVERSION;
+                    return ty;
+                }
                 // Kernel's other conversions, never nil under the same rule. `Rational(...)` and
                 // `URI(str)` stay gradual, like `to_r` and `URI.parse`: the registry models neither
                 // result. Only a String makes `Pathname(path)` the `Pathname.new(path)` lowering
@@ -3722,14 +3841,7 @@ impl<'a> BodyTyper<'a> {
                 }
                 let translate = matches!(method.as_str(), "t" | "translate");
                 let catalog = self.i18n.map_or(crate::i18n::Catalog::rails_default(), |c| c.or_rails_default());
-                let scope = match (!translate || ctx.in_view, recv.is_none() && !ctx.class_side) {
-                    (false, true) => self.translating_controller(ctx.self_ty.as_ref()),
-                    _ => None,
-                };
-                // An `app/helpers` module runs in the view, so its `t` is ActionView's (with no template for a lazy key).
-                let in_helper = !ctx.class_side
-                    && matches!(ctx.self_ty.as_ref(), Some(Ty::Class { id, .. }) if self.helper_modules.is_some_and(|h| h.contains(id)));
-                let helper_copy = expr.decisions & (crate::expr::HELPER_COPY_TRANSLATE | crate::expr::HELPER_BODY_TRANSLATE) != 0;
+                let scope = self.translate_scope(ctx, translate, recv.is_none());
                 let mailer = match (translate && !ctx.in_view && recv.is_none() && !ctx.class_side, &scope) {
                     (true, None) => self.translating_mailer(ctx),
                     _ => None,
@@ -3745,14 +3857,7 @@ impl<'a> BodyTyper<'a> {
                         detail: "a mailer's `t` reads its lazy key under the action being processed, which a method other than an action does not know".to_string(),
                     }));
                 }
-                let site = match (&scope, ctx.in_view) {
-                    (_, true) => crate::lower::i18n_translate::Site::View(ctx.view_name.as_ref().map(|v| v.as_str())),
-                    (None, false) if let Some((scope, action)) = &mailer => crate::lower::i18n_translate::Site::Mailer(scope, action),
-                    _ if helper_copy => crate::lower::i18n_translate::Site::View(None),
-                    (None, false) if in_helper => crate::lower::i18n_translate::Site::View(None),
-                    (Some(scope), false) => crate::lower::i18n_translate::Site::Controller(scope),
-                    (None, false) => crate::lower::i18n_translate::Site::Other,
-                };
+                let site = self.translate_site(ctx, &scope, &mailer, expr.decisions);
                 if translate
                     && crate::lower::i18n_translate::tree_answer(catalog, recv.as_ref(), method.as_str(), args, block.as_ref()).is_some()
                 {
@@ -4093,6 +4198,11 @@ impl<'a> BodyTyper<'a> {
                         construct: Symbol::from("ActionDispatch::Cookies::CookieJar"),
                         detail: "cookies.each is modeled with a block only; the blockless Enumerator is not".to_string(),
                     }));
+                }
+                if matches!(dispatched, Ty::Var { .. }) && self.inquirers.is_some() && crate::expr::ExprCold::diagnostic(&expr.cold).is_none() {
+                    if let Some(kind) = self.class_side_miss(recv.as_ref(), recv_ty.as_ref(), method, ctx) {
+                        crate::expr::ExprCold::set_diagnostic(&mut expr.cold, Some(kind));
+                    }
                 }
                 dispatched
             }
@@ -5110,7 +5220,7 @@ fn forget_class_object_writes(expr: &Expr, ctx: &mut Ctx) {
 
 /// The locals one node binds: assignments, parameters, `let`, pattern
 /// and rescue bindings.
-fn rebound_names(expr: &Expr, names: &mut Vec<Symbol>) {
+pub(crate) fn rebound_names(expr: &Expr, names: &mut Vec<Symbol>) {
     match &*expr.node {
         ExprNode::Assign { target: LValue::Var { name, .. }, .. }
         | ExprNode::OpAssign { target: LValue::Var { name, .. }, .. } => names.push(name.clone()),
@@ -6506,6 +6616,86 @@ mod tests {
             let mut expr = send(None, "Array", vec![var("x")]);
             assert_eq!(BodyTyper::new(&empty_classes()).analyze_expr(&mut expr, &ctx), array_of(elem));
         }
+    }
+
+    fn stdlib_classes() -> HashMap<ClassId, ClassInfo> {
+        let mut classes = empty_classes();
+        crate::analyze::registry::stdlib::register(&mut classes);
+        classes
+    }
+
+    /// CRuby's Kernel#URI: a String parses to a URI (RBS: `URI::Generic`),
+    /// a URI comes back unchanged, and nil or an Integer raises
+    /// ArgumentError, so those stay unanswered.
+    #[test]
+    fn kernel_uri_answers_a_uri_or_the_uri_it_was_given() {
+        let classes = stdlib_classes();
+        for (arg, want) in [
+            (Ty::Str, Some(class_ty("URI::Generic"))),
+            (Ty::Untyped, Some(class_ty("URI::Generic"))),
+            (class_ty("URI::Generic"), Some(class_ty("URI::Generic"))),
+            (class_ty("URI::HTTP"), Some(class_ty("URI::HTTP"))),
+            (class_ty("URI::HTTPS"), Some(class_ty("URI::HTTPS"))),
+            (Ty::Nil, None),
+            (Ty::Int, None),
+            (optional_str(), None),
+            (class_ty("Article"), None),
+        ] {
+            let ctx = ctx_with_local("x", arg.clone());
+            let mut expr = send(None, "URI", vec![var("x")]);
+            let got = BodyTyper::new(&classes).analyze_expr(&mut expr, &ctx);
+            match want {
+                Some(want) => assert_eq!(got, want, "URI({arg:?})"),
+                None => assert!(
+                    !matches!(&got, Ty::Class { id, .. } if id.0.as_str().starts_with("URI::")),
+                    "URI({arg:?}) answered {got:?}"
+                ),
+            }
+        }
+    }
+
+    /// An app method named `URI` is the app's own, as for `Array`.
+    #[test]
+    fn kernel_uri_does_not_capture_an_app_method() {
+        let owner = ClassId(Symbol::from("Owner"));
+        let mut classes = stdlib_classes();
+        let mut info = ClassInfo::default();
+        info.instance_methods.insert(Symbol::from("URI"), Ty::Int);
+        classes.insert(owner.clone(), info);
+        let mut ctx = ctx_with_local("x", Ty::Str);
+        ctx.self_ty = Some(Ty::Class { id: owner, args: vec![].into() });
+        // In an instance method, where the call dispatches to the app's instance method.
+        ctx.instance_body = true;
+        let mut expr = send(None, "URI", vec![var("x")]);
+        assert_eq!(BodyTyper::new(&classes).analyze_expr(&mut expr, &ctx), Ty::Int);
+    }
+
+    /// The readers carry the uri library's signatures, and URI::HTTPS
+    /// reaches them through URI::HTTP and URI::Generic as in CRuby.
+    #[test]
+    fn a_uri_answers_its_component_readers() {
+        let classes = stdlib_classes();
+        let optional_int = Ty::Union { variants: vec![Ty::Int, Ty::Nil].into() };
+        for recv in ["URI::Generic", "URI::HTTP", "URI::HTTPS"] {
+            for (method, want) in [
+                ("scheme", optional_str()),
+                ("host", optional_str()),
+                ("hostname", optional_str()),
+                ("port", optional_int.clone()),
+                ("path", optional_str()),
+                ("query", optional_str()),
+                ("fragment", optional_str()),
+                ("to_s", Ty::Str),
+            ] {
+                let ctx = ctx_with_local("u", class_ty(recv));
+                let mut expr = send(Some(var("u")), method, vec![]);
+                assert_eq!(BodyTyper::new(&classes).analyze_expr(&mut expr, &ctx), want, "{recv}#{method}");
+            }
+        }
+        let ctx = ctx_with_local("u", class_ty("URI::HTTPS"));
+        let mut expr = send(Some(var("u")), "request_uri", vec![]);
+        // nil for a URI whose path was cleared, as CRuby's `return unless @path`.
+        assert_eq!(BodyTyper::new(&classes).analyze_expr(&mut expr, &ctx), optional_str());
     }
 
     #[test]

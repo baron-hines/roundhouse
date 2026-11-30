@@ -4456,6 +4456,15 @@ pub(crate) fn apply_helper_lowering(lcs: &mut [LibraryClass], app: &App) {
         .filter(|lc| lc.includes.iter().any(|i| i.0.as_str() == "RouteHelpers"))
         .map(|lc| lc.name.0.clone())
         .collect();
+    URL_OPTION_CLASSES.with(|c| {
+        *c.borrow_mut() = app
+            .library_classes
+            .iter()
+            .filter(|lc| url_helper_classes.contains(&lc.name.0))
+            .filter(|lc| lc.methods.iter().any(|m| m.receiver == MethodReceiver::Class && m.name.as_str() == "default_url_options"))
+            .map(|lc| lc.name.0.clone())
+            .collect()
+    });
     let helper_ivars = helper_read_ivars(app);
     let view_ivars = view_assigned_ivars(app);
     // Instance-method names the app defines anywhere that collide with a
@@ -4508,6 +4517,9 @@ pub(crate) fn apply_helper_lowering(lcs: &mut [LibraryClass], app: &App) {
         // that name — a renamed pair partial (`show_partial`) included.
         let is_template =
             lc.name.0.as_str() == "Views" || lc.name.0.as_str().starts_with("Views::");
+        if !is_helper_module && !is_template {
+            class_url_options_reader(lc, &source_methods, route_helpers);
+        }
         let declared_on = |class_side: bool| -> crate::det::HashSet<Symbol> {
             lc.methods
                 .iter()
@@ -4635,6 +4647,23 @@ pub(crate) fn apply_helper_lowering(lcs: &mut [LibraryClass], app: &App) {
                 MethodReceiver::Instance => inherited_instance.iter().cloned(),
                 MethodReceiver::Class => inherited_class.iter().cloned(),
             });
+            let url_options = Symbol::from("default_url_options");
+            // Not inherited_instance: it holds only framework view helper names, so an ancestor's would be missed.
+            if m.receiver == MethodReceiver::Instance && source_methods.instance_method(&lc.name, "default_url_options") {
+                own_methods.insert(url_options);
+            }
+            // An ancestor's own `x_url` is what a bare or `self.` call reaches, ahead of the generated helper.
+            for helper in route_helpers.iter() {
+                let Some(stem) = helper.as_str().strip_suffix("_path") else { continue };
+                let url = format!("{stem}_url");
+                let defines = match m.receiver {
+                    MethodReceiver::Instance => source_methods.instance_method(&lc.name, &url),
+                    MethodReceiver::Class => source_methods.class_method(&lc.name, &url),
+                };
+                if defines {
+                    own_methods.insert(Symbol::from(url));
+                }
+            }
             for default in m.params.iter_mut().filter_map(|p| p.default.as_mut()) {
                 rewrite_url_helpers_absolute(default);
                 rewrite_helper_calls(
@@ -5234,6 +5263,11 @@ fn strip_to_s(e: &Expr) -> &Expr {
 }
 
 thread_local! {
+    /// The classes that singleton-include the route helpers and define their own `default_url_options`.
+    static URL_OPTION_CLASSES: std::cell::RefCell<crate::det::HashSet<Symbol>> = Default::default();
+}
+
+thread_local! {
     /// What each app helper `(module, method)` returns, when the walk can
     /// read it (`plain_text_helpers`), set per `apply_helper_lowering` run.
     static PLAIN_HELPERS: std::cell::RefCell<HashMap<(String, String), HelperReturn>> = Default::default();
@@ -5720,6 +5754,14 @@ fn rewrite_helper_calls(
                         expr.span,
                         ExprNode::Const { path: vec![Symbol::from("RouteHelpers")] },
                     ));
+                } else if named_url && URL_OPTION_CLASSES.with(|c| c.borrow().contains(&path[0])) {
+                    // Not the bare `_url` the request's origin grounds: the class's own `default_url_options` name the
+                    // host (lobsters' `Routes.user_url` is the configured domain, whatever host was asked).
+                    let ExprNode::Send { method, args, .. } = &*expr.node else { unreachable!() };
+                    let stem = method.as_str().strip_suffix("_url").expect("named_url").to_string();
+                    let owner = Expr::new(expr.span, ExprNode::Const { path: path.clone() });
+                    *expr = url_for_options_of(&stem, args.clone(), Some(owner));
+                    return;
                 } else if named_url {
                     let ExprNode::Send { recv, .. } = &mut *expr.node else { unreachable!() };
                     *recv = None;
@@ -5901,7 +5943,9 @@ fn rewrite_helper_calls(
     // an app helper of the `_url` name (`index`): Rails mixes the app's
     // helpers in above the url helpers, and the bare call takes case 3's
     // qualification to that module below.
-    if let ExprNode::Send { recv: None, method, args, block: None, .. } = &*expr.node
+    // `self.x_url`, as a parameter default's implicit self is spelled by then, is the same public helper.
+    if let ExprNode::Send { recv, method, args, block: None, .. } = &*expr.node
+        && recv.as_ref().is_none_or(|r| matches!(&*r.node, ExprNode::SelfRef))
         && !own_methods.contains(method)
         && !index.contains_key(method)
     {
@@ -6471,7 +6515,59 @@ fn typed_layout_expr(span: crate::span::Span, node: ExprNode, ty: crate::ty::Ty)
 ///     as Rails' `build_host_url` leaves it out.
 /// `ActionView::ViewHelpers.url_for_options(RouteHelpers.<stem>_path(args), default_url_options)`:
 /// a bare `<x>_url` in a class that defines its own `default_url_options`.
-fn url_for_own_options(stem: &str, mut args: Vec<Expr>) -> Expr {
+/// Rails' `default_url_options` is a class_attribute: a class that defines only `self.default_url_options` answers it
+/// from an instance through the attribute's instance reader, and a subclass's instance method of the name overrides
+/// that reader. So the class gets the reader (`self.class.default_url_options`) when an instance method of its own
+/// calls a bare `_url` helper and no instance side on its chain defines one; the call then reads it by dispatch.
+fn class_url_options_reader(
+    lc: &mut LibraryClass,
+    source_methods: &crate::analyze::SourceMethodIndex,
+    route_helpers: &crate::det::HashSet<Symbol>,
+) {
+    if !source_methods.class_method(&lc.name, "default_url_options")
+        || source_methods.instance_method(&lc.name, "default_url_options")
+        || lc.methods.iter().any(|m| m.name.as_str() == "default_url_options" && m.receiver == MethodReceiver::Instance)
+        || !lc.methods.iter().any(|m| {
+            m.receiver == MethodReceiver::Instance
+                && (calls_bare_url(&m.body, route_helpers)
+                    || m.params.iter().filter_map(|p| p.default.as_ref()).any(|d| calls_bare_url(d, route_helpers)))
+        })
+    {
+        return;
+    }
+    let synth = |node: ExprNode| Expr::new(Span::synthetic(), node);
+    let class = synth(ExprNode::Send { recv: Some(synth(ExprNode::SelfRef)), method: Symbol::from("class"), args: vec![], block: None, parenthesized: false });
+    let body = synth(ExprNode::Send { recv: Some(class), method: Symbol::from("default_url_options"), args: vec![], block: None, parenthesized: false });
+    lc.methods.push(crate::dialect::MethodDef {
+        visibility: crate::dialect::MethodVisibility::Public, unsupported_formals: None,
+        has_anonymous_block: false, name_span: Span::synthetic(),
+        name: Symbol::from("default_url_options"), receiver: MethodReceiver::Instance,
+        params: vec![], body, signature: None,
+        effects: Default::default(), enclosing_class: Some(lc.name.0.clone()),
+        kind: crate::dialect::AccessorKind::Method, is_async: false, mutates_self: false, block_param: None,
+    });
+}
+
+fn calls_bare_url(e: &Expr, route_helpers: &crate::det::HashSet<Symbol>) -> bool {
+    if let ExprNode::Send { recv, method, .. } = &*e.node
+        && recv.as_ref().is_none_or(|r| matches!(&*r.node, ExprNode::SelfRef))
+        && let Some(stem) = method.as_str().strip_suffix("_url")
+        && route_helpers.contains(&Symbol::from(format!("{stem}_path")))
+    {
+        return true;
+    }
+    let mut found = false;
+    e.node.for_each_child(&mut |c| found = found || calls_bare_url(c, route_helpers));
+    found
+}
+
+fn url_for_own_options(stem: &str, args: Vec<Expr>) -> Expr {
+    url_for_options_of(stem, args, None)
+}
+
+/// `url_for_options(RouteHelpers.<stem>_path(…), <owner>.default_url_options)`, the owner the enclosing class when
+/// `None`.
+fn url_for_options_of(stem: &str, mut args: Vec<Expr>, owner: Option<Expr>) -> Expr {
     let synth = |node: ExprNode| Expr::new(crate::span::Span::synthetic(), node);
     // The call's own `protocol:` over the class's (Rails merges the call's options over `default_url_options`); the
     // path helper renders no scheme.
@@ -6495,7 +6591,7 @@ fn url_for_own_options(stem: &str, mut args: Vec<Expr>) -> Expr {
         block: None,
         parenthesized: true,
     });
-    let mut options = synth(ExprNode::Send { recv: None, method: Symbol::from("default_url_options"), args: vec![], block: None, parenthesized: false });
+    let mut options = synth(ExprNode::Send { recv: owner, method: Symbol::from("default_url_options"), args: vec![], block: None, parenthesized: false });
     if !taken.is_empty() {
         options = synth(ExprNode::Send {
             recv: Some(options),
@@ -9919,6 +10015,28 @@ fn emit_library_class_decl_inner(
     let resolve_all = |e: &Expr, load_time: bool| -> BTreeSet<String> {
         let mut paths: BTreeSet<Vec<String>> = BTreeSet::new();
         walk_const_paths(e, &mut paths);
+        // Not only what the value names: a class method it calls as the file loads runs then, and what that names
+        // must be loaded too (et-orbi's `ZONES_OLSON = TZInfo::Timezone.all…` reaches TZInfo::DataSource, which Ruby
+        // has loaded by et-orbi's `require 'tzinfo'`).
+        if load_time {
+            let mut reached: BTreeSet<Vec<String>> = BTreeSet::new();
+            walk_load_time_callee_paths(e, None, classes, &mut BTreeSet::new(), &mut reached, 6);
+            // Not only what the walk reads: a call it reaches into another gem compiled from source runs that gem's
+            // code through receivers the walk cannot type, and Ruby has loaded that whole gem by then (et-orbi's
+            // `require 'tzinfo'`), so its every class is loaded first. Not the class's own gem: its files load in
+            // the order its own requires give (Devise's strategies register with Warden as they load).
+            let own = source_gem_dir(app, lc);
+            let gems: BTreeSet<String> = reached.iter()
+                .filter_map(|path| classes.iter().find(|c| c.name.0.as_str() == path.join("::")))
+                .chain(callee_receivers(e, classes))
+                .filter_map(|c| source_gem_dir(app, c))
+                .filter(|g| own.as_ref() != Some(g))
+                .collect();
+            for c in classes.iter().filter(|c| source_gem_dir(app, c).is_some_and(|g| gems.contains(&g))) {
+                reached.insert(c.name.0.as_str().split("::").map(str::to_string).collect());
+            }
+            paths.extend(reached);
+        }
         paths.iter().filter_map(|p| resolve(p, load_time)).collect()
     };
     // Initializers and eager constants share the source's load-time order,
@@ -12119,6 +12237,7 @@ fn is_gem_facade_root(root: &str) -> bool {
             | "ROTP"
             | "BCrypt"
             | "RQRCode"
+            | "WebAuthn"
             | "SVG"
             | "OpenTelemetry"
     )
@@ -12472,6 +12591,222 @@ pub(super) fn walk_const_paths(e: &Expr, out: &mut BTreeSet<Vec<String>>) {
 /// expression calls it right there (`(-> { … }).call`). A block a call
 /// runs now (`map`, `each`) is walked, as `partition_deferred_constants`
 /// reads it.
+/// The constants the methods `e` calls name, as they run: `K.m(…)` on a class of `classes` walks `K.m` (`K.new` its
+/// `initialize`), and a receiverless call in a method the same class's method of the name on that side, to `depth`
+/// calls deep.
+fn walk_load_time_callee_paths(
+    e: &Expr,
+    current: Option<(&LibraryClass, MethodReceiver)>,
+    classes: &[LibraryClass],
+    visited: &mut BTreeSet<String>,
+    out: &mut BTreeSet<Vec<String>>,
+    depth: u8,
+) {
+    if depth == 0 {
+        return;
+    }
+    if let ExprNode::Send { recv, method, args, .. } = &*e.node {
+        // (a `**opts` binds no positional: Ruby 3 keeps keywords apart)
+        let given = args.iter().filter(|a| !matches!(&*a.node, ExprNode::Hash { .. } | ExprNode::Splat { .. } | ExprNode::KeywordSplat { .. })).count();
+        let splat = args.iter().any(|a| matches!(&*a.node, ExprNode::Splat { .. }));
+        // (the keywords the call names: their defaults do not run; a `**opts` may name any, so none is known)
+        let mut supplied: Vec<String> = Vec::new();
+        if let Some(last) = args.last()
+            && let ExprNode::Hash { entries, kwargs: true } = &*last.node
+            && !entries.iter().any(|(k, _)| matches!(&*k.node, ExprNode::KeywordSplat { .. }))
+        {
+            for (k, _) in entries {
+                if let ExprNode::Lit { value: Literal::Sym { value } } = &*k.node {
+                    supplied.push(value.as_str().to_string());
+                }
+            }
+        }
+        supplied.sort();
+        let target: Option<(&LibraryClass, MethodReceiver)> = match recv.as_ref().map(|r| &*r.node) {
+            Some(ExprNode::Const { path }) => {
+                let name = path.iter().map(|p| p.as_str()).filter(|p| !p.is_empty()).collect::<Vec<_>>().join("::");
+                let suffix = format!("::{name}");
+                classes.iter().find(|c| c.name.0.as_str() == name)
+                    .or_else(|| classes.iter().find(|c| c.name.0.as_str().ends_with(&suffix)))
+                    .map(|c| (c, MethodReceiver::Class))
+            }
+            None | Some(ExprNode::SelfRef) => current,
+            _ => None,
+        };
+        if let Some((class, side)) = target {
+            // `new` runs `initialize` on the instance it makes, unless the class or an ancestor defines its own `new`.
+            let own_new = |c: &LibraryClass| c.methods.iter().any(|m| m.name.as_str() == "new" && m.receiver == MethodReceiver::Class);
+            let mut chain = Some(class);
+            let mut steps = 0;
+            let mut defines_new = false;
+            let mut new_supers = false;
+            while let Some(c) = chain.filter(|_| steps < 32) {
+                if own_new(c) {
+                    defines_new = true;
+                    new_supers = c.methods.iter().any(|m| m.name.as_str() == "new" && m.receiver == MethodReceiver::Class && contains_super(&m.body));
+                    break;
+                }
+                steps += 1;
+                chain = c.parent.as_ref().and_then(|p| classes.iter().find(|k| k.name == *p));
+            }
+            let (called, on) = if method.as_str() == "new" && side == MethodReceiver::Class && !defines_new {
+                ("initialize", MethodReceiver::Instance)
+            } else {
+                (method.as_str(), side)
+            };
+            walk_load_time_method(class, called, on, if splat { 0 } else { given }, &supplied, classes, visited, out, depth);
+            // (a `new` whose `super` reaches Class#new runs `initialize` too)
+            if method.as_str() == "new" && side == MethodReceiver::Class && new_supers {
+                walk_load_time_method(class, "initialize", MethodReceiver::Instance, 0, &[], classes, visited, out, depth);
+            }
+        }
+    }
+
+    // A closure called right there (`-> { … }.call`) runs now: its body is walked as the expression's.
+    if let Some(closure) = invoked_lambda(e) {
+        let body = match &*closure.node {
+            ExprNode::Lambda { body, .. } => body,
+            _ => closure,
+        };
+        walk_load_time_callee_paths(body, current, classes, visited, out, depth);
+        // ...and the defaults the call leaves to run: an optional positional past what it passes (a closure fills
+        // its required ones first), a keyword it does not name
+        if let (ExprNode::Lambda { params, extra_params, rest_param, .. }, ExprNode::Send { args, .. }) = (&*closure.node, &*e.node) {
+            let given = args.iter().filter(|a| !matches!(&*a.node, ExprNode::Hash { .. } | ExprNode::KeywordSplat { .. })).count();
+            // (a splat or a `...` passes a count not known here, and a rest parameter's trailing required ones take
+            // arguments ahead of an optional: every default may run)
+            // (nor does one argument to a proc, which unpacks an Array over several parameters)
+            let proc_one = given == 1
+                && params.len() + extra_params.iter().filter(|p| !p.keyword).count() > 1
+                && matches!(&*e.node, ExprNode::Send { recv: Some(r), .. } if matches!(&*r.node, ExprNode::Send { method, .. } if method.as_str() == "proc"));
+            let splat = rest_param.is_some()
+                || proc_one
+                || args.iter().any(|a| matches!(&*a.node, ExprNode::Splat { .. } | ExprNode::ForwardArgs));
+            let named: Vec<&str> = match args.last().map(|a| &*a.node) {
+                Some(ExprNode::Hash { entries, kwargs: true }) if !entries.iter().any(|(k, _)| matches!(&*k.node, ExprNode::KeywordSplat { .. })) => entries
+                    .iter()
+                    .filter_map(|(k, _)| match &*k.node {
+                        ExprNode::Lit { value: Literal::Sym { value } } => Some(value.as_str()),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let mut optional = 0;
+            for p in extra_params {
+                let Some(default) = p.default.as_ref() else { continue };
+                let runs = if p.keyword {
+                    !named.contains(&p.name.as_str())
+                } else {
+                    optional += 1;
+                    splat || params.len() + optional > given
+                };
+                if runs {
+                    walk_load_time_callee_paths(default, current, classes, visited, out, depth);
+                }
+            }
+        }
+    }
+    // Not into a closure otherwise: stored, it runs later.
+    if matches!(&*e.node, ExprNode::Lambda { .. }) {
+        return;
+    }
+    e.node.for_each_child(&mut |child| walk_load_time_callee_paths(child, current, classes, visited, out, depth));
+}
+
+/// The source gem a class was compiled from (`tzinfo-2.0.6`), by its file's path under `source_gems/`.
+fn source_gem_dir(app: &App, c: &LibraryClass) -> Option<String> {
+    let file = std::iter::once(c.parent_span.file)
+        .chain(c.constants.iter().map(|(_, value)| value.span.file))
+        .chain(c.methods.iter().map(|m| m.body.span.file))
+        .find(|file| file.0 != 0)?;
+    let path = app.source_path(file)?;
+    let (_, rest) = path.split_once("source_gems/")?;
+    Some(rest.split('/').next()?.to_string())
+}
+
+/// The classes of `classes` a call in `e` names as its receiver (`TZInfo::Timezone.all`).
+fn callee_receivers<'c>(e: &Expr, classes: &'c [LibraryClass]) -> Vec<&'c LibraryClass> {
+    let mut out = Vec::new();
+    fn walk<'c>(e: &Expr, classes: &'c [LibraryClass], out: &mut Vec<&'c LibraryClass>) {
+        if let ExprNode::Send { recv: Some(r), .. } = &*e.node
+            && let ExprNode::Const { path } = &*r.node
+        {
+            let name = path.iter().map(|p| p.as_str()).filter(|p| !p.is_empty()).collect::<Vec<_>>().join("::");
+            if let Some(c) = classes.iter().find(|c| c.name.0.as_str() == name) {
+                out.push(c);
+            }
+        }
+        e.node.for_each_child(&mut |child| walk(child, classes, out));
+    }
+    walk(e, classes, &mut out);
+    out
+}
+
+/// `called` on `side` of `class` as Ruby finds it, the class's own or the nearest ancestor's, walked as it runs; a
+/// `super` in it the next ancestor's of the name, too.
+fn walk_load_time_method(
+    class: &LibraryClass,
+    called: &str,
+    on: MethodReceiver,
+    given: usize,
+    supplied: &[String],
+    classes: &[LibraryClass],
+    visited: &mut BTreeSet<String>,
+    out: &mut BTreeSet<Vec<String>>,
+    depth: u8,
+) {
+    let mut owner = Some(class);
+    let mut steps = 0;
+    let mut given = given;
+    let mut supplied = supplied;
+    while let Some(c) = owner {
+        let defs: Vec<&MethodDef> = c.methods.iter().filter(|m| m.name.as_str() == called && m.receiver == on).collect();
+        if !defs.is_empty() {
+            // The receiver's class too: an inherited method's receiverless calls reach each receiver's overrides.
+            // (and the count it is given, fewer arguments running more defaults, and the depth left: a shallower visit
+            // stops before calls a deeper one follows)
+            let key = format!("{}>{}{}{called}/{given}/{depth}/{}", class.name.0.as_str(), c.name.0.as_str(), if on == MethodReceiver::Class { "." } else { "#" }, supplied.join(","));
+            if !visited.insert(key) {
+                return;
+            }
+            let mut supers: Option<usize> = None;
+            for m in defs {
+                // Its parameters' defaults run when a call leaves them out (not a positional one the call gives: Ruby
+                // fills the required ones first); a closure it only stores runs later.
+                let positional = |p: &&crate::dialect::Param| !p.keyword && !p.rest && !p.from_keyword && !p.from_kwrest;
+                let required = m.params.iter().filter(positional).filter(|p| p.default.is_none()).count();
+                let defaults: Vec<&Expr> = m.params.iter().filter(positional).filter(|p| p.default.is_some()).enumerate()
+                    .filter(|(i, _)| required + *i >= given).filter_map(|(_, p)| p.default.as_ref())
+                    .chain(m.params.iter().filter(|p| !positional(p))
+                        .filter(|p| !(p.keyword && supplied.iter().any(|k| k == p.name.as_str())))
+                        .filter_map(|p| p.default.as_ref()))
+                    .collect();
+                for e in std::iter::once(&m.body).chain(defaults) {
+                    walk_load_time_const_paths(e, out);
+                    // Not the defining class as self: the receiver's, whose methods a receiverless call reaches first.
+                    walk_load_time_callee_paths(e, Some((class, on)), classes, visited, out, depth - 1);
+                }
+                // (a bare `super` forwards every positional the method binds, its defaults' too)
+                let bound = if m.params.iter().any(|p| p.rest) { given } else { given.max(m.params.iter().filter(positional).count()) };
+                if let Some(n) = super_given(&m.body, bound) {
+                    supers = Some(supers.map_or(n, |s| s.min(n)));
+                }
+            }
+            // The ancestor's defaults are the ones its `super` leaves out: `super()` gives none, a bare one forwards.
+            let Some(n) = supers else { return };
+            given = n;
+            // (what keywords a `super` passes on is not tracked: the ancestor's defaults all count)
+            supplied = &[];
+        }
+        steps += 1;
+        if steps > 32 {
+            return;
+        }
+        owner = c.parent.as_ref().and_then(|p| classes.iter().find(|k| k.name == *p));
+    }
+}
+
 fn walk_load_time_const_paths(e: &Expr, out: &mut BTreeSet<Vec<String>>) {
     /// The body of a stored closure literal.
     fn stored_body(e: &Expr) -> Option<&Expr> {
@@ -14739,6 +15074,27 @@ fn contains_yield_or_block(expr: &Expr) -> bool {
 }
 
 /// Any `super` in `expr`, at any depth.
+/// The fewest positional arguments a `super` in `expr` hands its ancestor, a bare one forwarding `given`; `None`
+/// when it calls none.
+fn super_given(expr: &Expr, given: usize) -> Option<usize> {
+    let own = match &*expr.node {
+        ExprNode::Super { args: None } => Some(given),
+        ExprNode::Super { args: Some(args) } => Some(if args.iter().any(|a| matches!(&*a.node, ExprNode::Splat { .. })) {
+            0
+        } else {
+            args.iter().filter(|a| !matches!(&*a.node, ExprNode::Hash { .. } | ExprNode::KeywordSplat { .. })).count()
+        }),
+        _ => None,
+    };
+    let mut fewest = own;
+    expr.node.for_each_child(&mut |child| {
+        if let Some(n) = super_given(child, given) {
+            fewest = Some(fewest.map_or(n, |f| f.min(n)));
+        }
+    });
+    fewest
+}
+
 fn contains_super(expr: &Expr) -> bool {
     if matches!(&*expr.node, ExprNode::Super { .. }) {
         return true;

@@ -251,7 +251,8 @@ pub(super) const FRAMEWORK_ROOTS: &[&str] = &[
 ];
 
 /// A module or class an initializer defines at the top level, kept
-/// when the app's own code names it and nothing else defines it.
+/// when the app's own code names it and nothing else defines it, and
+/// the classes nested in it (`SiteSettings::Hosts`) with it.
 ///
 /// Rails runs every initializer at boot, so a constant defined there
 /// is as live as one in `app/`. Lobsters' `telebugs.rb` is the shape:
@@ -301,7 +302,7 @@ fn keep_initializer_defined(
         // A carried after_initialize body runs at boot, so what it names is live.
         callback_constants.contains(name) || sources.iter().any(|f| {
             let rel = f.path.strip_prefix(root).unwrap_or(&f.path).trim_start_matches('/');
-            if !(rel.starts_with("app/") || rel.starts_with("lib/") || rel == "config/puma.rb") {
+            if !(rel.starts_with("app/") || rel.starts_with("lib/") || rel == "config/puma.rb" || rel == "config/sitemap.rb") {
                 return false;
             }
             // In Ruby, a comment or a string naming it is not a reference.
@@ -413,16 +414,25 @@ fn keep_initializer_defined(
     // goes first, in its order: the sort is stable.
     gem_reopens.sort_by(|(a, _), (b, _)| a.cmp(b));
     app.library_classes.extend(gem_reopens.into_iter().map(|(_, lc)| lc));
+    let initializer_roots = initializer_declared_roots(sources, root);
     let eligible: Vec<LibraryClass> = rest
         .into_iter()
         .filter(|lc| {
             let name = lc.name.0.as_str();
-            !(name.contains("::")
-                || FRAMEWORK_ROOTS.contains(&name)
-                || CORE.contains(&name)
-                || app.library_classes.iter().any(|c| c.name == lc.name)
-                || app.models.iter().any(|m| m.name == lc.name)
-                || app.controllers.iter().any(|c| c.name == lc.name))
+            let owned = |n: &str| {
+                app.library_classes.iter().any(|c| c.name.0.as_str() == n)
+                    || app.models.iter().any(|m| m.name.0.as_str() == n)
+                    || app.controllers.iter().any(|c| c.name.0.as_str() == n)
+            };
+            if FRAMEWORK_ROOTS.contains(&name) || CORE.contains(&name) || owned(name) {
+                return false;
+            }
+            // A nested name is the initializer's only under a root it opens itself (`module SiteSettings`): under a
+            // gem's (`module WebPush::PersistentRequest`) or the app's own namespace it is a reopen of theirs.
+            let prefixes: Vec<&str> = name.match_indices("::").map(|(at, _)| &name[..at]).collect();
+            prefixes.first().is_none_or(|root| {
+                initializer_roots.contains(*root) && !CORE.contains(root) && !FRAMEWORK_ROOTS.contains(root)
+            }) && !prefixes.iter().any(|p| owned(p))
         })
         .collect();
     // A kept definition's methods can call another the initializer
@@ -433,12 +443,17 @@ fn keep_initializer_defined(
         let mut grew = false;
         for (at, lc) in eligible.iter().enumerate() {
             let name = lc.name.0.as_str();
-            if kept[at] || !(referenced(name) || read_by_kept.contains(name)) {
+            // A nested class loads with its root namespace's initializer, so it is live when the root is.
+            let live = |n: &str| referenced(n) || read_by_kept.contains(n);
+            let root = name.split("::").next().unwrap_or(name);
+            if kept[at] || !(live(name) || (root != name && live(root))) {
                 continue;
             }
             kept[at] = true;
             grew = true;
             read_by_kept.extend(opening_constant_reads(lc, sources));
+            // A kept nested class needs the namespaces it sits in, whose constants its bare reads find.
+            read_by_kept.extend(name.match_indices("::").map(|(at, _)| name[..at].to_string()));
         }
         if !grew {
             break;
@@ -446,6 +461,38 @@ fn keep_initializer_defined(
     }
     app.library_classes.extend(eligible.into_iter().zip(kept).filter(|(_, kept)| *kept).map(|(lc, _)| lc));
     taken
+}
+
+/// The top-level modules and classes an initializer opens by a bare or rooted name (`module SiteSettings`,
+/// `module ::SiteSettings`), not through a path
+/// (`module WebPush::PersistentRequest` opens `WebPush`'s, which something else defines).
+fn initializer_declared_roots(sources: &[crate::span::SourceFile], root: &str) -> crate::det::HashSet<String> {
+    let mut out = crate::det::HashSet::default();
+    for f in sources {
+        let rel = f.path.strip_prefix(root).unwrap_or(&f.path).trim_start_matches('/');
+        if !(rel.starts_with("config/initializers/") && rel.ends_with(".rb")) {
+            continue;
+        }
+        let parsed = super::prism::parse_silent(f.text.as_bytes());
+        let Some(program) = parsed.node().as_program_node() else { continue };
+        for stmt in program.statements().body().iter() {
+            let path = if let Some(m) = stmt.as_module_node() {
+                m.constant_path()
+            } else if let Some(c) = stmt.as_class_node() {
+                c.constant_path()
+            } else {
+                continue;
+            };
+            if let Some(read) = path.as_constant_read_node() {
+                out.insert(super::util::constant_id_str(&read.name()).to_string());
+            } else if let Some(rooted) = path.as_constant_path_node().filter(|p| p.parent().is_none())
+                && let Some(name) = rooted.name()
+            {
+                out.insert(super::util::constant_id_str(&name).to_string());
+            }
+        }
+    }
+    out
 }
 
 /// The constants an opening reads, bare or rooted: its superclass and the
@@ -817,11 +864,19 @@ pub fn ingest_app_with_vfs<V: Vfs + ?Sized>(vfs: &V, dir: &Path) -> IngestResult
                 continue;
             }
         };
-        let more: Vec<String> = super::auto_source_gems::candidates(&app, vfs, dir)
-            .into_iter()
-            .filter(|g| !auto.contains(g))
-            .collect();
+        let (more, extensions) = super::auto_source_gems::candidates_with_extensions(&app, vfs, dir);
+        let more: Vec<String> = more.into_iter().filter(|g| !auto.contains(g)).collect();
         if more.is_empty() || auto.len() >= 32 {
+            if let Some(lock) = app.gem_lock.as_ref() {
+                let roots = crate::i18n::gems::gem_roots(vfs, dir);
+                for gem in &extensions {
+                    let Some(version) = lock.version_of(gem) else { continue };
+                    if let Some(installed) = crate::i18n::gems::installed_gem(vfs, &roots, gem, version) {
+                        super::extension_gem_surface::read(vfs, &installed, gem, &mut app.gem_boundary);
+                    }
+                }
+            }
+            app.extension_gems = extensions;
             app.auto_source_gems = auto.into_iter().filter(|g| app.gem_lock.as_ref().is_some_and(|l| l.source.contains(g))).collect();
             super::recurring_commands::apply(&mut app, vfs, dir)?;
             add_route_guards(&mut app);
@@ -955,8 +1010,8 @@ fn ingest_rails_app<V: Vfs + ?Sized>(vfs: &V, dir: &Path, auto_source_gems: &[St
     let stacked_application_uses = stack.application_taken;
     let middleware_loops = stack.loops;
     let env_writes_by_class = stack.env_writes_by_class;
-    (app.gem_middlewares, app.gem_middleware_blocks, app.rack_env_writes, app.gem_middleware_refusals) =
-        (stack.classes, stack.blocks, stack.env_writes, stack.diags);
+    (app.gem_middlewares, app.gem_middleware_blocks, app.rack_env_writes, app.app_outermost_middlewares, app.gem_middleware_refusals) =
+        (stack.classes, stack.blocks, stack.env_writes, stack.outermost, stack.diags);
     // `enum` columns declared inside a concern's `included do`, keyed by
     // the module. Local rather than a field on `App`: they exist only
     // until the splice folds them into each including model's own
@@ -1017,6 +1072,56 @@ fn ingest_rails_app<V: Vfs + ?Sized>(vfs: &V, dir: &Path, auto_source_gems: &[St
         app.assume_ssl_envs = envs;
     }
 
+    // `db/migrate*/*.rb`, in filename order across every migrate directory.
+    // A long-lived app sometimes splits old migrations into `db/migrate-YYYY`
+    // siblings of `db/migrate` (Procore's `db/migrate-2010` … `db/migrate-2023`).
+    // Sorted by filename alone (not full path) since Rails' timestamp prefix is
+    // what makes the order chronological; the directory a file happens to live
+    // in does not.
+    let mut migrate_dirs: Vec<PathBuf> = Vec::new();
+    let default_migrate_dir = dir.join("db/migrate");
+    if vfs.is_dir(&default_migrate_dir) {
+        migrate_dirs.push(default_migrate_dir);
+    }
+    let db_dir = dir.join("db");
+    if vfs.is_dir(&db_dir) {
+        for entry in vfs.read_dir(&db_dir)? {
+            let is_sibling_migrate_dir = vfs.is_dir(&entry)
+                && entry
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("migrate-"));
+            if is_sibling_migrate_dir {
+                migrate_dirs.push(entry);
+            }
+        }
+    }
+    let mut migration_files: Vec<PathBuf> = Vec::new();
+    for migrate_dir in &migrate_dirs {
+        migration_files.extend(read_rb_files(vfs, migrate_dir)?);
+    }
+    migration_files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+    // Each migration as `rails db:migrate` runs it, whatever the schema
+    // source below: an emitted app's `db:migrate` applies the ones a
+    // database has not seen. Folded into a scratch schema of their own, so
+    // one the fold cannot follow is recorded as not renderable rather than
+    // failing an app whose schema.rb never needed it.
+    let mut migration_sources: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    for entry in migration_files {
+        let Some(source) = read_or_ledger(vfs, &entry)? else { continue };
+        migration_sources.push((entry, source));
+    }
+    {
+        let mut scratch = super::schema::MigrationFold::default();
+        for (entry, source) in &migration_sources {
+            app.migrations.push(super::schema::record_migration(
+                source,
+                &entry.display().to_string(),
+                &mut scratch,
+            ));
+        }
+    }
+
     let schema_path = dir.join("db/schema.rb");
     let structure_path = dir.join("db/structure.sql");
     let expression_dialect = schema_expression_dialect(vfs, dir);
@@ -1045,6 +1150,12 @@ fn ingest_rails_app<V: Vfs + ?Sized>(vfs: &V, dir: &Path, auto_source_gems: &[St
                 app.schema = schema;
                 schema_file = Some("db/schema.rb".to_string());
             }
+            // Rails records the migrations up to `define(version: ...)` as
+            // applied when it loads schema.rb; newer ones stay pending
+            let loaded = schema_rb_version(&source);
+            for m in &mut app.migrations {
+                m.in_schema = matches!((loaded, m.version.parse::<u128>()), (Some(v), Ok(mv)) if mv <= v);
+            }
         }
     } else if vfs.exists(&structure_path) {
         // `config.active_record.schema_format = :sql` apps (Postgres,
@@ -1058,55 +1169,35 @@ fn ingest_rails_app<V: Vfs + ?Sized>(vfs: &V, dir: &Path, auto_source_gems: &[St
             ))? {
                 app.schema = schema;
             }
+            // structure.sql ends with the versions it was dumped at
+            // (`INSERT INTO "schema_migrations" (version) VALUES (...)`)
+            let dumped = structure_sql_versions(&String::from_utf8_lossy(&source));
+            for m in &mut app.migrations {
+                m.in_schema = dumped.contains(&m.version);
+            }
         }
     } else {
         // No schema.rb or structure.sql (never migrated locally,
         // gitignored, or a migrations-only app) — recover the same
-        // column facts by folding every `db/migrate*/*.rb` in
-        // filename order across every migrate directory. A long-lived
-        // app sometimes splits old migrations into `db/migrate-YYYY`
-        // siblings of `db/migrate` (Procore's `db/migrate-2010` …
-        // `db/migrate-2023`); folding only `db/migrate` would silently
-        // miss every table those older migrations created. Sorted by
-        // filename alone (not full path) since Rails' timestamp prefix
-        // is what makes the order chronological — the directory a file
-        // happens to live in isn't. schema.rb / structure.sql stay
-        // canonical when either exists: they're the already-folded form.
-        let mut migrate_dirs: Vec<PathBuf> = Vec::new();
-        let default_migrate_dir = dir.join("db/migrate");
-        if vfs.is_dir(&default_migrate_dir) {
-            migrate_dirs.push(default_migrate_dir);
-        }
-        let db_dir = dir.join("db");
-        if vfs.is_dir(&db_dir) {
-            for entry in vfs.read_dir(&db_dir)? {
-                let is_sibling_migrate_dir = vfs.is_dir(&entry)
-                    && entry
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.starts_with("migrate-"));
-                if is_sibling_migrate_dir {
-                    migrate_dirs.push(entry);
-                }
-            }
-        }
+        // column facts by folding every migration (above: every
+        // migrate directory, in filename order). schema.rb /
+        // structure.sql stay canonical when either exists: they're the
+        // already-folded form.
         if !migrate_dirs.is_empty() {
-            let mut files: Vec<PathBuf> = Vec::new();
-            for migrate_dir in &migrate_dirs {
-                files.extend(read_rb_files(vfs, migrate_dir)?);
-            }
-            files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
             let mut schema = crate::schema::Schema::default();
-            for entry in files {
-                let Some(source) = read_or_ledger(vfs, &entry)? else { continue };
+            for (entry, source) in &migration_sources {
                 unwrap_or_record(ingest_migration_with_generated_expression_dialect(
-                    &source,
+                    source,
                     &entry.display().to_string(),
                     &mut schema,
                     expression_dialect,
                 ))?;
             }
             app.schema = schema;
+            // the fold is every migration's end state
+            for m in &mut app.migrations {
+                m.in_schema = true;
+            }
         }
     }
     app.schema.expression_dialect = expression_dialect;
@@ -1219,7 +1310,6 @@ fn ingest_rails_app<V: Vfs + ?Sized>(vfs: &V, dir: &Path, auto_source_gems: &[St
     for (module, prefix) in isolated_prefixes {
         table_prefixes.entry(module).or_insert(prefix);
     }
-    let base_prefixes = super::model::inherited_table_prefixes(&class_prefixes, &base_pairs);
     // What runs at boot, before models load and routes are drawn: a
     // constant an initializer appends to, replaces or reassigns has that
     // value when a validation or a constraint reads it, not the input's.
@@ -1230,6 +1320,8 @@ fn ingest_rails_app<V: Vfs + ?Sized>(vfs: &V, dir: &Path, auto_source_gems: &[St
         }
     }
     enum_constants.finish();
+    model_bases.resolve_abstract_bases(&enum_constants, &mut base_pairs);
+    let base_prefixes = super::model::inherited_table_prefixes(&class_prefixes, &base_pairs);
     model_bases.close_over(&base_pairs);
     model_bases.close_over_tableless();
     for root in &roots {
@@ -2699,7 +2791,7 @@ end
                 app.controllers.push(synthesize_redirect_controller(&routes.redirects));
                 // The inherited runtime calls this helper, outside app call-site inference.
                 let signatures = crate::rbs::parse_app_signatures(
-                    "class RoundhouseRedirectsController\n  def same_host_location: (String location) -> String\n  def absolute_redirect_location: (String location) -> String\nend\n",
+                    "class RoundhouseRedirectsController\n  def same_host_location: (String location) -> String\nend\n",
                 ).expect("routing redirect policy signature parses");
                 for (owner, methods) in signatures {
                     app.rbs_signatures.entry(owner).or_default().extend(methods);
@@ -2907,19 +2999,105 @@ end
         }
     }
 
+    // The RSpec files among them: a `*_spec.rb` whose top level is an
+    // example group (a `*_spec.rb` holding a test class is read as
+    // before). When there are any, RSpec's helper files are read once:
+    // what they configure applies to every spec file.
+    let is_spec = |f: &PathBuf| f.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with("_spec.rb"));
+    let mut rspec_files: crate::det::HashSet<PathBuf> = crate::det::HashSet::default();
+    for f in test_files.iter().filter(|f| is_spec(f)) {
+        if let Ok(source) = vfs.read(f) {
+            if super::spec::is_rspec_source(&source) {
+                rspec_files.insert(f.clone());
+            }
+        }
+    }
+    let mut spec_config = super::spec::SpecConfig::default();
+    if !rspec_files.is_empty() {
+        // The helpers the run loads: `.rspec`'s `--require`s, then each spec's own `require`s. RSpec's
+        // configuration is global, so a helper any selected spec loads configures every example.
+        let mut entries: Vec<&'static str> = Vec::new();
+        if let Ok(options) = vfs.read(&dir.join(".rspec")) {
+            let options = String::from_utf8_lossy(&options);
+            // RSpec skips comment lines and reads the rest shell-style: `--require "spec_helper"` names spec_helper.
+            let tokens: Vec<String> = options
+                .lines()
+                .filter(|l| !l.trim_start().starts_with('#'))
+                .flat_map(|l| l.split_whitespace().map(|w| w.trim_matches(|c| c == '"' || c == '\'').to_string()).collect::<Vec<_>>())
+                .collect();
+            let mut words = tokens.iter().map(String::as_str);
+            while let Some(word) = words.next() {
+                let required = match word.strip_prefix("--require=") {
+                    Some(name) => Some(name),
+                    None if word == "--require" || word == "-r" => words.next(),
+                    None => None,
+                };
+                if let Some(name) = required.and_then(super::spec::helper_file_name) {
+                    entries.push(name);
+                }
+            }
+        }
+        let mut specs: Vec<&PathBuf> = rspec_files.iter().collect();
+        specs.sort();
+        for f in specs {
+            let Ok(source) = vfs.read(f) else { continue };
+            for line in String::from_utf8_lossy(&source).lines() {
+                let line = line.trim();
+                let Some(rest) = line.strip_prefix("require_relative").or_else(|| line.strip_prefix("require")) else { continue };
+                // The first quoted argument, whatever follows it (`require "rails_helper" # setup`).
+                let rest = rest.trim().trim_start_matches('(');
+                let Some(quote) = rest.chars().next().filter(|c| *c == '"' || *c == '\'') else { continue };
+                let Some(required) = rest[1..].split(quote).next() else { continue };
+                if let Some(name) = super::spec::helper_file_name(required) {
+                    entries.push(name);
+                }
+            }
+        }
+        let mut loaded: crate::det::HashSet<&'static str> = crate::det::HashSet::default();
+        let mut support_loaded: crate::det::HashSet<PathBuf> = crate::det::HashSet::default();
+        for entry in entries {
+            load_spec_helper(vfs, dir, entry, &mut spec_config, &mut loaded, &mut support_loaded)?;
+        }
+        // Fixtures RSpec loads from a folder other than `test/fixtures`, which is all the emitted suite loads:
+        // the examples would read other data, so they are left out.
+        for path in std::mem::take(&mut spec_config.fixture_paths) {
+            let folder = path.trim_start_matches("./").trim_end_matches('/');
+            if folder == "test/fixtures" {
+                continue;
+            }
+            let full = dir.join(folder);
+            let holds_fixtures = vfs.is_dir(&full)
+                && vfs.read_dir(&full).is_ok_and(|entries| entries.iter().any(|e| e.to_string_lossy().ends_with(".yml")));
+            if holds_fixtures {
+                spec_config.refuse_all(
+                    &dir.join("spec/rails_helper.rb").display().to_string(),
+                    &format!("`config.fixture_paths` naming `{folder}` (the emitted suite loads `test/fixtures`)"),
+                )?;
+            }
+        }
+        spec_config.finish(&dir.join("spec/rails_helper.rb").display().to_string())?;
+    }
+
     for entry in test_files {
+        // In an app with RSpec files, RSpec runs only `*_spec.rb` files;
+        // the rest of its spec folder (support files, helpers) is read
+        // above or not at all, never as a Minitest file.
+        // Only the files RSpec's loader owns: its helpers and `spec/support`; a Minitest file there is still one.
+        let rspec_owned = entry.strip_prefix(dir).is_ok_and(|rel| {
+            rel == Path::new("spec/spec_helper.rb") || rel == Path::new("spec/rails_helper.rb") || rel.starts_with("spec/support")
+        });
+        if !rspec_files.is_empty() && rspec_owned {
+            continue;
+        }
         let Some(source) = read_or_ledger(vfs, &entry)? else { continue };
-        // An RSpec file in a listed folder (`test_paths: [spec/models]`):
-        // a `*_spec.rb` whose top level is an example group. RSpec loads
-        // its own helper, never `test/test_helper.rb`, so nothing from
-        // that file is spliced into its modules. A `*_spec.rb` holding a
-        // test class is read as before.
-        if entry.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with("_spec.rb"))
-            && super::spec::is_rspec_source(&source)
-        {
-            if let Some(tms) =
-                unwrap_or_record(super::spec::ingest_spec_files(&source, &entry.display().to_string()))?
-            {
+        // RSpec loads its own helper, never `test/test_helper.rb`, so
+        // nothing from that file is spliced into a spec's modules.
+        if rspec_files.contains(&entry) {
+            if let Some(tms) = unwrap_or_record(super::spec::ingest_spec_files_with(
+                &source,
+                &entry.display().to_string(),
+                &spec_config,
+            ))? {
                 for mut tm in tms {
                     // Names are unique within one spec file, but two files
                     // can give the same one (`article/comments_spec.rb` and
@@ -2989,6 +3167,14 @@ end
             {
                 app.seeds = Some(expr);
             }
+        }
+    }
+
+    // `config/sitemap.rb`, which sitemap_generator evaluates as text: compiled into its Interpreter.
+    let sitemap_path = dir.join(super::sitemap_config::CONFIG);
+    if app.gem_lock.as_ref().is_some_and(|l| l.has("sitemap_generator")) && vfs.exists(&sitemap_path) {
+        if let Some(source) = read_to_string_or_ledger(vfs, &sitemap_path)? {
+            super::sitemap_config::ingest(&mut app, &source, &sitemap_path.display().to_string());
         }
     }
 
@@ -3191,6 +3377,7 @@ end
     catalog.load_locales(available, fallbacks, &gem_files, &mut files);
     catalog.available_unknown = available_unknown;
     catalog.field_error_proc = field_error_proc_file(vfs, dir);
+    catalog.escape_js_separators = read_escape_js_separators(vfs, dir);
     catalog.plurals = plural_rules(vfs, dir, app.gem_lock.as_ref(), &catalog);
     catalog.freeze();
     // Shared, not copied, by the analyzer and the lowerings that read it:
@@ -3546,6 +3733,7 @@ end
     // reaches here is the general shape, whose target is a method.
     super::forwardable::lower_forwardable(&mut app);
     super::delegate::lower_delegates(&mut app, &const_resolver.for_sources(&sources));
+    super::enumerable_many::add_many(&mut app);
     // `Other.include(M)` written in another body: `Other`'s include,
     // before the concern splices read the includes.
     super::external_include::carry(&mut app);
@@ -3745,6 +3933,9 @@ end
     // including declarations contributed by either kind of Concern,
     // and reuses the prepared resolver rather than rebuilding it.
     super::concern_accessors::validate(&mut app, &concern_class_method_spans, &framework_shadow_scopes)?;
+    super::written_names::model_setting_receivers(
+        &mut app.models, &app.const_resolver.for_sources(&app.sources), &model_bases,
+    );
     // After every model and reopen: a model may declare its key anywhere.
     key_composite_tables(&mut app)?;
     // Model-to-database ownership reads every model, concern splice and
@@ -3853,6 +4044,7 @@ end
     let (rake_tasks_source, rake_task_gaps) = super::rake_tasks::ingest(vfs, dir);
     app.rake_tasks_source = rake_tasks_source;
     app.rake_task_gaps = rake_task_gaps;
+    crate::lower::serialize::stamp_singleton_coders(&mut app);
     crate::timings::phase("ingest: compact", || app.compact_units());
     Ok(app)
 }
@@ -4364,7 +4556,8 @@ fn drop_discarded_permits(body: &mut crate::expr::Expr) {
 }
 
 /// Each model's [`crate::dialect::Model::mixin_sends`]: the Dirty spellings the instance methods of the modules it
-/// includes send, through the modules those include.
+/// includes send, through the modules those include, and the ones a library class sends that name one of its
+/// columns (a service object's `run.answered_at_will_change!`).
 fn record_mixin_sends(app: &mut App) {
     use crate::dialect::MethodReceiver;
     use crate::expr::{Expr, ExprNode};
@@ -4386,6 +4579,12 @@ fn record_mixin_sends(app: &mut App) {
             by.entry(&c.name).or_default().push(c);
             by
         });
+    let mut library_sends = crate::det::HashSet::default();
+    for class in &app.library_classes {
+        for method in &class.methods {
+            walk(&method.body, &mut library_sends);
+        }
+    }
     let mut found: Vec<Vec<crate::ident::Symbol>> = Vec::new();
     for model in &app.models {
         let mut pending = crate::analyze::model_includes(model);
@@ -4402,6 +4601,7 @@ fn record_mixin_sends(app: &mut App) {
                 pending.extend(module.includes.iter().cloned());
             }
         }
+        sends.extend(library_sends.iter().filter(|s| names_a_column_of(model, s.as_str())).cloned());
         // Only the names the model's demand reads: the per-column Dirty spellings it synthesizes on demand.
         let mut sends: Vec<_> = sends.into_iter().filter(|s| crate::lower::model_to_library::schema::is_pending_change_spelling(s.as_str())).collect();
         sends.sort_by(|a, b| a.as_str().cmp(b.as_str()));
@@ -4410,6 +4610,15 @@ fn record_mixin_sends(app: &mut App) {
     for (model, sends) in app.models.iter_mut().zip(found) {
         model.mixin_sends = sends;
     }
+}
+
+/// Whether `name` is a per-column Dirty spelling of one of `model`'s columns.
+fn names_a_column_of(model: &crate::dialect::Model, name: &str) -> bool {
+    model.attributes.fields.keys().any(|column| {
+        super::built_send::DIRTY_AFFIXES
+            .iter()
+            .any(|(prefix, suffix)| name.strip_prefix(prefix).and_then(|n| n.strip_suffix(suffix)) == Some(column.as_str()))
+    })
 }
 
 /// Drop every Validation item of each refused `validates` call, as an
@@ -13359,8 +13568,9 @@ fn synthesize_redirect_controller(
 
     // Routing redirects do not use ActionController's open-redirect policy.
     // Keep the exception on this controller instead of weakening redirect_to.
+    // (Not the absolute Location as well: Rails' routing Redirect fills in the request's scheme and host too.)
     let policy = super::controller::ingest_controller(
-        b"class RoundhouseRedirectsController < ActionController::Base\nprivate\ndef same_host_location(location)\n  location\nend\ndef absolute_redirect_location(location)\n  location\nend\nend\n",
+        b"class RoundhouseRedirectsController < ActionController::Base\nprivate\ndef same_host_location(location)\n  location\nend\nend\n",
         "<routing-redirect>",
     )
     .expect("routing redirect policy parses")
@@ -16412,20 +16622,29 @@ fn splice_test_case_setup(tm: &mut TestModule, case_setup: &crate::expr::Expr) {
 /// The qualified one is rewritten to the bare one here rather than by
 /// keeping the module around, so there is exactly one definition of the
 /// value in the emitted file.
-fn splice_test_helpers(tm: &mut TestModule, helpers: &[LibraryClass]) {
+pub(super) fn splice_test_helpers(tm: &mut TestModule, helpers: &[LibraryClass]) {
     // Candidate pool: every shared instance method the class does not
     // already define itself (its own definition wins, as Ruby's class
     // body beats an included module).
     let mut pool: Vec<&crate::dialect::MethodDef> = Vec::new();
     for lc in helpers {
-        for m in &lc.methods {
+        for (i, m) in lc.methods.iter().enumerate() {
             if m.receiver != MethodReceiver::Instance {
+                continue;
+            }
+            // Not an earlier definition a later one in the same module body replaces, as Ruby's last `def` does.
+            if lc.methods[i + 1..].iter().any(|later| later.receiver == MethodReceiver::Instance && later.name == m.name) {
                 continue;
             }
             if tm.helpers.iter().any(|h| h.name == m.name) {
                 continue;
             }
             if tm.tests.iter().any(|t| t.name == m.name.as_str()) {
+                continue;
+            }
+            // Not every module's definition of a name: the one that answers first (`helpers` is in lookup order)
+            // is the method, so a call reached through another helper cannot take a later module's.
+            if pool.iter().any(|p| p.name == m.name) {
                 continue;
             }
             pool.push(m);
@@ -16913,6 +17132,165 @@ pub(crate) fn sets_assume_ssl(text: &str) -> bool {
     })
 }
 
+/// The `version:` of schema.rb's `ActiveRecord::Schema[8.1].define(version:
+/// 2026_10_02_110112)`, digits only.
+fn schema_rb_version(source: &[u8]) -> Option<u128> {
+    let text = String::from_utf8_lossy(source);
+    // `define(version: ...)`, or `define version: ...` written by hand
+    let at = text.find(".define")?;
+    let rest = &text[at..];
+    let v = rest.find("version:")?;
+    let digits: String = rest[v + "version:".len()..]
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '_')
+        .filter(|c| *c != '_')
+        .collect();
+    digits.parse().ok()
+}
+
+/// The versions a structure.sql dump records: the quoted values of its
+/// `INSERT INTO "schema_migrations"` statements only, so a default, another
+/// table's insert or a commented-out insert that happens to read like a
+/// version does not count.
+fn structure_sql_versions(text: &str) -> std::collections::HashSet<String> {
+    let mut versions = std::collections::HashSet::new();
+    for statement in sql_statements(text) {
+        let Some(rest) = strip_prefix_ignore_case(statement.trim_start(), "INSERT INTO") else { continue };
+        let table = rest.split(|c: char| c.is_whitespace() || c == '(').find(|t| !t.is_empty()).unwrap_or("");
+        if table.rsplit('.').next().map(|t| t.trim_matches('"')) != Some("schema_migrations") {
+            continue;
+        }
+        let Some(at) = rest.to_ascii_uppercase().find("VALUES") else { continue };
+        for literal in sql_string_literals(&rest[at..]) {
+            if !literal.is_empty() && literal.chars().all(|c| c.is_ascii_digit()) {
+                versions.insert(literal);
+            }
+        }
+    }
+    versions
+}
+
+fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = text.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix).then(|| &text[prefix.len()..])
+}
+
+/// A SQL script split at the semicolons that end its statements, with `--`
+/// and (nested) `/* */` comments dropped; a semicolon or comment marker
+/// inside a quoted literal or identifier stays part of it.
+fn sql_statements(text: &str) -> Vec<String> {
+    let mut statements = Vec::new();
+    let mut current = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' | '"' => {
+                current.push(c);
+                while let Some(d) = chars.next() {
+                    current.push(d);
+                    if d == c {
+                        // a doubled quote is an escaped one
+                        if chars.peek() == Some(&c) {
+                            current.push(chars.next().unwrap());
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            }
+            '-' if chars.peek() == Some(&'-') => {
+                for d in chars.by_ref() {
+                    if d == '\n' {
+                        break;
+                    }
+                }
+                current.push('\n');
+            }
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                let mut depth = 1;
+                while depth > 0 {
+                    match chars.next() {
+                        Some('/') if chars.peek() == Some(&'*') => {
+                            chars.next();
+                            depth += 1;
+                        }
+                        Some('*') if chars.peek() == Some(&'/') => {
+                            chars.next();
+                            depth -= 1;
+                        }
+                        Some(_) => {}
+                        None => break,
+                    }
+                }
+                current.push(' ');
+            }
+            ';' => statements.push(std::mem::take(&mut current)),
+            _ => current.push(c),
+        }
+    }
+    statements.push(current);
+    statements
+}
+
+/// The contents of the single-quoted literals in a comment-free SQL fragment.
+fn sql_string_literals(fragment: &str) -> Vec<String> {
+    let mut literals = Vec::new();
+    let mut chars = fragment.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\'' {
+            continue;
+        }
+        let mut literal = String::new();
+        while let Some(d) = chars.next() {
+            if d == '\'' {
+                if chars.peek() == Some(&'\'') {
+                    literal.push(chars.next().unwrap());
+                } else {
+                    break;
+                }
+            } else {
+                literal.push(d);
+            }
+        }
+        literals.push(literal);
+    }
+    literals
+}
+
+#[cfg(test)]
+mod structure_sql_version_tests {
+    use super::{schema_rb_version, structure_sql_versions};
+
+    #[test]
+    fn only_the_schema_migrations_insert_counts() {
+        let dump = "CREATE TABLE posts (code varchar DEFAULT '20261102000000');\n\
+            -- '20261103000000'\n\
+            INSERT INTO \"schema_migrations\" (version) VALUES\n('20261101000000'),\n('20261104000000');\n\
+            INSERT INTO public.schema_migrations (version) VALUES ('20261105000000');\n";
+        let mut versions: Vec<String> = structure_sql_versions(dump).into_iter().collect();
+        versions.sort();
+        assert_eq!(versions, ["20261101000000", "20261104000000", "20261105000000"]);
+    }
+
+    #[test]
+    fn a_commented_out_insert_does_not_count() {
+        let dump = "-- INSERT INTO schema_migrations (version) VALUES ('20261102000000');\n\
+            /* INSERT INTO schema_migrations (version) VALUES ('20261103000000'); /* nested */ */\n\
+            INSERT INTO schema_migrations (version) VALUES ('20261101000000'); -- ('20261104000000')\n\
+            INSERT INTO notes (body) VALUES ('; INSERT INTO schema_migrations (version) VALUES (''20261105000000'')');\n";
+        let versions: Vec<String> = structure_sql_versions(dump).into_iter().collect();
+        assert_eq!(versions, ["20261101000000"]);
+    }
+
+    #[test]
+    fn define_reads_with_or_without_parentheses() {
+        assert_eq!(schema_rb_version(b"ActiveRecord::Schema[8.1].define(version: 2026_11_02_000000) do\nend\n"), Some(20261102000000));
+        assert_eq!(schema_rb_version(b"ActiveRecord::Schema[8.1].define version: 2026_11_02_000000 do\nend\n"), Some(20261102000000));
+    }
+}
+
 #[cfg(test)]
 mod locale_tests {
     use super::locale_literal;
@@ -17053,3 +17431,108 @@ fn mime_extension_lookups(app: &mut App) {
     crate::lower::for_each_emit_body(app, &mut rewrite);
 }
 
+
+
+/// One RSpec helper file (`spec/<name>.rb`), once, with what it loads where it loads it: another
+/// helper, and the support files its glob names. A file the configuration needs and cannot read
+/// leaves every example out (`SpecConfig::refuse_all`), since what it registers is unknown.
+fn load_spec_helper<V: Vfs + ?Sized>(
+    vfs: &V,
+    dir: &Path,
+    name: &'static str,
+    config: &mut super::spec::SpecConfig,
+    loaded: &mut crate::det::HashSet<&'static str>,
+    support_loaded: &mut crate::det::HashSet<PathBuf>,
+) -> IngestResult<()> {
+    if !loaded.insert(name) {
+        return Ok(());
+    }
+    let path = dir.join(format!("spec/{name}.rb"));
+    if path_has_symlink_component(vfs, dir, &path) || !vfs.exists(&path) {
+        return Ok(());
+    }
+    let file = path.display().to_string();
+    let Some(source) = read_or_ledger(vfs, &path)? else {
+        return config.refuse_all(&file, "a helper file that could not be read");
+    };
+    config.read_helper(&source, &file, &mut |config, load| match load {
+        super::spec::Load::Helper(other) => {
+            let other = super::spec::helper_file_name(&other).unwrap_or("spec_helper");
+            load_spec_helper(vfs, dir, other, config, loaded, support_loaded)
+        }
+        super::spec::Load::Support(glob) => {
+            let support = dir.join("spec/support");
+            if path_has_symlink_component(vfs, dir, &support) || !vfs.is_dir(&support) {
+                return Ok(());
+            }
+            let mut files = read_test_rb_files(vfs, dir, &support)?;
+            if glob == super::spec::SupportGlob::TopLevel {
+                files.retain(|f| f.parent() == Some(support.as_path()));
+            }
+            files.sort();
+            // Each glob reads what it matches that no earlier load read, as Ruby's `require` does.
+            files.retain(|f| support_loaded.insert(f.clone()));
+            for f in files {
+                match read_or_ledger(vfs, &f)? {
+                    Some(source) => config.read_support(&source, &f.display().to_string())?,
+                    None => config.refuse_all(&f.display().to_string(), "a support file that could not be read")?,
+                }
+            }
+            Ok(())
+        }
+    })
+}
+
+/// What a trimmed, non-comment config line sets
+/// `config.active_support.escape_js_separators_in_json` to, or `None`
+/// when the line says nothing about it. One definition for the lift and
+/// the initializer ledger.
+pub(super) fn escape_js_separators_line(line: &str) -> Option<bool> {
+    let rest = line
+        .strip_prefix("Rails.application.config.active_support.escape_js_separators_in_json")
+        .or_else(|| line.strip_prefix("config.active_support.escape_js_separators_in_json"))?;
+    // The value is `true` or `false`, so a `#` can only start a comment.
+    let rest = rest.split('#').next().unwrap_or("");
+    let value = rest.trim().strip_prefix('=')?.trim();
+    match value {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
+}
+
+/// `ActiveSupport::JSON::Encoding.escape_js_separators_in_json`: whether
+/// `to_json` writes U+2028 and U+2029 as ` ` / ` `. On, as
+/// ActiveSupport ships it, unless `config.load_defaults` is 8.1 or later;
+/// an explicit `config.active_support.escape_js_separators_in_json = …`
+/// (application or an initializer) wins over that.
+fn read_escape_js_separators<V: Vfs + ?Sized>(vfs: &V, dir: &Path) -> bool {
+    let code_lines = |bytes: &[u8]| -> Vec<String> {
+        String::from_utf8_lossy(bytes).lines().map(|l| l.trim().to_string()).filter(|l| !l.starts_with('#')).collect()
+    };
+    let mut files: Vec<Vec<String>> = Vec::new();
+    let mut escape = true;
+    if let Ok(source) = vfs.read(&dir.join("config/application.rb")) {
+        let lines = code_lines(&source);
+        for line in &lines {
+            if let Some(v) = load_defaults_version(line) {
+                escape = v < 8.1;
+            }
+        }
+        files.push(lines);
+    }
+    let init_dir = dir.join("config/initializers");
+    if vfs.is_dir(&init_dir) {
+        for path in read_rb_files(vfs, &init_dir).unwrap_or_default() {
+            if let Ok(source) = vfs.read(&path) {
+                files.push(code_lines(&source));
+            }
+        }
+    }
+    for line in files.iter().flatten() {
+        if let Some(v) = escape_js_separators_line(line) {
+            escape = v;
+        }
+    }
+    escape
+}
