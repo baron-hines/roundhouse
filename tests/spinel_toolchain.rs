@@ -86,6 +86,10 @@ mod class_ext;
 mod aasm_gem;
 #[path = "spinel_toolchain/aasm.rs"]
 mod aasm;
+#[path = "support/route_redirect_location_app.rs"]
+mod route_redirect_location_app;
+#[path = "spinel_toolchain/route_redirect_location.rs"]
+mod route_redirect_location;
 #[path = "support/nested_record_form_app.rs"]
 mod nested_record_form_app;
 #[path = "spinel_toolchain/nested_record_form.rs"]

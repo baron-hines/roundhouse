@@ -552,6 +552,10 @@ mod render_to_string_partial_ivar;
 mod active_support_extensions;
 #[path = "emit_and_run/array_pluck_union.rs"]
 mod array_pluck_union;
+#[path = "support/route_redirect_location_app.rs"]
+mod route_redirect_location_app;
+#[path = "emit_and_run/route_redirect_location.rs"]
+mod route_redirect_location;
 #[path = "emit_and_run/routing_redirect_host.rs"]
 mod routing_redirect_host;
 #[path = "emit_and_run/time_find_zone.rs"]

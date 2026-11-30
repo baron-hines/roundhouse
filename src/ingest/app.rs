@@ -2791,7 +2791,7 @@ end
                 app.controllers.push(synthesize_redirect_controller(&routes.redirects));
                 // The inherited runtime calls this helper, outside app call-site inference.
                 let signatures = crate::rbs::parse_app_signatures(
-                    "class RoundhouseRedirectsController\n  def same_host_location: (String location) -> String\n  def absolute_redirect_location: (String location) -> String\nend\n",
+                    "class RoundhouseRedirectsController\n  def same_host_location: (String location) -> String\nend\n",
                 ).expect("routing redirect policy signature parses");
                 for (owner, methods) in signatures {
                     app.rbs_signatures.entry(owner).or_default().extend(methods);
@@ -13568,8 +13568,9 @@ fn synthesize_redirect_controller(
 
     // Routing redirects do not use ActionController's open-redirect policy.
     // Keep the exception on this controller instead of weakening redirect_to.
+    // (Not the absolute Location as well: Rails' routing Redirect fills in the request's scheme and host too.)
     let policy = super::controller::ingest_controller(
-        b"class RoundhouseRedirectsController < ActionController::Base\nprivate\ndef same_host_location(location)\n  location\nend\ndef absolute_redirect_location(location)\n  location\nend\nend\n",
+        b"class RoundhouseRedirectsController < ActionController::Base\nprivate\ndef same_host_location(location)\n  location\nend\nend\n",
         "<routing-redirect>",
     )
     .expect("routing redirect policy parses")
