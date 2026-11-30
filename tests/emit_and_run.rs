@@ -23381,6 +23381,10 @@ mod serialize_coder;
 mod nested_record_form_app;
 #[path = "emit_and_run/nested_record_form.rs"]
 mod nested_record_form;
+#[path = "support/erb_util_json_escape.rs"]
+mod erb_util_json_escape;
+#[path = "emit_and_run/erb_util_json_escape.rs"]
+mod erb_util_json_escape_runs;
 #[path = "support/sitemap_generator.rs"]
 mod sitemap_generator_contract;
 #[path = "emit_and_run/sitemap_generator.rs"]

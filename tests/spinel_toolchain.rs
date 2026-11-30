@@ -1006,6 +1006,10 @@ fn full_forwarding_keeps_the_native_argument_contract() {
 #[path = "spinel_toolchain/data_declaration_composition.rs"]
 mod data_declaration_composition;
 
+#[path = "support/erb_util_json_escape.rs"]
+mod erb_util_json_escape;
+#[path = "spinel_toolchain/erb_util_json_escape.rs"]
+mod erb_util_json_escape_native;
 #[path = "support/application_message_verifier.rs"]
 mod application_message_verifier;
 #[path = "spinel_toolchain/application_message_verifier.rs"]
