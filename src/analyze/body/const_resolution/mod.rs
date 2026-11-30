@@ -1440,18 +1440,20 @@ fn answer_file(
             });
         // Not a top-level declaration for `A::B`: Ruby 2.5+ looks `B` up in `A` and its ancestors short of Object, and
         // raises NameError rather than answer `::B` (Rubydex v0.4.2 searches Object too, so `Net::HTTP::Post` became `::Post`).
-        // Not the char before a byte index: a qualifier may hold any identifier character (`Café::Note`).
-        let qualifier = source.text.get(..key as usize).and_then(|before| before.strip_suffix("::")).map(|before| {
-            let start = before.char_indices().rev().take_while(|(_, c)| c.is_alphanumeric() || *c == '_').last().map_or(before.len(), |(i, _)| i);
-            &before[start..]
+        // Not the written qualifier: `Root::Post` with `Root = Object` is Object's own lookup, so the scope Rubydex
+        // resolved the qualifier to decides, alias followed.
+        let scoped_elsewhere = graph.names().get(reference.name_id()).is_some_and(|name| match name.parent_scope() {
+            ParentScope::Some(scope) => graph.name_id_to_declaration_id(*scope)
+                .map(|id| graph.resolve_alias(id).unwrap_or(*id))
+                .and_then(|id| graph.declarations().get(&id))
+                .is_some_and(|scope| scope.name() != "Object"),
+            _ => false,
         });
         // Not the answer after alias normalization: `Comment::Mirror = Post` binds a scoped name to a top-level class.
         let looked_up_top_level = graph.name_id_to_declaration_id(*reference.name_id())
             .and_then(|id| graph.declarations().get(id))
             .is_some_and(|declaration| !declaration.name().contains("::"));
-        let target = target.filter(|_| {
-            !(qualifier.is_some_and(|q| !q.is_empty() && q != "Object") && looked_up_top_level)
-        });
+        let target = target.filter(|_| !(scoped_elsewhere && looked_up_top_level));
         match answers.references.entry(key) {
             Entry::Vacant(slot) => {
                 if !exact {
@@ -1628,14 +1630,16 @@ mod tests {
                 path: "app/models/probe.rb".into(),
                 text: "\
 class Post; end
+class Post2; end
 class Comment
   class Note; end
 end
 class Reply < Comment; end
 module Café; end
+Root = Object
 class Probe
   def run
-    [Comment::Post, ::Post, Object::Post, Post, Comment::Note, Reply::Note, Café::Post, Comment::Mirror]
+    [Comment::Post, ::Post, Object::Post, Post, Comment::Note, Reply::Note, Café::Post, Comment::Mirror, Root::Post, Comment:: Post2]
   end
 end
 ".into(),
@@ -1662,6 +1666,8 @@ end
         assert_eq!(at("Reply::Note", "Note"), Some("Comment::Note".to_string()));
         assert_eq!(at("Café::Post", "Post"), None);
         assert_eq!(at("Comment::Mirror", "Mirror"), post);
+        assert_eq!(at("Root::Post", "Post"), post);
+        assert_eq!(at("Comment:: Post2", "Post2"), None);
     }
 
     #[test]
