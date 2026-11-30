@@ -345,13 +345,21 @@ fn ground_index_with(expr: &mut Expr) -> bool {
         ([], Some(ExprNode::Lambda { params, rest_param: None, extra_params, block_param: None, body, block_style }))
             if params.len() <= 1 && extra_params.is_empty() =>
         {
-            let key = match params.first() {
-                Some(param) => param.clone(),
-                None => super::each_with_index::unused_local("__index_with_key", |name| super::uses_name(body, name)),
-            };
+            let fresh = || super::each_with_index::unused_local("__index_with_key", |name| super::uses_name(body, name));
+            let param = params.first().cloned().unwrap_or_else(fresh);
+            // Not always a saved copy: only a body that assigns the parameter changes what a `next` reads.
+            let key = if rebinds(body, param.as_str()) { fresh() } else { param.clone() };
             let mut body = body.clone();
             next_as_pair(&mut body, &key_read(&key));
-            (lambda(vec![key.clone()], pair(key_read(&key), body), *block_style), None)
+            let mut block_body = pair(key_read(&key), body);
+            if key != param {
+                let save = Expr::new(span, ExprNode::Assign {
+                    target: crate::expr::LValue::Var { id: crate::ident::VarId(0), name: key.clone() },
+                    value: key_read(&param),
+                });
+                block_body = Expr::new(span, ExprNode::Seq { exprs: vec![save, block_body] });
+            }
+            (lambda(vec![param], block_body, *block_style), None)
         }
         ([], Some(ExprNode::Var { .. })) => {
             let blk = block.as_ref().expect("matched Some");
@@ -379,6 +387,16 @@ fn ground_index_with(expr: &mut Expr) -> bool {
         None => to_h,
     };
     true
+}
+
+/// Whether `expr` binds `name` anywhere in it: an assignment, a parameter, or a
+/// pattern or rescue binding.
+fn rebinds(expr: &Expr, name: &str) -> bool {
+    let mut bound = Vec::new();
+    crate::analyze::rebound_names(expr, &mut bound);
+    let mut found = bound.iter().any(|n| n.as_str() == name);
+    expr.node.for_each_child(&mut |c| found |= rebinds(c, name));
+    found
 }
 
 /// `next v` → `next [key, v]` in the block's own body, outside any block or
@@ -1045,6 +1063,30 @@ mod tests {
             let ExprNode::Next { value: Some(v) } = &*inner.node else { panic!("nested next") };
             assert!(matches!(&*v.node, ExprNode::Lit { value: crate::expr::Literal::Int { value: 3 } }));
         }
+    }
+
+    #[test]
+    fn index_with_keys_by_a_saved_element_when_the_block_assigns_its_parameter() {
+        let assign_n = Expr::new(Span::synthetic(), ExprNode::Assign {
+            target: crate::expr::LValue::Var { id: crate::ident::VarId(0), name: Symbol::from("n") }, value: int(2),
+        });
+        let next = Expr::new(Span::synthetic(), ExprNode::Next { value: Some(var("__index_with_key")) });
+        let body = Expr::new(Span::synthetic(), ExprNode::Seq { exprs: vec![assign_n, next, int(0)] });
+        let (params, body) = lowered_block(&["n"], body);
+        assert_eq!(params.iter().map(|p| p.as_str()).collect::<Vec<_>>(), ["n"]);
+        let ExprNode::Seq { exprs } = &*body.node else { panic!("saved key, then the pair") };
+        let ExprNode::Assign { target: crate::expr::LValue::Var { name, .. }, value } = &*exprs[0].node else {
+            panic!("save")
+        };
+        assert_eq!(name.as_str(), "__index_with_key1");
+        assert!(matches!(&*value.node, ExprNode::Var { name, .. } if name.as_str() == "n"));
+        let saved = |e: &Expr| matches!(&*e.node, ExprNode::Var { name, .. } if name.as_str() == "__index_with_key1");
+        let ExprNode::Array { elements, .. } = &*exprs[1].node else { panic!("pair") };
+        assert!(saved(&elements[0]));
+        let ExprNode::Seq { exprs: statements } = &*elements[1].node else { panic!("body") };
+        let ExprNode::Next { value: Some(v) } = &*statements[1].node else { panic!("next") };
+        let ExprNode::Array { elements: next_pair, .. } = &*v.node else { panic!("next pair") };
+        assert!(saved(&next_pair[0]));
     }
 
     #[test]

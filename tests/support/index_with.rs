@@ -40,6 +40,14 @@ pub fn overlay() -> super::emit_and_run::Overlay {
     end
   end
 
+  def self.reassigned_parameter
+    [1, 2].index_with do |n|
+      n *= 10
+      next :big if n > 10
+      :small
+    end
+  end
+
   def self.counts
     %w[x yy].index_with { |n| n.length * 10 }
   end
@@ -103,6 +111,7 @@ raise "symbol block: #{Article::SIZES.inspect}" unless Article::SIZES == { "a" =
 raise "block: #{Article.counts.inspect}" unless Article.counts == { "x" => 10, "yy" => 20 }
 raise "next in the block: #{Article.skipped.inspect}" unless Article.skipped == { 1 => nil, 2 => :two, 3 => :three }
 raise "next in a block without a parameter: #{Article.skipped_without_a_parameter.inspect}" unless Article.skipped_without_a_parameter == { "a" => nil, "b" => :two, "c" => :three }
+raise "a block that assigns its parameter: #{Article.reassigned_parameter.inspect}" unless Article.reassigned_parameter == { 1 => :small, 2 => :big }
 raise "value: #{Article.zeroes.inspect}" unless Article.zeroes == { "p" => 0 }
 raise "empty: #{Article.empty_zeroes.inspect}" unless Article.empty_zeroes == {}
 raise "block without a parameter: #{Article.unset_rules.inspect}" unless Article.unset_rules.to_a == [["identity", nil], ["clean", nil]]
