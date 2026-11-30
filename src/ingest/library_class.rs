@@ -5108,10 +5108,14 @@ fn walk_decl_body_hosted<'pr>(
         // the walked string doesn't have that `def`, so its walk left the call unread. Ruby copies the method as it
         // stands at the loop, as `alias_method` in the body would; a `def` written after the loop isn't one yet. In a
         // concern, only the body's own `def`s: a hook's are the includer's. The keyword `alias` is refused in the walk.
+        // Left unread as before: one in the string's `class << self` (the module's own singleton side, not the
+        // includer's), one whose `from` could be a copy a loop made (loop copies sit after the body's `def`s, so
+        // which is latest isn't known here), and one naming a method the body defines after the loop, which replaces
+        // the alias in Ruby. One the body defined before the loop is replaced by the copy.
         let receiver = if mode.is_class_side() { MethodReceiver::Class } else { MethodReceiver::Instance };
         let mut unknown_calls = unknown_calls;
         unknown_calls.retain(|call| {
-            if in_hook(call.span) {
+            if in_hook(call.span) || call.decisions & crate::expr::SINGLETON_BODY != 0 {
                 return true;
             }
             let ExprNode::Send { recv: None, method, args, block: None, .. } = &*call.node else { return true };
@@ -5125,17 +5129,36 @@ fn walk_decl_body_hosted<'pr>(
                 return true;
             };
             let own = |name: &str| concern_direct_defs.as_ref().is_none_or(|direct| direct.contains(name));
-            let Some(source) = out.methods.iter().rposition(|m| {
+            let eligible = |m: &MethodDef| {
                 m.name.as_str() == from.as_str() && m.receiver == receiver && !m.name_span.is_synthetic() && m.name_span.start < start
-            }) else {
+            };
+            let Some(source) = out.methods.iter().rposition(eligible) else {
                 return true;
             };
-            if !own(from.as_str()) {
+            let loop_made = out.methods.iter().enumerate().any(|(at, m)| eligible(m) && from_eval.contains(&at));
+            let existing = out.methods.iter().position(|m| m.name.as_str() == to.as_str() && m.receiver == receiver);
+            let replaced_later = existing.is_some_and(|at| {
+                let span = out.methods[at].name_span;
+                span.is_synthetic() || span.start >= start
+            });
+            if !own(from.as_str()) || loop_made || replaced_later {
                 return true;
             }
             let mut copy = copy_aliased_method(&out.methods[source], to.as_str());
             copy.name_span = at_loop;
-            out.methods.push(copy);
+            // A loop's copy, as its `def`s are: a `def` of the name the string writes after it replaces it.
+            match existing {
+                Some(at) => {
+                    out.methods[at] = copy;
+                    if !from_eval.contains(&at) {
+                        from_eval.push(at);
+                    }
+                }
+                None => {
+                    from_eval.push(out.methods.len());
+                    out.methods.push(copy);
+                }
+            }
             false
         });
         out.unknown_calls.extend(unknown_calls.iter().map(|call| {

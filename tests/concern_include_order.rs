@@ -1160,3 +1160,45 @@ fn a_loops_alias_method_of_a_hook_def_copies_nothing() {
     let controller = emitted_controller(&[("alias_hook_only_host", source)], "  include AliasHookOnlyHost\n", BuildTarget::Ruby);
     assert!(!controller.contains("def label"), "{controller}");
 }
+
+/// An `alias_method` in a loop string's `class << self` is the module's own
+/// singleton alias: the includer gets no `label` (#2278).
+#[test]
+fn a_loops_singleton_alias_method_gives_the_includer_nothing() {
+    let source = "module AliasSingletonHost\n  extend ActiveSupport::Concern\n\n  def value\n    \"instance\"\n  end\n\n  def self.value\n    \"module\"\n  end\n\n  %w[x].each { |m| class_eval \"class << self\\n  alias_method :label, :value\\nend\" }\nend\n";
+    let controller = emitted_controller(&[("alias_singleton_host", source)], "  include AliasSingletonHost\n", BuildTarget::Ruby);
+    assert!(!controller.contains("def label"), "{controller}");
+}
+
+/// A second loop's `alias_method` copies the body's `def value` written
+/// after the first loop, not a copy the first loop made of that name
+/// (#2278).
+#[test]
+fn a_second_loops_alias_method_copies_the_bodys_later_def() {
+    let source = "module AliasTwoLoopsHost\n  extend ActiveSupport::Concern\n\n  def seed\n    \"first\"\n  end\n\n  %w[x].each { |m| class_eval \"alias_method :value, :seed\" }\n\n  def value\n    \"second\"\n  end\n\n  %w[y].each { |m| class_eval \"alias_method :label, :value\" }\nend\n";
+    single_case(&[("alias_two_loops_host", source)], "  include AliasTwoLoopsHost\n", "label", "second");
+}
+
+/// A `def` the loop string writes after its `alias_method` replaces the
+/// alias, as Ruby runs them in order (#2278).
+#[test]
+fn a_loop_strings_def_after_its_alias_method_replaces_it() {
+    let source = "module AliasThenDefHost\n  extend ActiveSupport::Concern\n\n  def value\n    \"old\"\n  end\n\n  %w[x].each { |m| class_eval \"alias_method :label, :value\\ndef label\\n  \\\"new\\\"\\nend\" }\nend\n";
+    single_case(&[("alias_then_def_host", source)], "  include AliasThenDefHost\n", "label", "new");
+}
+
+/// A body `def label` written before the loop: the loop's `alias_method
+/// :label, :value` replaces it, as Ruby runs the alias later (#2278).
+#[test]
+fn a_loops_alias_method_replaces_a_bodys_earlier_def() {
+    let source = "module AliasTakenHost\n  extend ActiveSupport::Concern\n\n  def label\n    \"body\"\n  end\n\n  def value\n    \"real\"\n  end\n\n  %w[x].each { |m| class_eval \"alias_method :label, :value\" }\nend\n";
+    single_case(&[("alias_taken_host", source)], "  include AliasTakenHost\n", "label", "real");
+}
+
+/// A body `def label` written after the loop replaces the loop's
+/// `alias_method :label, :value` in Ruby, so it stands (#2278).
+#[test]
+fn a_bodys_def_after_the_loop_replaces_its_alias_method() {
+    let source = "module AliasLaterDefHost\n  extend ActiveSupport::Concern\n\n  def value\n    \"real\"\n  end\n\n  %w[x].each { |m| class_eval \"alias_method :label, :value\" }\n\n  def label\n    \"later\"\n  end\nend\n";
+    single_case(&[("alias_later_def_host", source)], "  include AliasLaterDefHost\n", "label", "later");
+}
