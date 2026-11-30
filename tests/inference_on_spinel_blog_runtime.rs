@@ -732,7 +732,10 @@ fn untyped_subexpressions_baseline() {
     // untyped on this RBS-less probe; connection.rbs types them.
     // MEASURED 1523 on a coded where taking a record as its id (1521): the untyped value's `is_a?(Base)` and
     // `_primary_key_value` (+2 in active_record/relation.rb) read as untyped on this RBS-less probe.
-    const CEILING: usize = 1523;
+    // MEASURED 1525 on `Model.find_each` / `Model.find_in_batches` delegating to the relation's (1523): their
+    // `order` and `batch_size` passed on read as untyped on this RBS-less probe (+2 in active_record/connection.rb);
+    // connection.rbs types them.
+    const CEILING: usize = 1525;
     assert!(
         existing_untyped <= CEILING && like_untyped <= LIKE_CEILING,
         "{} untyped sub-expressions on spinel-blog runtime — exceeds ledger: \

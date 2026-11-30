@@ -301,7 +301,7 @@ fn keep_initializer_defined(
         // A carried after_initialize body runs at boot, so what it names is live.
         callback_constants.contains(name) || sources.iter().any(|f| {
             let rel = f.path.strip_prefix(root).unwrap_or(&f.path).trim_start_matches('/');
-            if !(rel.starts_with("app/") || rel.starts_with("lib/") || rel == "config/puma.rb") {
+            if !(rel.starts_with("app/") || rel.starts_with("lib/") || rel == "config/puma.rb" || rel == "config/sitemap.rb") {
                 return false;
             }
             // In Ruby, a comment or a string naming it is not a reference.
@@ -3120,6 +3120,14 @@ end
             {
                 app.seeds = Some(expr);
             }
+        }
+    }
+
+    // `config/sitemap.rb`, which sitemap_generator evaluates as text: compiled into its Interpreter.
+    let sitemap_path = dir.join(super::sitemap_config::CONFIG);
+    if app.gem_lock.as_ref().is_some_and(|l| l.has("sitemap_generator")) && vfs.exists(&sitemap_path) {
+        if let Some(source) = read_to_string_or_ledger(vfs, &sitemap_path)? {
+            super::sitemap_config::ingest(&mut app, &source, &sitemap_path.display().to_string());
         }
     }
 

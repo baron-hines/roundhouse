@@ -23377,6 +23377,14 @@ mod serialize_coder;
 mod nested_record_form_app;
 #[path = "emit_and_run/nested_record_form.rs"]
 mod nested_record_form;
+#[path = "support/sitemap_generator.rs"]
+mod sitemap_generator_contract;
+#[path = "emit_and_run/sitemap_generator.rs"]
+mod sitemap_generator;
+#[path = "support/batches_order.rs"]
+mod batches_order_contract;
+#[path = "emit_and_run/batches_order.rs"]
+mod batches_order;
 #[path = "support/command_argument_parens_app.rs"]
 mod command_argument_parens_app;
 #[path = "emit_and_run/command_argument_parens.rs"]
