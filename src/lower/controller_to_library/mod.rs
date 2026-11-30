@@ -154,6 +154,10 @@ type PartialMap = crate::det::HashMap<
     (String, String),
     crate::lower::view_to_library::PartialCallContract,
 >;
+thread_local! {
+    static LAYOUT_READS_ACTION_NAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 type ViewIvarMap =
     crate::det::HashMap<(String, String), crate::lower::view_to_library::ViewArgs>;
 
@@ -371,6 +375,9 @@ pub fn lower_controllers_with_arel_views_assocs_and_routes(
     // so the render rewrite passes `@<name>` for each (matching the view's
     // generated parameter list). See view_to_library::action_view_ivar_map.
     let view_ivars = crate::lower::view_to_library::action_view_ivar_map(views, controllers, models);
+    // Not in `view_ivars`, which holds action views only: a layout reading `action_name` needs the dispatcher to set it
+    // for every action, whichever layout wraps the render.
+    LAYOUT_READS_ACTION_NAME.with(|c| c.set(crate::lower::view_to_library::layout_reads_action_name(views)));
     // Controller-side partial renders (`render partial: "commentbox",
     // locals: {…}`) bind against the partial's def-site parameter order.
     let partials: PartialMap =
@@ -2795,6 +2802,7 @@ fn reads_action_name(
         .is_some_and(|call| !call.only.is_empty() || !call.except.is_empty());
     dispatched.iter().any(|e| reads(e))
         || scoped_layout
+        || LAYOUT_READS_ACTION_NAME.with(|c| c.get())
         || chain.iter().any(|c| {
             c.actions().any(|a| {
                 reads(&a.body) || renders_partial(&a.body) || renders_with_action_name(c, &a.body)
