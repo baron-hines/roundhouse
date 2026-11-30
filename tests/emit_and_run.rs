@@ -83,6 +83,10 @@ mod form_builder_fields;
 #[path = "emit_and_run/time_zone_tzinfo.rs"]
 mod time_zone_tzinfo;
 
+#[path = "support/route_redirect_location_app.rs"]
+mod route_redirect_location_app;
+#[path = "emit_and_run/route_redirect_location.rs"]
+mod route_redirect_location;
 #[path = "emit_and_run/current_page.rs"]
 mod current_page;
 #[path = "emit_and_run/strict_json_render_escape.rs"]

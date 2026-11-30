@@ -98,6 +98,10 @@ mod command_argument_parens;
 mod extension_gem_package_app;
 #[path = "spinel_toolchain/extension_gem_package.rs"]
 mod extension_gem_package;
+#[path = "support/route_redirect_location_app.rs"]
+mod route_redirect_location_app;
+#[path = "spinel_toolchain/route_redirect_location.rs"]
+mod route_redirect_location;
 #[path = "support/json_held_values_app.rs"]
 mod json_held_values_app;
 #[path = "spinel_toolchain/json_held_values.rs"]
