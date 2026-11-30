@@ -1203,6 +1203,42 @@ fn a_bodys_def_after_the_loop_replaces_its_alias_method() {
     single_case(&[("alias_later_def_host", source)], "  include AliasLaterDefHost\n", "label", "later");
 }
 
+/// An `alias_method` in a loop string's `class_methods do` is the class
+/// side's, not the concern's: it doesn't copy the concern's instance
+/// `value`, so the includer's instances get no `label` (#2278). Ruby raises
+/// NameError at the loop, as the class side has no `value`; the includer
+/// has no `label` as before.
+#[test]
+fn a_loops_class_methods_alias_method_gives_the_includers_instances_nothing() {
+    let source = "module AliasClassMethodsHost\n  extend ActiveSupport::Concern\n\n  def value\n    \"instance\"\n  end\n\n  %w[x].each { |m| class_eval \"class_methods do\\n  alias_method :label, :value\\nend\" }\nend\n";
+    let controller = emitted_controller(&[("alias_class_methods_host", source)], "  include AliasClassMethodsHost\n", BuildTarget::Ruby);
+    assert!(!controller.contains("def label"), "{controller}");
+}
+
+/// The same `alias_method` in a module the loop string nests is that
+/// module's (#2278).
+#[test]
+fn a_loops_nested_module_alias_method_gives_the_includers_instances_nothing() {
+    let source = "module AliasNestedModuleHost\n  extend ActiveSupport::Concern\n\n  def value\n    \"instance\"\n  end\n\n  %w[x].each { |m| class_eval \"module Helpers\\n  alias_method :label, :value\\nend\" }\nend\n";
+    let controller = emitted_controller(&[("alias_nested_module_host", source)], "  include AliasNestedModuleHost\n", BuildTarget::Ruby);
+    assert!(!controller.contains("def label"), "{controller}");
+}
+
+/// One loop's elements alias `label` in turn: the second element's copy
+/// replaces the first's, as Ruby runs them in order (#2278).
+#[test]
+fn a_loops_second_element_alias_method_replaces_the_firsts() {
+    let source = "module AliasTwoElementsHost\n  extend ActiveSupport::Concern\n\n  def first\n    \"first\"\n  end\n\n  def second\n    \"second\"\n  end\n\n  %w[first second].each { |m| class_eval \"alias_method :label, :#{m}\" }\nend\n";
+    single_case(&[("alias_two_elements_host", source)], "  include AliasTwoElementsHost\n", "label", "second");
+}
+
+/// The same in a plain module (#2278).
+#[test]
+fn a_plain_modules_second_element_alias_method_replaces_the_firsts() {
+    let source = "module AliasTwoElementsPlainHost\n  def first\n    \"plain first\"\n  end\n\n  def second\n    \"plain second\"\n  end\n\n  %w[first second].each { |m| class_eval \"alias_method :label, :#{m}\" }\nend\n";
+    single_case(&[("alias_two_elements_plain_host", source)], "  include AliasTwoElementsPlainHost\n", "label", "plain second");
+}
+
 /// A loop's string that runs its own `class_eval` loop: the inner loop's
 /// `include` statements run in order, so NestPlainB is nearest (#2278).
 #[test]
