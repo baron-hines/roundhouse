@@ -347,10 +347,11 @@ fn ground_index_with(expr: &mut Expr) -> bool {
         {
             let fresh = || super::each_with_index::unused_local("__index_with_key", |name| super::uses_name(body, name));
             let param = params.first().cloned().unwrap_or_else(fresh);
-            // Not always a saved copy: only a body that assigns the parameter changes what a `next` reads.
-            let key = if rebinds(body, param.as_str()) { fresh() } else { param.clone() };
             let mut body = body.clone();
             tail_next_as_value(&mut body);
+            // Not always a saved copy: it can overwrite a method local of the same name,
+            // and only a `next` reads the parameter after the body has run.
+            let key = if has_own_next(&body) && rebinds(&body, param.as_str()) { fresh() } else { param.clone() };
             next_as_pair(&mut body, &key_read(&key));
             let mut block_body = pair(key_read(&key), body);
             if key != param {
@@ -429,6 +430,19 @@ fn tail_next_as_value(e: &mut Expr) {
             }
         }
         _ => {}
+    }
+}
+
+/// Whether the block's own body has a `next`, as `next_as_pair` finds them.
+fn has_own_next(e: &Expr) -> bool {
+    match &*e.node {
+        ExprNode::Lambda { .. } | ExprNode::While { .. } => false,
+        ExprNode::Next { .. } => true,
+        _ => {
+            let mut found = false;
+            e.node.for_each_child(&mut |c| found |= has_own_next(c));
+            found
+        }
     }
 }
 
@@ -1121,6 +1135,20 @@ mod tests {
         let ExprNode::Next { value: Some(v) } = &*statements[1].node else { panic!("next") };
         let ExprNode::Array { elements: next_pair, .. } = &*v.node else { panic!("next pair") };
         assert!(saved(&next_pair[0]));
+    }
+
+    #[test]
+    fn index_with_keys_by_the_parameter_when_no_next_follows_its_assignment() {
+        let assign_n = || Expr::new(Span::synthetic(), ExprNode::Assign {
+            target: crate::expr::LValue::Var { id: crate::ident::VarId(0), name: Symbol::from("n") }, value: int(2),
+        });
+        let trailing_next = Expr::new(Span::synthetic(), ExprNode::Next { value: Some(int(1)) });
+        for last in [int(1), trailing_next] {
+            let body = Expr::new(Span::synthetic(), ExprNode::Seq { exprs: vec![assign_n(), last] });
+            let (_, body) = lowered_block(&["n"], body);
+            let ExprNode::Array { elements, .. } = &*body.node else { panic!("the pair, with no saved key") };
+            assert!(matches!(&*elements[0].node, ExprNode::Var { name, .. } if name.as_str() == "n"));
+        }
     }
 
     #[test]
