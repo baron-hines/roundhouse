@@ -23381,6 +23381,14 @@ mod nested_record_form;
 mod erb_util_json_escape;
 #[path = "emit_and_run/erb_util_json_escape.rs"]
 mod erb_util_json_escape_runs;
+#[path = "support/sitemap_generator.rs"]
+mod sitemap_generator_contract;
+#[path = "emit_and_run/sitemap_generator.rs"]
+mod sitemap_generator;
+#[path = "support/batches_order.rs"]
+mod batches_order_contract;
+#[path = "emit_and_run/batches_order.rs"]
+mod batches_order;
 #[path = "support/command_argument_parens_app.rs"]
 mod command_argument_parens_app;
 #[path = "emit_and_run/command_argument_parens.rs"]

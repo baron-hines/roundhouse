@@ -610,6 +610,8 @@ jobs:
           gem install --no-document sequel -v 5.99.0
           # solid_queue's record models, at the fixture's locked version (tests/support/solid_queue_worker.rs).
           gem install --no-document --ignore-dependencies solid_queue -v "$(sed -n 's/^    solid_queue (\(.*\))$/\1/p' fixtures/real-blog/Gemfile.lock)"
+          # sitemap_generator, which the compiled config/sitemap.rb drives on this lane (tests/emit_and_run/sitemap_generator.rs).
+          gem install --no-document sitemap_generator -v 6.3.0
           # rack-attack, compiled from its source (tests/emit_and_run/rack_attack.rs).
           gem install --no-document --ignore-dependencies rack-attack -v 6.7.0
           # addressable and its public_suffix, compiled from source (tests/emit_and_run/addressable.rs).
