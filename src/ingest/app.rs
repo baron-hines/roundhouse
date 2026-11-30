@@ -430,7 +430,9 @@ fn keep_initializer_defined(
             // A nested name is the initializer's only under a root it opens itself (`module SiteSettings`): under a
             // gem's (`module WebPush::PersistentRequest`) or the app's own namespace it is a reopen of theirs.
             let prefixes: Vec<&str> = name.match_indices("::").map(|(at, _)| &name[..at]).collect();
-            prefixes.first().is_none_or(|root| initializer_roots.contains(*root)) && !prefixes.iter().any(|p| owned(p))
+            prefixes.first().is_none_or(|root| {
+                initializer_roots.contains(*root) && !CORE.contains(root) && !FRAMEWORK_ROOTS.contains(root)
+            }) && !prefixes.iter().any(|p| owned(p))
         })
         .collect();
     // A kept definition's methods can call another the initializer
