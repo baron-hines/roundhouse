@@ -1010,3 +1010,7 @@ mod data_declaration_composition;
 mod dirty_will_change_contract;
 #[path = "spinel_toolchain/dirty_will_change.rs"]
 mod dirty_will_change;
+#[path = "support/keyword_splat_beside_keywords.rs"]
+mod keyword_splat_beside_keywords_contract;
+#[path = "spinel_toolchain/keyword_splat_beside_keywords.rs"]
+mod keyword_splat_beside_keywords;
