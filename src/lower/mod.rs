@@ -1185,6 +1185,7 @@ pub(crate) fn apply_post_analyze_lowerings_for(
             .collect::<Vec<_>>(),
         "apply_post_analyze_lowerings call sequence drifted from POST_ANALYZE_PASS_ORDER",
     );
+    crate::analyze::dedup_keyword_refusals(&mut diags);
     diags
 }
 

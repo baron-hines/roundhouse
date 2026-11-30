@@ -3787,6 +3787,7 @@ pub fn futamura_whole_route(
     let mut lowered = ingested.clone();
     let mut diags = crate::session::analyze_and_lower_for(&mut lowered, BuildTarget::Ruby);
     diags.extend(crate::analyze::diagnose(&lowered));
+    crate::analyze::dedup_keyword_refusals(&mut diags);
     crate::lower::relation_residue::elevate_dynamic_relation_for_target(&mut diags, BuildTarget::Ruby);
     crate::lower::params_residue::elevate_nested_params_for_target(&mut diags, BuildTarget::Ruby);
     // Guarded so the box still loads if the planner leaves a route in
@@ -4239,16 +4240,23 @@ fn target_files_inner(
     report_dynamic_association_joins(app, target);
     report_typescript_array_sends(app, target);
     report_dry_struct_stdlib(app, target);
-    // Spinel carries verified native packets too. Source-contract refusals
-    // still apply: a target's binder cannot repair an unverified destination.
+    // Target-specific keyword-forwarding gates. `Refuse` and `RefuseOrdinarySuper`
+    // are target-independent source-contract refusals already reported once by
+    // `analyze::forwarding::diagnose` / `lower::forwarding::apply`, except for
+    // Roda, which skips analysis and post-analyze lowering.
     if !matches!(target, BuildTarget::Blog | BuildTarget::Ruby | BuildTarget::Jruby) {
         for (span, policy) in crate::analyze::forwarding::keyword_calls(app) {
-            if target == BuildTarget::Spinel
-                && policy == crate::analyze::forwarding::KeywordPolicy::Native
-            {
-                continue;
-            }
-            if !matches!(policy, crate::analyze::forwarding::KeywordPolicy::Legacy | crate::analyze::forwarding::KeywordPolicy::LegacyRubySplat | crate::analyze::forwarding::KeywordPolicy::NativeLibrary) {
+            let emit = match policy {
+                crate::analyze::forwarding::KeywordPolicy::Native => target != BuildTarget::Spinel,
+                crate::analyze::forwarding::KeywordPolicy::Refuse
+                | crate::analyze::forwarding::KeywordPolicy::RefuseOrdinarySuper => {
+                    target == BuildTarget::Roda
+                }
+                crate::analyze::forwarding::KeywordPolicy::Legacy
+                | crate::analyze::forwarding::KeywordPolicy::LegacyRubySplat
+                | crate::analyze::forwarding::KeywordPolicy::NativeLibrary => false,
+            };
+            if emit {
                 let (construct, detail) = if policy == crate::analyze::forwarding::KeywordPolicy::RefuseOrdinarySuper {
                     ("keyword splat in ordinary super",
                      "super destination's native or lowered argument ABI cannot be verified")
