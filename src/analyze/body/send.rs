@@ -1354,6 +1354,12 @@ impl<'a> BodyTyper<'a> {
     /// The return types of `method` as the strict subclasses of `of` define it, each its own first definition below
     /// `of`; empty when none does.
     fn descendant_instance_answers(&self, of: &ClassId, method: &Symbol) -> Vec<Ty> {
+        self.descendant_instance_answers_known(of, method).unwrap_or_default()
+    }
+
+    /// [`Self::descendant_instance_answers`], with `None` where a subclass's answer is not known (a mixin's, a
+    /// `method_missing`'s, or an untyped one) rather than absent.
+    fn descendant_instance_answers_known(&self, of: &ClassId, method: &Symbol) -> Option<Vec<Ty>> {
         let classes = self.classes();
         let below = |id: &ClassId| {
             let mut seen = crate::det::HashSet::default();
@@ -1373,28 +1379,28 @@ impl<'a> BodyTyper<'a> {
         for (id, cls) in classes.iter().filter(|(id, _)| below(id)) {
             // Not a subclass whose answer comes from a module it mixes in: dispatch reads it in an order this does not.
             if !cls.instance_methods.contains_key(method) && cls.includes.iter().any(|m| self.lookup_in_module(m, method).is_some()) {
-                return Vec::new();
+                return None;
             }
             // Nor one whose `method_missing` answers it: that answer is not among the typed ones.
             let missing = Symbol::from("method_missing");
             if !cls.instance_methods.contains_key(method)
                 && (cls.instance_methods.contains_key(&missing) || cls.includes.iter().any(|m| self.lookup_in_module(m, &missing).is_some()))
             {
-                return Vec::new();
+                return None;
             }
             if let Some(ty) = cls.instance_methods.get(method) {
                 let ty = unwrap_fn_ret(&ty.subst_self(&Ty::Class { id: id.clone(), args: Vec::new().into() }));
                 // Not an answer bounded by the typed ones where one is untyped: it may be declared so, or not typed
                 // yet (an earlier round's, which a later round answers).
                 if matches!(ty, Ty::Untyped | Ty::Var { .. }) {
-                    return Vec::new();
+                    return None;
                 }
                 if !out.contains(&ty) {
                     out.push(ty);
                 }
             }
         }
-        out
+        Some(out)
     }
 
     /// Does `of` or an ancestor define `method` class-side (a scope, a
@@ -2838,10 +2844,28 @@ impl<'a> BodyTyper<'a> {
                 // answer is what `method_missing` is declared to return,
                 // gradual when it says nothing more.
                 if let Some(mm) = method_missing_ty {
-                    return match unwrap_fn_ret(&mm) {
+                    let answer = match unwrap_fn_ret(&mm) {
                         Ty::Var { .. } => Ty::Untyped,
                         t => t,
                     };
+                    // For self, a subclass's own method answers as well: self is an instance of one where the call runs,
+                    // and only a plain instance's call reaches the `method_missing`.
+                    if instance_receiver
+                        && !matches!(answer, Ty::Untyped)
+                        && IMPLICIT_SELF.with(|f| f.get())
+                        && !kernel_class_side
+                        && !class_dynamic_finder
+                    {
+                        // (a subclass's answer not known makes the call's not known either)
+                        match self.descendant_instance_answers_known(id, method) {
+                            None => return Ty::Untyped,
+                            Some(below) if !below.is_empty() => {
+                                return below.into_iter().fold(answer, crate::analyze::body::union_of);
+                            }
+                            Some(_) => {}
+                        }
+                    }
+                    return answer;
                 }
                 unknown()
             }

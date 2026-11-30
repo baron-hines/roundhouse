@@ -727,7 +727,12 @@ fn untyped_subexpressions_baseline() {
     // of those methods already do (+9 in active_record/relation.rb).
     // `ActiveRecord::Migrator` (db:migrate / db:prepare over the adapter seam) adds 36 RBS-less vars,
     // measured on its own as 1471 -> 1507; on top of 1482 that is 1518.
-    const CEILING: usize = 1518;
+    // MEASURED 1521 on `clear_attribute_changes` (1518): its untyped `names`
+    // and each name's `to_s` (+3 in active_record/connection.rb) read as
+    // untyped on this RBS-less probe; connection.rbs types them.
+    // MEASURED 1523 on a coded where taking a record as its id (1521): the untyped value's `is_a?(Base)` and
+    // `_primary_key_value` (+2 in active_record/relation.rb) read as untyped on this RBS-less probe.
+    const CEILING: usize = 1523;
     assert!(
         existing_untyped <= CEILING && like_untyped <= LIKE_CEILING,
         "{} untyped sub-expressions on spinel-blog runtime — exceeds ledger: \

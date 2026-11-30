@@ -202,14 +202,15 @@ fn inject_offset_binding(block: &mut Expr, offset: Expr, span: crate::span::Span
 /// shadow it. The index parameter may keep its own name: the injected
 /// assignment then rebinds it inside the block.
 fn unique_index_temp(block: &Expr, index_name: &Symbol) -> Symbol {
+    unused_local("__with_index_i", |name| name != index_name.as_str() && super::uses_name(block, name))
+}
+
+/// `base`, then `base1`, `base2`, … until `taken` rejects none.
+pub(super) fn unused_local(base: &str, taken: impl Fn(&str) -> bool) -> Symbol {
     let mut n = 0usize;
     loop {
-        let name = if n == 0 {
-            "__with_index_i".to_string()
-        } else {
-            format!("__with_index_i{n}")
-        };
-        if name == index_name.as_str() || !super::uses_name(block, &name) {
+        let name = if n == 0 { base.to_string() } else { format!("{base}{n}") };
+        if !taken(&name) {
             return Symbol::from(name);
         }
         n += 1;

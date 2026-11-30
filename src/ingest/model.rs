@@ -333,7 +333,7 @@ pub(super) fn ingest_model_with_enum_constants(
             // the assignment verbatim would call a writer no target's
             // runtime defines. Comments above it fall through to the
             // next statement.
-            if let Some(pk) = parse_primary_key_decl(&stmt) {
+            if let Some(pk) = parse_primary_key_decl(stmt, enum_constants, if spliced { &[] } else { &enum_owners }) {
                 primary_key = Some(pk);
                 note_end(&mut prev_end, spliced, stmt);
                 continue;
@@ -680,6 +680,7 @@ pub(super) fn ingest_model_with_enum_constants(
         enum_defaults,
         class_attr_defaults,
         lexical_json_shadow: enum_constants.shadows_bare_json(&enum_owners) || body_json_shadow,
+        singleton_coders: Vec::new(),
         span: Span {
             file: super::sources::file_id(file),
             start: class_loc.start_offset() as u32,
@@ -4895,14 +4896,14 @@ fn parse_association(
     }
 }
 
-/// `self.primary_key = "key"` / `self.primary_key = :key` — Rails'
-/// per-model override of the `id` default. Prism parses it as a call to
-/// `primary_key=` on an explicit `self` receiver, which would otherwise
-/// land in `ModelBodyItem::Unknown` and be dropped.
-fn parse_primary_key_decl(stmt: &Node<'_>) -> Option<Symbol> {
+/// A literal primary key written on the model, before schema binding.
+fn parse_primary_key_decl(stmt: &Node<'_>, constants: &EnumConstants, owners: &[String]) -> Option<Symbol> {
     let call = stmt.as_call_node()?;
-    call.receiver()?.as_self_node()?;
-    if constant_id_str(&call.name()) != "primary_key=" {
+    if call.name().as_slice() != b"primary_key=" {
+        return None;
+    }
+    let recv = call.receiver()?;
+    if recv.as_self_node().is_none() && !EnumConstants::path(&recv).is_some_and(|p| constants.names_own_class(&p, owners)) {
         return None;
     }
     let args = call.arguments()?;

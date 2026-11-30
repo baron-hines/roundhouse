@@ -3444,6 +3444,7 @@ fn report_spinel_unknown_gem_constants(app: &App, target: BuildTarget) {
         .unknown()
         .filter(|gem| !lock.is_from_git(&gem.name) && !app.extensions.is_rails_dependent(&gem.name))
         .filter(|gem| !carried.contains(&crate::gems::namespace_of(&gem.name)))
+        .filter(|gem| !app.extension_gems.contains(&gem.name))
         .map(|gem| gem.name.as_str())
         .collect();
     if unknown.is_empty() {
@@ -4214,6 +4215,11 @@ fn target_files_inner(
     report_sqlite_index_predicates(app);
     report_array_columns(app, target);
     report_forgery_protection(app, target);
+    if !matches!(target, BuildTarget::Ruby | BuildTarget::Jruby | BuildTarget::Blog | BuildTarget::Roda | BuildTarget::Futamura) {
+        for diagnostic in crate::lower::model_to_library::unclaimed::hooks::diagnostics(app, Some(target)) {
+            emit::diagnostics::push(diagnostic);
+        }
+    }
     report_json_store(app, target);
     report_attribute_casts(app, target);
     report_native_ruby_syntax(app, target);
@@ -4369,6 +4375,8 @@ fn target_files_inner(
                     if postgresql {
                         apply_postgresql_tree(&mut files, app, RequireTarget::Spinel)?;
                     }
+                    // Not in spinel_files, which the ruby family's tree is built from too: CRuby loads the installed gem. Last, so the generated files that name the gem are there to require it.
+                    carry_extension_gems(app, fixture, &mut files)?;
                     let mut files = spin_shape(files)?;
                     apply_spinel_int_overflow(&mut files, app);
                     Ok(files)
@@ -7092,11 +7100,16 @@ fn apply_postgresql_tree(files: &mut Vec<(String, String)>, app: &App, target: R
     gemfile.1 = gemfile.1.replace("gem \"sqlite3\"", "gem \"pg\"");
 
     const SERVER_POSTGRESQL: &str = "    # PostgreSQL: the server DATABASE_URL names, else libpq's PG*\n    # variables (apply_postgresql_tree).\n    path = ENV.fetch(\"DATABASE_URL\", \"\")\n";
+    // `SqliteAdapter.configure` creates a SQLite file's directory first, as Rails' SQLite3Adapter does; for a URL it
+    // would make one named after it. Rails' PostgreSQL adapter makes none, so the server opens the pool directly.
+    const CONNECT_SQLITE: &str = "    # SqliteAdapter.configure delegates to Db.configure (single shared\n    # connection); both the legacy AR-adapter dispatch path and the\n    # Level-3 lowerer-emitted `_adapter_*` path read through one handle.\n    SqliteAdapter.configure(path)\n";
+    const CONNECT_POSTGRESQL: &str = "    # Db.configure, not SqliteAdapter.configure: a server database has no\n    # file, so no directory to create (apply_postgresql_tree).\n    Db.configure(path)\n";
     // Both servers ask `Main.default_db_path`; the Spinel --help names the file.
     let server: &[(&str, &str)] = match target {
-        RequireTarget::RubyFamily => &[("    path = Main.default_db_path\n", SERVER_POSTGRESQL)],
+        RequireTarget::RubyFamily => &[("    path = Main.default_db_path\n", SERVER_POSTGRESQL), (CONNECT_SQLITE, CONNECT_POSTGRESQL)],
         RequireTarget::Spinel => &[
             ("    path = Main.default_db_path\n", SERVER_POSTGRESQL),
+            (CONNECT_SQLITE, CONNECT_POSTGRESQL),
             (
                 "    puts \"  SQLite file: BLOG_DB env, else config/database.yml for RAILS_ENV, else storage/development.sqlite3\"\n",
                 "    puts \"  PostgreSQL: DATABASE_URL env, else libpq's PG* variables\"\n",
@@ -14528,6 +14541,10 @@ fn names_constant(src: &str, konst: &str) -> bool {
         if line.trim_start().starts_with('#') {
             return false;
         }
+        // A line that is the constant alone (a method body answering it) is a use: no definition or assignment is written so.
+        if line.trim().trim_start_matches("::") == konst {
+            return true;
+        }
         // SUPERCLASS position — `class ApplicationPlatform <
         // PlatformAgent`. The only place a used constant stands at end
         // of line with no trailing `.`/`(`/`::` to prove it is a use
@@ -15626,6 +15643,19 @@ fn spin_shape(files: Vec<(String, String)>) -> Result<Vec<(String, String)>, Str
              pg = { git = \"https://github.com/roundhouse-rb/spinel-pg\", ref = \"v0.2.0\" }\n",
         );
     }
+    let extension_packages: Vec<String> = files
+        .iter()
+        .filter_map(|(p, _)| p.strip_prefix(&format!("{EXTENSION_GEM_DIR}/"))?.strip_suffix("/spin.toml").filter(|n| !n.contains('/')).map(str::to_string))
+        .collect();
+    if !extension_packages.is_empty() {
+        if !manifest.lines().any(|l| l.trim() == "[dependencies]") {
+            manifest.push_str("\n[dependencies]\n");
+        }
+        manifest.push_str("# Gems with a C extension, carried as installed: spin builds each `ext/` through Spinel's C extension layer.\n");
+        for name in &extension_packages {
+            manifest.push_str(&format!("{name} = {{ path = \"{EXTENSION_GEM_DIR}/{name}\" }}\n"));
+        }
+    }
     files.push(("spin.toml".to_string(), manifest));
     // Not the tag alone: spinel-webauthn is outside roundhouse-rb, so its commit is pinned where spin can pin
     // one (spin.lock; the manifest's `ref` takes a tag, never a SHA) and spin checks the fetch against it.
@@ -15762,7 +15792,7 @@ fn spin_shape(files: Vec<(String, String)>) -> Result<Vec<(String, String)>, Str
             for (from, to) in dep_patches {
                 makefile.1 = makefile.1.replacen(from, to, 1);
             }
-        } else if needs_bcrypt || needs_vips || needs_rqrcode || needs_nokogiri || needs_webauthn || needs_commonmarker || needs_redis {
+        } else if needs_bcrypt || needs_vips || needs_rqrcode || needs_nokogiri || needs_webauthn || needs_commonmarker || needs_redis || !extension_packages.is_empty() {
             return Err(
                 "spin_shape: Makefile dep-patch anchors not found (scaffold \
                  Makefile changed?) and this tree carries a package"
@@ -16132,6 +16162,119 @@ fn carry_source_gem_data(app: &App, fixture: &Path, out: &mut Vec<(String, Strin
         out.extend(found);
     }
     Ok(())
+}
+
+/// Where an extension gem's spin package sits in the Spinel tree.
+const EXTENSION_GEM_DIR: &str = "vendor/cext";
+
+/// Each gem with a C extension the app needs (`App::extension_gems`), as a spin path package at
+/// `vendor/cext/<gem>/`: its `lib/` at the package root, where its `require`s resolve, and its `ext/` beside it,
+/// which spin builds through Spinel's C extension layer. Each emitted file naming one of its constants requires it,
+/// as Bundler requires the gem.
+// Not the gem's built `.so`/`.bundle`, nor `ext/`'s Makefile or objects: those are CRuby's build, not sources.
+fn carry_extension_gems(app: &App, fixture: &Path, out: &mut Vec<(String, String)>) -> Result<(), String> {
+    if app.extension_gems.is_empty() {
+        return Ok(());
+    }
+    let Some(lock) = app.gem_lock.as_ref() else { return Ok(()) };
+    let vfs = crate::vfs::FsVfs;
+    let roots = crate::i18n::gems::gem_roots(&vfs, fixture);
+    let built = |rel: &str| {
+        let file = rel.rsplit('/').next().unwrap_or(rel);
+        file == "Makefile" || file == "mkmf.log" || [".o", ".so", ".bundle", ".dll", ".dylib"].iter().any(|ext| file.ends_with(ext))
+    };
+    for name in &app.extension_gems {
+        let Some(version) = lock.version_of(name) else { continue };
+        let Some(installed) = crate::i18n::gems::installed_gem_locked(&vfs, &roots, lock, name, version) else { continue };
+        let root = format!("{EXTENSION_GEM_DIR}/{name}/");
+        // Not a file reached through a symlink out of the gem, nor read before that is known: its target may be the host's.
+        let real_root = fs::canonicalize(&installed).unwrap_or_else(|_| installed.clone());
+        let mut found = Vec::new();
+        walk_gem_files(&installed.join("lib"), &root, &real_root, &mut found)?;
+        walk_gem_files(&installed.join("ext"), &format!("{root}ext/"), &real_root, &mut found)?;
+        found.retain(|(rel, _)| !built(rel));
+        out.extend(found);
+        out.push((format!("{root}spin.toml"), format!("[package]\nname = {name:?}\nversion = {version:?}\n")));
+        let features: Vec<String> = match lock.gemfile_requires.get(name).filter(|f| !f.is_empty()) {
+            Some(features) => features.iter().map(|f| f.trim_end_matches(".rb").to_string()).collect(),
+            None => [name.clone(), name.replace('-', "/")]
+                .into_iter()
+                .find(|f| installed.join("lib").join(format!("{f}.rb")).is_file())
+                .into_iter()
+                .collect(),
+        };
+        // Not the read surface alone: a C scan that finds no literal declaration (`rb_define_module(name)`) leaves it empty.
+        let mut namespaces = vec![crate::gems::namespace_of(name)];
+        namespaces.extend(app.gem_boundary.namespaces.get(name).into_iter().flatten().cloned());
+        for (path, content) in out.iter_mut() {
+            if !path.ends_with(".rb") || path.starts_with(EXTENSION_GEM_DIR) || !namespaces.iter().any(|ns| names_constant(content, ns)) {
+                continue;
+            }
+            insert_requires_in_order(content, &features.iter().map(|f| format!("require {f:?}")).collect::<Vec<_>>());
+        }
+    }
+    Ok(())
+}
+
+/// Each text file under `dir` at `prefix`, whose real path lies under `real_root`: a symlink out of it is not read, and
+/// a directory reached twice (a symlink back into the gem) is walked once. An error past the walk's bound, so the
+/// package is not written short of files.
+fn walk_gem_files(dir: &Path, prefix: &str, real_root: &Path, out: &mut Vec<(String, String)>) -> Result<(), String> {
+    let mut stack = vec![(dir.to_path_buf(), prefix.to_string())];
+    let mut seen: crate::det::HashSet<std::path::PathBuf> = crate::det::HashSet::default();
+    while let Some((dir, sub)) = stack.pop() {
+        let Ok(real) = fs::canonicalize(&dir) else { continue };
+        if !seen.insert(real) {
+            continue;
+        }
+        if seen.len() > 512 {
+            return Err(format!("{}: more than 512 directories under the gem", dir.display()));
+        }
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            if !fs::canonicalize(&path).is_ok_and(|real| real.starts_with(real_root)) {
+                continue;
+            }
+            if path.is_dir() {
+                stack.push((path, format!("{sub}{name}/")));
+            } else if let Ok(text) = fs::read_to_string(&path) {
+                out.push((format!("{sub}{name}"), text));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The `require` lines a file lacks, in their listed order: those before the first one present go in as one block at the
+/// top, and each after one present goes below the one listed before it, so the file loads them as listed.
+fn insert_requires_in_order(content: &mut String, lines: &[String]) {
+    if lines.iter().all(|line| requires_feature(content, line)) {
+        return;
+    }
+    let first_present = lines.iter().position(|line| requires_feature(content, line));
+    let lead: Vec<&String> = lines[..first_present.unwrap_or(lines.len())].iter().filter(|line| !requires_feature(content, line)).collect();
+    for (i, line) in lines.iter().enumerate().skip(first_present.unwrap_or(lines.len())) {
+        if requires_feature(content, line) {
+            continue;
+        }
+        let previous = &lines[i - 1];
+        let at = content
+            .match_indices(previous.as_str())
+            .find(|(at, _)| content[..*at].ends_with('\n') || *at == 0)
+            .and_then(|(at, _)| content[at..].find('\n').map(|end| at + end + 1));
+        match at {
+            Some(at) => content.insert_str(at, &format!("{line}\n")),
+            None => insert_require_line(content, line),
+        }
+    }
+    if !lead.is_empty() {
+        insert_require_line(content, &lead.iter().map(|l| l.as_str()).collect::<Vec<_>>().join("\n"));
+    }
 }
 
 /// [`walk_dir_into`] with the directory names to skip given explicitly.
@@ -16623,12 +16766,46 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    #[test]
+    fn a_gem_walk_reads_its_own_files_once_and_nothing_a_symlink_leads_out_to() {
+        // Not the pid alone: this module is compiled into more than one test binary that can run at once.
+        let unique = format!("{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
+        let root = std::env::temp_dir().join(format!("rh-gem-walk-{unique}"));
+        let outside = std::env::temp_dir().join(format!("rh-gem-walk-host-{unique}"));
+        fs::write(&outside, "secret").unwrap();
+        let lib = root.join("lib");
+        fs::create_dir_all(lib.join("dicer")).unwrap();
+        fs::write(lib.join("dicer.rb"), "module Dicer\nend\n").unwrap();
+        fs::write(lib.join("dicer/version.rb"), "").unwrap();
+        std::os::unix::fs::symlink(&lib, lib.join("dicer/again")).unwrap();
+        std::os::unix::fs::symlink(&outside, lib.join("notes.txt")).unwrap();
+        std::os::unix::fs::symlink(lib.join("dicer.rb"), lib.join("alias.rb")).unwrap();
+        let real = fs::canonicalize(&root).unwrap();
+        let mut found = Vec::new();
+        walk_gem_files(&lib, "p/", &real, &mut found).unwrap();
+        let mut paths: Vec<&str> = found.iter().map(|(p, _)| p.as_str()).collect();
+        paths.sort();
+        assert_eq!(paths, ["p/alias.rb", "p/dicer.rb", "p/dicer/version.rb"]);
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_file(&outside);
+    }
+
     fn a_bare_exception_class_is_named_only_in_rescue_or_raise_position() {
         assert!(names_constant("  rescue SocketError => e\n", "SocketError"));
         assert!(names_constant("  rescue Timeout::Error, SocketError\n", "SocketError"));
         assert!(names_constant("  rescue Timeout::Error,SocketError\n", "SocketError"));
         assert!(names_constant("  raise SocketError, \"down\"\n", "SocketError"));
         assert!(names_constant("  raise SocketError\n", "SocketError"));
+        assert!(names_constant("  def codec\n    Dicer\n  end\n", "Dicer"));
+        let mut file = String::from("require \"dicer/bootstrap\"\nclass A\nend\n");
+        insert_requires_in_order(&mut file, &["require \"dicer/bootstrap\"".into(), "require \"dicer/plugin\"".into()]);
+        assert_eq!(file, "require \"dicer/bootstrap\"\nrequire \"dicer/plugin\"\nclass A\nend\n");
+        let mut file = String::from("class A\nend\n");
+        insert_requires_in_order(&mut file, &["require \"a\"".into(), "require \"b\"".into()]);
+        assert_eq!(file, "require \"a\"\nrequire \"b\"\nclass A\nend\n");
+        assert!(names_constant("    ::Dicer\n", "Dicer"));
+        assert!(!names_constant("  # Dicer\n", "Dicer"));
         assert!(!names_constant("  raise \"Timeout waiting for pool tasks\"\n", "Timeout"));
         assert!(!names_constant("  rescue => e # SocketError here\n", "SocketError"));
         assert!(!names_constant("  raise Error, \"SocketError down\"\n", "SocketError"));

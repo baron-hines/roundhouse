@@ -4977,46 +4977,9 @@ fn jwt_is_refused_off_ruby_and_jruby() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-const WEBAUTHN_LIB: &str = "class Passkeys
-  def self.registration_options(handle, existing)
-    WebAuthn::Credential.options_for_create(
-      user: { id: handle, name: \"ada\", display_name: \"Ada\" },
-      exclude: existing,
-      authenticator_selection: { user_verification: \"preferred\", resident_key: \"preferred\" }
-    )
-  end
-
-  def self.register(credential, challenge)
-    webauthn_credential = WebAuthn::Credential.from_create(credential)
-    webauthn_credential.verify(challenge)
-    [webauthn_credential.id, webauthn_credential.public_key, webauthn_credential.sign_count]
-  rescue WebAuthn::Error => e
-    e.class.name
-  end
-
-  def self.sign_in_options(ids)
-    WebAuthn::Credential.options_for_get(allow: ids, user_verification: \"preferred\")
-  end
-
-  def self.sign_in(credential, challenge, public_key, sign_count)
-    webauthn_credential = WebAuthn::Credential.from_get(credential)
-    webauthn_credential.verify(challenge, public_key: public_key, sign_count: sign_count)
-    webauthn_credential.sign_count
-  rescue WebAuthn::Error => e
-    e.class.name
-  end
-
-  def self.registration_request(handle, existing)
-    options = registration_options(handle, existing)
-    [options.challenge, options.as_json]
-  end
-
-  def self.sign_in_request(ids)
-    options = sign_in_options(ids)
-    [options.challenge, options.as_json]
-  end
-end
-";
+#[path = "support/webauthn_lib.rs"]
+mod webauthn_lib;
+use webauthn_lib::WEBAUTHN_LIB;
 
 /// WebAuthn runs as the real gem on Ruby: the options' JSON is the gem's,
 /// a registration and an assertion from the gem's software authenticator
@@ -5067,6 +5030,38 @@ fn webauthn_named_only_by_the_initializer_loads_the_gem_on_ruby() {
     run.assert_passes();
     let gemfile = std::fs::read_to_string(run.emitted.join("Gemfile")).expect("Gemfile");
     assert!(gemfile.contains("gem \"webauthn\""), "Gemfile does not declare webauthn:\n{gemfile}");
+}
+
+/// `WebAuthn.configure`'s block parameter is the gem's `WebAuthn::Configuration`, so the block reads settings off that
+/// class: one it lacks is a check error rather than an unknown receiver's send that only Spinel's compile would refuse.
+#[test]
+fn a_webauthn_setting_the_configuration_lacks_is_a_check_error() {
+    let dir = std::env::temp_dir().join(format!("rh-webauthn-config-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (path, text) in [
+        ("db/schema.rb", "ActiveRecord::Schema.define do\n  create_table \"posts\", force: :cascade do |t|\n    t.string \"title\"\n  end\nend\n"),
+        ("config/routes.rb", "Rails.application.routes.draw do\nend\n"),
+        (
+            "config/initializers/webauthn.rb",
+            "WebAuthn.configure do |config|\n  config.rp_id = \"example.com\"\n  config.allowed_origins = [config.relying_party_origin]\nend\n",
+        ),
+        ("app/models/post.rb", "class Post < ApplicationRecord\nend\n"),
+    ] {
+        let full = dir.join(path);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(full, text).unwrap();
+    }
+    // What `roundhouse check` reports: the analyzer's diagnostics, the initializers' statements among them.
+    let mut app = roundhouse::ingest::ingest_app(&dir).expect("ingest");
+    roundhouse::analyze::Analyzer::for_source(&app).analyze(&mut app);
+    let errors: Vec<String> = roundhouse::analyze::diagnose(&app)
+        .into_iter()
+        .filter(|d| d.severity == roundhouse::analyze::Severity::Error)
+        .map(|d| d.message)
+        .collect();
+    assert!(errors.iter().any(|e| e.contains("relying_party_origin")), "{errors:#?}");
+    assert!(!errors.iter().any(|e| e.contains("rp_id")), "{errors:#?}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// WebAuthn compiles clean on Ruby, JRuby and Spinel. Spinel's tree swaps
@@ -23029,10 +23024,22 @@ mod nested_validate_new_children;
 mod decimal_before_type_cast;
 #[path = "emit_and_run/declared_type_read_after_save.rs"]
 mod declared_type_read_after_save;
+#[path = "support/json_changed_in_place_app.rs"]
+mod json_changed_in_place_app;
 #[path = "emit_and_run/json_changed_in_place.rs"]
 mod json_changed_in_place;
+#[path = "support/json_update_columns_app.rs"]
+mod json_update_columns_app;
 #[path = "emit_and_run/json_update_columns.rs"]
 mod json_update_columns;
+#[path = "support/extension_gem_package_app.rs"]
+mod extension_gem_package_app;
+#[path = "emit_and_run/extension_gem_package.rs"]
+mod extension_gem_package;
+#[path = "support/json_held_values_app.rs"]
+mod json_held_values_app;
+#[path = "emit_and_run/json_held_values.rs"]
+mod json_held_values;
 
 // Concern shapes: an `included do` block's class/instance attributes.
 #[path = "emit_and_run/concern_included_cattr.rs"]
@@ -23356,3 +23363,21 @@ fn only_kernel_s_require_of_a_built_name_is_reported_on_spinel() {
 }
 #[path = "emit_and_run/url_class_side_options.rs"]
 mod url_class_side_options;
+#[path = "emit_and_run/enumerable_many.rs"]
+mod enumerable_many;
+#[path = "emit_and_run/validate_blocks.rs"]
+mod validate_blocks;
+#[path = "emit_and_run/serialize_coder.rs"]
+mod serialize_coder;
+#[path = "support/nested_record_form_app.rs"]
+mod nested_record_form_app;
+#[path = "emit_and_run/nested_record_form.rs"]
+mod nested_record_form;
+#[path = "support/command_argument_parens_app.rs"]
+mod command_argument_parens_app;
+#[path = "emit_and_run/command_argument_parens.rs"]
+mod command_argument_parens;
+#[path = "support/serialize_coder_where.rs"]
+mod serialize_coder_where_contract;
+#[path = "emit_and_run/serialize_coder_where.rs"]
+mod serialize_coder_where;

@@ -117,6 +117,11 @@ pub struct Model {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lexical_json_shadow: bool,
 
+    /// `serialize … coder: Const` paths that resolve to a program class with its own `load` and `dump` (stamped by
+    /// `lower::serialize::stamp_singleton_coders` at the end of ingest). Only these are claimed as coder classes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub singleton_coders: Vec<Vec<Symbol>>,
+
     /// STI subclass class-ids whose rows live in THIS model's table
     /// (stamped by `lower::sti_scope`, which already derives the
     /// subclass->base map for scoping and `becomes!`). Non-empty turns

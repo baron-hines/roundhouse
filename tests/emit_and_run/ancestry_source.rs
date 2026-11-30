@@ -82,11 +82,9 @@ check("roots", titles(Article.roots), ["Root"])
 puts "ok"
 "##,
         );
-    let gaps: Vec<&str> = run
-        .errors
-        .iter()
-        .filter_map(|e| ["`after_touch` in the body of `Article`", "`attribute` in the body of `Article`"].into_iter().find(|g| e.contains(g)))
-        .collect();
-    assert_eq!((gaps.len(), run.errors.len()), (2, 2), "{:#?}", run.errors);
+    for gap in ["`after_touch` in the body of `Article`", "`attribute` in the body of `Article`"] {
+        assert_eq!(run.errors.iter().filter(|e| e.contains(gap)).count(), 1, "{gap}: {:#?}", run.errors);
+    }
+    assert_eq!(run.errors.len(), 2, "{:#?}", run.errors);
     assert!(run.program_succeeded(), "{}\n{}", run.stdout, run.stderr);
 }
