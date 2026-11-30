@@ -414,18 +414,23 @@ fn keep_initializer_defined(
     // goes first, in its order: the sort is stable.
     gem_reopens.sort_by(|(a, _), (b, _)| a.cmp(b));
     app.library_classes.extend(gem_reopens.into_iter().map(|(_, lc)| lc));
+    let initializer_roots = initializer_declared_roots(sources, root);
     let eligible: Vec<LibraryClass> = rest
         .into_iter()
         .filter(|lc| {
             let name = lc.name.0.as_str();
-            let root = name.split("::").next().unwrap_or(name);
-            // A nested name lives under its root: one under the framework, a core class or the app's own is a reopen.
             let owned = |n: &str| {
                 app.library_classes.iter().any(|c| c.name.0.as_str() == n)
                     || app.models.iter().any(|m| m.name.0.as_str() == n)
                     || app.controllers.iter().any(|c| c.name.0.as_str() == n)
             };
-            !(FRAMEWORK_ROOTS.contains(&root) || CORE.contains(&root) || owned(name) || (root != name && owned(root)))
+            if FRAMEWORK_ROOTS.contains(&name) || CORE.contains(&name) || owned(name) {
+                return false;
+            }
+            // A nested name is the initializer's only under a root it opens itself (`module SiteSettings`): under a
+            // gem's (`module WebPush::PersistentRequest`) or the app's own namespace it is a reopen of theirs.
+            let prefixes: Vec<&str> = name.match_indices("::").map(|(at, _)| &name[..at]).collect();
+            prefixes.first().is_none_or(|root| initializer_roots.contains(*root)) && !prefixes.iter().any(|p| owned(p))
         })
         .collect();
     // A kept definition's methods can call another the initializer
@@ -445,6 +450,8 @@ fn keep_initializer_defined(
             kept[at] = true;
             grew = true;
             read_by_kept.extend(opening_constant_reads(lc, sources));
+            // A kept nested class needs the namespaces it sits in, whose constants its bare reads find.
+            read_by_kept.extend(name.match_indices("::").map(|(at, _)| name[..at].to_string()));
         }
         if !grew {
             break;
@@ -452,6 +459,33 @@ fn keep_initializer_defined(
     }
     app.library_classes.extend(eligible.into_iter().zip(kept).filter(|(_, kept)| *kept).map(|(lc, _)| lc));
     taken
+}
+
+/// The top-level modules and classes an initializer opens by a bare name (`module SiteSettings`), not through a path
+/// (`module WebPush::PersistentRequest` opens `WebPush`'s, which something else defines).
+fn initializer_declared_roots(sources: &[crate::span::SourceFile], root: &str) -> crate::det::HashSet<String> {
+    let mut out = crate::det::HashSet::default();
+    for f in sources {
+        let rel = f.path.strip_prefix(root).unwrap_or(&f.path).trim_start_matches('/');
+        if !(rel.starts_with("config/initializers/") && rel.ends_with(".rb")) {
+            continue;
+        }
+        let parsed = super::prism::parse_silent(f.text.as_bytes());
+        let Some(program) = parsed.node().as_program_node() else { continue };
+        for stmt in program.statements().body().iter() {
+            let path = if let Some(m) = stmt.as_module_node() {
+                m.constant_path()
+            } else if let Some(c) = stmt.as_class_node() {
+                c.constant_path()
+            } else {
+                continue;
+            };
+            if let Some(read) = path.as_constant_read_node() {
+                out.insert(super::util::constant_id_str(&read.name()).to_string());
+            }
+        }
+    }
+    out
 }
 
 /// The constants an opening reads, bare or rooted: its superclass and the
