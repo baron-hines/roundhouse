@@ -391,8 +391,12 @@ fn parse_column_def(
     if generated.is_some() && default.is_some() {
         return Err(unsupported_col(file, table, &col_name, "generated column also has DEFAULT"));
     }
-    let col_type = resolve_column_type(type_phrase, enum_types)
+    // An array column (`bigint[]`) keeps its element type with `array`, as schema.rb's `array: true` does.
+    let element_phrase = type_phrase.trim_end().strip_suffix("[]").map(str::trim_end);
+    let array = element_phrase.is_some();
+    let col_type = resolve_column_type(element_phrase.unwrap_or(type_phrase), enum_types)
         .ok_or_else(|| unsupported_col(file, table, &col_name, type_phrase))?;
+    let default = if array { default.and_then(|literal| array_default_json(&literal, &col_type)) } else { default };
     let generated_text_compatible = has_nonportable_text_source_type(type_phrase, enum_types)
         .then_some(false);
     let generated_int4_compatible =
@@ -410,11 +414,26 @@ fn parse_column_def(
         generated,
         generated_text_compatible,
         generated_int4_compatible,
-        array: false,
+        array,
         array_stored: false,
         unset_until_assigned: false,
         collated: top_level_words(modifiers).iter().any(|(_, word)| word == "COLLATE"),
     }))
+}
+
+/// A PostgreSQL array literal default (`'{}'`, `'{1,2}'`) as the JSON schema.rb ingest keeps for `default: [...]`.
+// Not every literal: a quoted or NULL element needs Postgres' array grammar, and schema.rb ingest keeps only
+// literals whose elements are the column's kind, so anything else stays no default, as it does there.
+fn array_default_json(literal: &str, col_type: &ColumnType) -> Option<String> {
+    let inner = literal.trim().strip_prefix('{')?.strip_suffix('}')?.trim();
+    if inner.is_empty() {
+        return Some("[]".to_string());
+    }
+    if !matches!(col_type, ColumnType::Integer | ColumnType::BigInt) {
+        return None;
+    }
+    let numbers: Option<Vec<i64>> = inner.split(',').map(|n| n.trim().parse().ok()).collect();
+    numbers.map(|n| format!("[{}]", n.iter().map(i64::to_string).collect::<Vec<_>>().join(",")))
 }
 
 /// Keep only the negative type provenance that `ColumnType` cannot
@@ -498,8 +517,8 @@ fn unsupported_col(file: &str, table: &str, col: &str, type_name: &str) -> Inges
 /// `src/ingest/schema.rs`) — including that mapping's own known limits:
 /// `numeric`/`decimal` never carry precision/scale (schema.rb ingest
 /// never captures them either, so this stays parity rather than a new
-/// capability), and array columns are never coerced to their base type
-/// (there is no `array: true` notion on `ColumnType`). Enum-typed
+/// capability), and an array type (`text[]`) is not mapped here: the
+/// caller reads its element type and marks the column `array`. Enum-typed
 /// columns (a name registered by a preceding `CREATE TYPE … AS ENUM`)
 /// map to `String`, same as schema.rb's own `enum` → `String`. Returns
 /// `None` for anything with no mapping — the caller ledgers that as a
@@ -1643,6 +1662,41 @@ fn strip_parens_capture_nums(phrase: &str) -> (String, Option<i64>, Option<i64>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An array column reads as the schema.rb `array: true` column it dumps to, so the targets that store arrays
+    /// (`tests/array_column_storage.rs`) read it alike; a non-empty default of another kind stays no default, as there.
+    #[test]
+    fn an_array_column_reads_as_its_schema_rb_array_column() {
+        let sql = br#"CREATE TABLE public.articles (
+    id bigint NOT NULL,
+    tag_ids bigint[],
+    labels character varying[] DEFAULT '{}'::character varying[] NOT NULL,
+    owner_ids bigint[] DEFAULT '{1,2}'::bigint[] NOT NULL,
+    aliases text[] DEFAULT '{a}'::text[]
+);
+"#;
+        let rb = br#"ActiveRecord::Schema[8.1].define(version: 1) do
+  create_table "articles", force: :cascade do |t|
+    t.bigint "tag_ids", array: true
+    t.string "labels", array: true, default: [], null: false
+    t.bigint "owner_ids", array: true, default: [1, 2], null: false
+    t.text "aliases", array: true, default: [5]
+  end
+end
+"#;
+        let from_sql = ingest_structure_sql(sql, "db/structure.sql").unwrap();
+        let from_rb = crate::ingest::schema::ingest_schema(rb, "db/schema.rb").unwrap();
+        let column = |schema: &Schema, name: &str| {
+            schema.tables.get(&Symbol::from("articles")).unwrap()
+                .columns.iter().find(|c| c.name.as_str() == name).cloned().unwrap()
+        };
+        for name in ["tag_ids", "labels", "owner_ids", "aliases"] {
+            let (sql_column, rb_column) = (column(&from_sql, name), column(&from_rb, name));
+            assert!(sql_column.array, "{name}");
+            assert_eq!(format!("{:?}", sql_column.col_type), format!("{:?}", rb_column.col_type), "{name}");
+            assert_eq!((sql_column.nullable, &sql_column.default), (rb_column.nullable, &rb_column.default), "{name}");
+        }
+    }
 
     #[test]
     fn a_column_named_like_a_constraint_keyword_is_a_column() {
