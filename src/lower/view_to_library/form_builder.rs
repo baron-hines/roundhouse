@@ -43,6 +43,22 @@ pub(super) fn emit_form_builder_inline(
     ctx: &ViewCtx,
 ) -> Vec<Expr> {
     let (positional, opts) = split_args(args);
+    // A `merge`d branch's condition is a template condition, grounded as an `if`'s is (`q.present?`).
+    let opts: Vec<(Expr, Expr)> = opts
+        .into_iter()
+        .map(|(k, v)| match &*v.node {
+            ExprNode::If { cond, then_branch, else_branch } if v.span.is_synthetic() => {
+                let cond = super::predicates::rewrite_predicates(
+                    &super::walker::rewrite_helpers_in_expr(cond, ctx),
+                    &ctx.nullable_locals,
+                    &ctx.reference_reads,
+                    &ctx.nilable_scalar_reads,
+                );
+                (k, Expr::new(v.span, ExprNode::If { cond, then_branch: then_branch.clone(), else_branch: else_branch.clone() }))
+            }
+            _ => (k, v),
+        })
+        .collect();
     let out = match kind {
         FormBuilderMethod::Label => emit_label(
             positional.first().copied(),
