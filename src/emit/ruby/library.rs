@@ -4436,7 +4436,7 @@ pub(crate) fn apply_helper_lowering(lcs: &mut [LibraryClass], app: &App) {
     let helper_modules: BTreeSet<ClassId> =
         app.helper_method_index.values().cloned().collect();
     PLAIN_HELPERS.with(|p| *p.borrow_mut() = plain_text_helpers(&app.library_classes, &helper_modules, &app.html_safe_method_owners));
-    ELEMENT_HELPERS.with(|p| *p.borrow_mut() = element_helpers(&app.library_classes, &helper_modules, &app.html_safe_method_owners, &app.helper_method_index));
+    ELEMENT_HELPERS.with(|p| *p.borrow_mut() = element_helpers(&app.library_classes, &helper_modules, &app.html_safe_whole_defs, &app.helper_method_index));
     PASSTHROUGH_HELPERS.with(|p| *p.borrow_mut() = passthrough_helpers(&app.library_classes, &helper_modules));
     HELPER_METHODS.with(|p| {
         *p.borrow_mut() = app
@@ -5345,6 +5345,9 @@ fn passthrough_helpers(lcs: &[LibraryClass], helper_modules: &BTreeSet<ClassId>)
     let mut out = HashMap::default();
     for lc in lcs.iter().filter(|lc| helper_modules.contains(&lc.name)) {
         for m in &lc.methods {
+            if lc.methods.iter().filter(|o| o.name == m.name).count() > 1 {
+                continue;
+            }
             let fixed_arity = m.params.iter().all(|p| p.keyword || (p.default.is_none() && !p.rest && !p.forwarding));
             // A parameter the body writes reads back as the new value, not the argument.
             if !fixed_arity || writes_param(&m.body, &m.params) {
@@ -5371,12 +5374,12 @@ fn passthrough_helpers(lcs: &[LibraryClass], helper_modules: &BTreeSet<ClassId>)
 }
 
 /// The app helper methods whose every return is an element: a framework tag helper's, another such helper's, or one
-/// whose `.html_safe` was erased. Unlike `plain_text_helpers`' safe default, an unread return (`article.title`) keeps
+/// whose every return was marked (`html_safe_whole_defs`). Unlike `plain_text_helpers`' safe default, an unread return (`article.title`) keeps
 /// the method out: a `link_to` label or `content_tag` content is unescaped only on this evidence.
 fn element_helpers(
     lcs: &[LibraryClass],
     helper_modules: &BTreeSet<ClassId>,
-    html_safe: &BTreeSet<(String, String)>,
+    whole: &BTreeSet<(String, String, bool)>,
     index: &HashMap<Symbol, ClassId>,
 ) -> std::collections::HashSet<(String, String)> {
     fn tails<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
@@ -5411,16 +5414,22 @@ fn element_helpers(
         .flat_map(|lc| lc.methods.iter().map(move |m| (lc.name.0.as_str().to_string(), m)))
         .collect();
     let defines = |module: &str, name: &str| methods.iter().any(|(md, m)| md == module && m.name.as_str() == name);
-    // Not every marked method: a mark names a module and a method, not which side, and only a helper module's
-    // methods are its module functions here (`Twin1#badge` is marked, `Twin1.badge` is plain).
+    // Seeded from `html_safe_whole_defs` (every return marked: a tag builder's element), not `html_safe_method_owners`,
+    // where one marked branch is enough. A helper module's method of either side is its module function here.
     let helper_names: std::collections::HashSet<&str> = helper_modules.iter().map(|m| m.0.as_str()).collect();
-    let mut found: std::collections::HashSet<(String, String)> =
-        html_safe.iter().filter(|(m, _)| helper_names.contains(m.as_str())).cloned().collect();
+    let mut found: std::collections::HashSet<(String, String)> = whole
+        .iter()
+        .filter(|(m, _, _)| helper_names.contains(m.as_str()))
+        .filter(|(m, n, _)| methods.iter().filter(|(md, o)| md == m && o.name.as_str() == n).count() == 1)
+        .map(|(m, n, _)| (m.clone(), n.clone()))
+        .collect();
     loop {
         let before = found.len();
         for (module, m) in &methods {
             let key = (module.clone(), m.name.as_str().to_string());
-            if found.contains(&key) {
+            // A name the module defines twice (an instance and a `self.` method): which one a call reaches depends on
+            // the emitted order, so neither is evidence.
+            if found.contains(&key) || methods.iter().filter(|(md, o)| md == module && o.name == m.name).count() > 1 {
                 continue;
             }
             let mut out = Vec::new();
@@ -5440,7 +5449,7 @@ fn element_helpers(
                 ExprNode::Send { recv: Some(r), method, .. } => match &*r.node {
                     ExprNode::Const { path } => {
                         let joined = path.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("::");
-                        if joined.ends_with("ViewHelpers") {
+                        if joined == "ActionView::ViewHelpers" {
                             is_view_helper_element(method.as_str())
                         } else {
                             found.contains(&(joined, method.as_str().to_string()))
@@ -5660,7 +5669,7 @@ fn is_html_safe_text(e: &Expr, index: &HashMap<Symbol, ClassId>) -> bool {
     let module = match recv.as_ref().map(|r| &*r.node) {
         Some(ExprNode::Const { path }) => {
             let joined = path.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("::");
-            if joined.ends_with("ViewHelpers") {
+            if joined == "ActionView::ViewHelpers" {
                 return is_view_helper_element(method.as_str());
             }
             if !HELPER_METHODS.with(|h| h.borrow().contains_key(&joined)) {

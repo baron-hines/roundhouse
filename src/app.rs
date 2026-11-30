@@ -550,6 +550,10 @@ pub struct App {
     /// can be the marked one.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub html_safe_method_defs: BTreeSet<(String, String, bool)>,
+    /// The definitions whose EVERY return is marked (a tag builder's element, or `.html_safe` on each branch), as
+    /// `(class, method, singleton)`: what a helper's `link_to` label may be written unescaped on.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub html_safe_whole_defs: BTreeSet<(String, String, bool)>,
     /// App-registered `to_fs` formats from `config/initializers/`, in
     /// both spellings Rails accepts: the current
     /// `ActiveSupport::TimeFormats.register(:name, fmt)` and the
@@ -1515,6 +1519,7 @@ impl App {
             html_safe_methods: BTreeSet::new(),
             html_safe_method_owners: BTreeSet::new(),
             html_safe_method_defs: BTreeSet::new(),
+            html_safe_whole_defs: BTreeSet::new(),
             time_formats: BTreeMap::new(),
             module_mixins: Vec::new(),
             rake_tasks_source: None,
