@@ -482,6 +482,8 @@ pub fn stub_clear_lines(indent: &str) -> String {
         out.push_str(&format!("{indent}{}.{}\n", konst, s.clear));
     }
     out.push_str(&format!("{indent}MochaStub.clear!\n"));
+    // Only an app whose tests stub an app method has the class (`lower_app_method_slots`).
+    out.push_str(&format!("{indent}MochaSlots.clear! if defined?(MochaSlots)\n"));
     out
 }
 
@@ -1215,13 +1217,16 @@ fn lower_chain(span: crate::span::Span, chain: Chain, ctx: &mut AppMethods) -> O
             }
         }
     }
+    // The typed answer slot first, where it serves the chain: one ordered list per method, so a bare `stubs(:m)`
+    // filed after `stubs(:m).returns(v)` wins, as Mocha's newest matching stub does. Not two guards in a fixed order,
+    // which answers from whichever path the guard asks first, whatever order the test filed them in.
+    if let Some(served) = lower_app_answer(span, &chain, ctx) {
+        return Some(served);
+    }
     if ctx.has(&chain.path, chain.method.as_str()) {
         if let Some(served) = lower_app_method(span, &chain, ctx) {
             return Some(served);
         }
-    }
-    if let Some(served) = lower_app_answer(span, &chain, ctx) {
-        return Some(served);
     }
     if chain.instance.is_some() {
         return None;
@@ -1266,6 +1271,8 @@ fn lower_app_answer(span: crate::span::Span, chain: &Chain, ctx: &mut AppMethods
     let mut raises: Option<String> = None;
     let mut returns: Option<Expr> = None;
     let mut with: Option<Vec<Expr>> = None;
+    // The order the chain's argument-taking links come in, which is the order Ruby evaluates their arguments.
+    let mut order: Vec<&'static str> = Vec::new();
     for op in &chain.ops {
         if op.block.is_some() {
             return None;
@@ -1274,12 +1281,22 @@ fn lower_app_answer(span: crate::span::Span, chain: &Chain, ctx: &mut AppMethods
             if count.replace(n).is_some() {
                 return None;
             }
+            order.push("count");
             continue;
         }
         match (op.name.as_str(), op.args.as_slice()) {
-            ("raises", [e]) if raises.is_none() => raises = Some(exception_class_name(e)?),
-            ("returns", [v]) if returns.is_none() => returns = Some(v.clone()),
-            ("with", args) if with.is_none() => with = Some(args.to_vec()),
+            ("raises", [e]) if raises.is_none() => {
+                raises = Some(exception_class_name(e)?);
+                order.push("raises");
+            }
+            ("returns", [v]) if returns.is_none() => {
+                returns = Some(v.clone());
+                order.push("returns");
+            }
+            ("with", args) if with.is_none() => {
+                with = Some(args.to_vec());
+                order.push("with");
+            }
             _ => return None,
         }
     }
@@ -1319,7 +1336,22 @@ fn lower_app_answer(span: crate::span::Span, chain: &Chain, ctx: &mut AppMethods
     };
 
     let name = format!("{}{}{}", chain.path, if class_side { "." } else { "#" }, chain.method.as_str());
-    let stem = slot_stem(&key);
+    // Not the readable stem alone: `FooBar` and `Foo::Bar` both read `FOO_BAR`, and a class-side guard checks no
+    // owner, so two methods sharing a stem would answer from one list. A later key whose stem is taken gets a suffix.
+    let stem = match ctx.answer_slots.get(&key) {
+        Some(slot) => slot.stem.clone(),
+        None => {
+            let base = slot_stem(&key);
+            let taken = |s: &str| ctx.answer_slots.values().any(|slot| slot.stem == s);
+            let mut stem = base.clone();
+            let mut n = 2;
+            while taken(&stem) {
+                stem = format!("{base}_{n}");
+                n += 1;
+            }
+            stem
+        }
+    };
     let slot = ctx.answer_slots.entry(key).or_insert_with(|| AnswerSlot {
         stem: stem.clone(),
         params: params.iter().zip(param_tys.iter()).map(|(p, t)| (p.name.clone(), (*t.ty).clone())).collect(),
@@ -1330,31 +1362,73 @@ fn lower_app_answer(span: crate::span::Span, chain: &Chain, ctx: &mut AppMethods
         slot.exceptions.insert(e.clone());
     }
 
+    let nil = || Expr::new(span, ExprNode::Lit { value: Literal::Nil });
+    let field = |name: &str| Expr::new(span, ExprNode::Const { path: vec![Symbol::from(SLOTS_CLASS), Symbol::from(format!("{stem}_{name}"))] });
+    let push = |name: &str, value: Expr| call(span, field(name), "<<", vec![value]);
+    let last = || Expr::new(span, ExprNode::Lit { value: Literal::Int { value: -1 } });
+    let set_last = |name: &str, value: Expr| call(span, field(name), "[]=", vec![last(), value]);
+    // As Mocha files it: the receiver, then the whole row at `stubs`/`expects` (no answer, any argument, once for
+    // `expects`), then each later link's arguments in turn, each overwriting its field. An argument that raises leaves
+    // the row filed with what came before it, as Mocha's expectation stands once `expects` has run.
+    let mut stmts: Vec<Expr> = Vec::new();
+    let owner = (!class_side).then(|| {
+        let local = Symbol::from("__mocha_owner");
+        stmts.push(Expr::new(span, ExprNode::Assign { target: LValue::Var { id: crate::ident::VarId(0), name: local.clone() }, value: chain.instance.clone().unwrap_or_else(nil) }));
+        Expr::new(span, ExprNode::Var { id: crate::ident::VarId(0), name: local })
+    });
     let mocha_stub = Expr::new(span, ExprNode::Const { path: vec![Symbol::from("MochaStub")] });
-    let mut stub = match (chain.kind.as_str(), count) {
-        ("expects", count) => call(span, mocha_stub, "expect", vec![str_lit(span, &name), count.unwrap_or_else(|| int_lit(span, 1))]),
-        ("stubs", Some(n)) => call(span, mocha_stub, "expect", vec![str_lit(span, &name), n]),
-        (_, None) => call(span, mocha_stub, "stub", vec![str_lit(span, &name)]),
+    let stub = match chain.kind.as_str() {
+        "expects" => call(span, mocha_stub, "expect", vec![str_lit(span, &name), int_lit(span, 1)]),
+        "stubs" => call(span, mocha_stub, "stub", vec![str_lit(span, &name)]),
         _ => return None,
     };
-    if let Some(e) = &raises {
-        stub = call(span, stub, "raising", vec![str_lit(span, e)]);
+    stmts.push(push("STUBS", stub));
+    if let Some(owner) = owner {
+        stmts.push(push("OWNERS", owner));
     }
-    let nil = || Expr::new(span, ExprNode::Lit { value: Literal::Nil });
-    let push = |field: &str, value: Expr| {
-        let holder = Expr::new(span, ExprNode::Const { path: vec![Symbol::from(SLOTS_CLASS), Symbol::from(format!("{stem}_{field}"))] });
-        call(span, holder, "<<", vec![value])
-    };
-    let mut stmts = vec![push("STUBS", stub)];
-    if !class_side {
-        stmts.push(push("OWNERS", chain.instance.clone().unwrap_or_else(nil)));
+    for j in 0..keys.len() {
+        stmts.push(push(&format!("KEY{j}"), nil()));
+        stmts.push(push(&format!("ANY{j}"), Expr::new(span, ExprNode::Lit { value: Literal::Bool { value: true } })));
     }
-    for (j, k) in keys.into_iter().enumerate() {
-        let any = k.is_none();
-        stmts.push(push(&format!("KEY{j}"), k.unwrap_or_else(nil)));
-        stmts.push(push(&format!("ANY{j}"), Expr::new(span, ExprNode::Lit { value: Literal::Bool { value: any } })));
+    stmts.push(push("ANSWERS", nil()));
+    let stub_read = || call(span, field("STUBS"), "[]", vec![last()]);
+    let mut count = count;
+    let mut keys = Some(keys);
+    let mut returns = returns;
+    for link in &order {
+        match *link {
+            "count" => {
+                if let Some(n) = count.take() {
+                    stmts.push(call(span, stub_read(), "expecting", vec![n]));
+                }
+            }
+            // Every argument of the `with` read before any key changes: one that raises leaves the row as it was.
+            "with" => {
+                let mut held = Vec::new();
+                for (j, k) in keys.take().unwrap_or_default().into_iter().enumerate() {
+                    if let Some(k) = k {
+                        let local = Symbol::from(format!("__mocha_key{j}"));
+                        stmts.push(Expr::new(span, ExprNode::Assign { target: LValue::Var { id: crate::ident::VarId(0), name: local.clone() }, value: k }));
+                        held.push((j, Expr::new(span, ExprNode::Var { id: crate::ident::VarId(0), name: local })));
+                    }
+                }
+                for (j, k) in held {
+                    stmts.push(set_last(&format!("KEY{j}"), k));
+                    stmts.push(set_last(&format!("ANY{j}"), Expr::new(span, ExprNode::Lit { value: Literal::Bool { value: false } })));
+                }
+            }
+            "raises" => {
+                if let Some(e) = &raises {
+                    stmts.push(call(span, stub_read(), "raising", vec![str_lit(span, e)]));
+                }
+            }
+            _ => {
+                if let Some(v) = returns.take() {
+                    stmts.push(set_last("ANSWERS", v));
+                }
+            }
+        }
     }
-    stmts.push(push("ANSWERS", returns.unwrap_or_else(nil)));
     Some(Expr::new(span, ExprNode::Seq { exprs: stmts }))
 }
 
@@ -1606,6 +1680,33 @@ fn guard_answer_slots(app: &mut App, slots: &BTreeMap<(String, String, bool), An
             }
         }
     }
+    // Not only a new generation: `MochaStub.clear!` makes an earlier test's entries ineligible, but each slot's
+    // arrays would keep them, and their owners and answers, for the whole run, and every guard would scan them.
+    let mut clears: Vec<Expr> = constants
+        .iter()
+        .map(|(name, _)| {
+            let holder = Expr::new(sp(), ExprNode::Const { path: vec![Symbol::from(SLOTS_CLASS), name.clone()] });
+            Expr::new(sp(), ExprNode::Send { recv: Some(holder), method: Symbol::from("clear"), args: Vec::new(), block: None, parenthesized: false })
+        })
+        .collect();
+    clears.push(Expr::new(sp(), ExprNode::Lit { value: Literal::Nil }));
+    let clear = MethodDef {
+        visibility: crate::dialect::MethodVisibility::Public,
+        unsupported_formals: None,
+        has_anonymous_block: false,
+        name_span: sp(),
+        name: Symbol::from("clear!"),
+        receiver: MethodReceiver::Class,
+        params: Vec::new(),
+        body: Expr::new(sp(), ExprNode::Seq { exprs: clears }),
+        signature: Some(crate::lower::typing::fn_sig(Vec::new(), Ty::Nil)),
+        effects: EffectSet::default(),
+        enclosing_class: Some(Symbol::from(SLOTS_CLASS)),
+        kind: AccessorKind::Method,
+        is_async: false,
+        mutates_self: false,
+        block_param: None,
+    };
     app.library_classes.push(crate::dialect::LibraryClass {
         name: ClassId(Symbol::from(SLOTS_CLASS)),
         is_module: false,
@@ -1614,7 +1715,7 @@ fn guard_answer_slots(app: &mut App, slots: &BTreeMap<(String, String, bool), An
         includes: Vec::new(),
         include_spans: Vec::new(),
         include_statements: Vec::new(),
-        methods: Vec::new(),
+        methods: vec![clear],
         nullable_columns: Vec::new(),
         origin: None,
         constants,

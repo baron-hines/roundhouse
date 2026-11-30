@@ -730,12 +730,14 @@ fn untyped_subexpressions_baseline() {
     // MEASURED 1521 on `clear_attribute_changes` (1518): its untyped `names`
     // and each name's `to_s` (+3 in active_record/connection.rb) read as
     // untyped on this RBS-less probe; connection.rbs types them.
-    // MEASURED 1524 on `<col>_will_change!` (1521): the ruby family's
+    // MEASURED 1523 on a coded where taking a record as its id (1521): the untyped value's `is_a?(Base)` and
+    // `_primary_key_value` (+2 in active_record/relation.rb) read as untyped on this RBS-less probe.
+    // MEASURED 1526 on `<col>_will_change!` (1523): the ruby family's
     // `attribute_will_change!` reads its `name` parameter (+1), and
     // `changes_to_save` / `__track_saved_changes` pass the block's `key`
     // to the forced list's `include?` (+2), vars on this RBS-less probe;
     // with connection.rbs the RBS-paired gate stays fully typed.
-    const CEILING: usize = 1524;
+    const CEILING: usize = 1526;
     assert!(
         existing_untyped <= CEILING && like_untyped <= LIKE_CEILING,
         "{} untyped sub-expressions on spinel-blog runtime — exceeds ledger: \

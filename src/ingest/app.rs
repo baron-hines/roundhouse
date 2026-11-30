@@ -817,11 +817,19 @@ pub fn ingest_app_with_vfs<V: Vfs + ?Sized>(vfs: &V, dir: &Path) -> IngestResult
                 continue;
             }
         };
-        let more: Vec<String> = super::auto_source_gems::candidates(&app, vfs, dir)
-            .into_iter()
-            .filter(|g| !auto.contains(g))
-            .collect();
+        let (more, extensions) = super::auto_source_gems::candidates_with_extensions(&app, vfs, dir);
+        let more: Vec<String> = more.into_iter().filter(|g| !auto.contains(g)).collect();
         if more.is_empty() || auto.len() >= 32 {
+            if let Some(lock) = app.gem_lock.as_ref() {
+                let roots = crate::i18n::gems::gem_roots(vfs, dir);
+                for gem in &extensions {
+                    let Some(version) = lock.version_of(gem) else { continue };
+                    if let Some(installed) = crate::i18n::gems::installed_gem(vfs, &roots, gem, version) {
+                        super::extension_gem_surface::read(vfs, &installed, gem, &mut app.gem_boundary);
+                    }
+                }
+            }
+            app.extension_gems = extensions;
             app.auto_source_gems = auto.into_iter().filter(|g| app.gem_lock.as_ref().is_some_and(|l| l.source.contains(g))).collect();
             super::recurring_commands::apply(&mut app, vfs, dir)?;
             add_route_guards(&mut app);
@@ -1255,7 +1263,6 @@ fn ingest_rails_app<V: Vfs + ?Sized>(vfs: &V, dir: &Path, auto_source_gems: &[St
     for (module, prefix) in isolated_prefixes {
         table_prefixes.entry(module).or_insert(prefix);
     }
-    let base_prefixes = super::model::inherited_table_prefixes(&class_prefixes, &base_pairs);
     // What runs at boot, before models load and routes are drawn: a
     // constant an initializer appends to, replaces or reassigns has that
     // value when a validation or a constraint reads it, not the input's.
@@ -1266,6 +1273,8 @@ fn ingest_rails_app<V: Vfs + ?Sized>(vfs: &V, dir: &Path, auto_source_gems: &[St
         }
     }
     enum_constants.finish();
+    model_bases.resolve_abstract_bases(&enum_constants, &mut base_pairs);
+    let base_prefixes = super::model::inherited_table_prefixes(&class_prefixes, &base_pairs);
     model_bases.close_over(&base_pairs);
     model_bases.close_over_tableless();
     for root in &roots {
@@ -3669,6 +3678,7 @@ end
     // reaches here is the general shape, whose target is a method.
     super::forwardable::lower_forwardable(&mut app);
     super::delegate::lower_delegates(&mut app, &const_resolver.for_sources(&sources));
+    super::enumerable_many::add_many(&mut app);
     // `Other.include(M)` written in another body: `Other`'s include,
     // before the concern splices read the includes.
     super::external_include::carry(&mut app);
@@ -3868,6 +3878,9 @@ end
     // including declarations contributed by either kind of Concern,
     // and reuses the prepared resolver rather than rebuilding it.
     super::concern_accessors::validate(&mut app, &concern_class_method_spans, &framework_shadow_scopes)?;
+    super::written_names::model_setting_receivers(
+        &mut app.models, &app.const_resolver.for_sources(&app.sources), &model_bases,
+    );
     // After every model and reopen: a model may declare its key anywhere.
     key_composite_tables(&mut app)?;
     // Model-to-database ownership reads every model, concern splice and
@@ -3976,6 +3989,7 @@ end
     let (rake_tasks_source, rake_task_gaps) = super::rake_tasks::ingest(vfs, dir);
     app.rake_tasks_source = rake_tasks_source;
     app.rake_task_gaps = rake_task_gaps;
+    crate::lower::serialize::stamp_singleton_coders(&mut app);
     crate::timings::phase("ingest: compact", || app.compact_units());
     Ok(app)
 }
@@ -16558,14 +16572,23 @@ pub(super) fn splice_test_helpers(tm: &mut TestModule, helpers: &[LibraryClass])
     // body beats an included module).
     let mut pool: Vec<&crate::dialect::MethodDef> = Vec::new();
     for lc in helpers {
-        for m in &lc.methods {
+        for (i, m) in lc.methods.iter().enumerate() {
             if m.receiver != MethodReceiver::Instance {
+                continue;
+            }
+            // Not an earlier definition a later one in the same module body replaces, as Ruby's last `def` does.
+            if lc.methods[i + 1..].iter().any(|later| later.receiver == MethodReceiver::Instance && later.name == m.name) {
                 continue;
             }
             if tm.helpers.iter().any(|h| h.name == m.name) {
                 continue;
             }
             if tm.tests.iter().any(|t| t.name == m.name.as_str()) {
+                continue;
+            }
+            // Not every module's definition of a name: the one that answers first (`helpers` is in lookup order)
+            // is the method, so a call reached through another helper cannot take a later module's.
+            if pool.iter().any(|p| p.name == m.name) {
                 continue;
             }
             pool.push(m);

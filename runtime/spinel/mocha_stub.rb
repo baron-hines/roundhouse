@@ -53,6 +53,14 @@ class MochaStub
     MochaStub.new(name, expected)
   end
 
+  # A count link after `stubs`/`expects` (`.times(n)`, `.never`): the entry Mocha filed at `stubs`/`expects` takes
+  # it, and a stub with a count becomes an expectation to verify.
+  def expecting(expected)
+    PENDING.push(self) if @expected < 0 && expected >= 0
+    @expected = expected
+    self
+  end
+
   # `.raises(E)` — by class NAME; the lowered guard re-raises the
   # constant itself, one arm per class the chains named for that
   # method, so no name-to-class lookup happens here.

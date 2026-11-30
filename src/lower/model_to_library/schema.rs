@@ -382,6 +382,7 @@ pub(super) fn push_schema_methods(
     if runtime_relation == super::RuntimeRelation::Present {
         push_enum_condition_methods(methods, model, table);
         push_enum_where_methods(methods, model, table);
+        push_coded_where_methods(methods, model, table);
     }
     let mut demanded: Option<std::rc::Rc<crate::det::HashSet<Symbol>>> = None;
     for col in &table.columns {
@@ -3197,7 +3198,7 @@ fn synth_initialize(
         let has_default = schema_default.is_some();
         let nullable = matches!(super::ty_of_column_slot(col), Ty::Union { .. })
             && (schema_default.is_none() || matches!(scoped, Some(crate::expr::Literal::Nil)));
-        let default = schema_default.unwrap_or_else(|| default_literal_for_ty(&col_ty));
+        let default = schema_default.clone().unwrap_or_else(|| default_literal_for_ty(&col_ty));
         // Defaults are stored database values, not assignments through
         // the enum type. In particular, a base constructor must not
         // dispatch its default through a child's different enum writer.
@@ -3241,6 +3242,32 @@ fn synth_initialize(
                 with_ty(Expr::new(Span::synthetic(), ExprNode::Ivar {
                     name: col_storage_name(col),
                 }), slot_ty)));
+            continue;
+        }
+
+        // A coded `serialize` column: only a supplied value reaches its writer, which notes it assigned; one not
+        // given keeps the NULL its reads and save answer with the declaration's `default:`.
+        if column.is_coded() {
+            // (the schema's default text, which the coder reads, where the declaration gives none)
+            // (not a `default_scope` value: that is the attribute's value, which only the writer's dump stores)
+            if !column.coded_default() && scoped.is_none() && let Some(text) = schema_default.clone().filter(|d| matches!(&*d.node, ExprNode::Lit { value: Literal::Str { .. } })) {
+                let slot_ty = super::ty_of_column_slot(col);
+                stmts.push(with_ty(Expr::new(Span::synthetic(), ExprNode::Assign {
+                    target: LValue::Ivar { name: col_storage_name(col) },
+                    value: with_ty(text, slot_ty.clone()),
+                }), slot_ty));
+            }
+            // A `default_scope` value is the attribute's, so it goes through the writer (the coder's dump) when the
+            // constructor is not given one, as Rails' scope attributes assign it.
+            if let Some(seed) = schema_default.clone().filter(|_| scoped.is_some()) {
+                let provided = bool_send(var_ref(attrs.clone()), "key?", lit_sym(col.name.clone()));
+                let value = Expr::new(Span::synthetic(), ExprNode::If { cond: provided, then_branch: lookup.clone(), else_branch: seed });
+                stmts.push(Expr::new(Span::synthetic(), ExprNode::Send {
+                    recv: Some(self_ref()), method: col_storage_setter(col), args: vec![value], block: None, parenthesized: false,
+                }));
+                continue;
+            }
+            stmts.push(given_value_assign(col, &attrs, lookup.clone()));
             continue;
         }
 
@@ -4397,6 +4424,77 @@ fn push_enum_where_methods(methods: &mut Vec<MethodDef>, model: &Model, table: &
         params: vec![Param::positional(col_param.clone()), Param::positional(value.clone())],
         body,
         signature: Some(fn_sig(vec![(col_param, Ty::Str), (value, value_ty)], stored_ty)),
+        effects: EffectSet::default(),
+        enclosing_class: Some(model.name.0.clone()),
+        kind: AccessorKind::Method,
+        is_async: false,
+        mutates_self: false,
+        block_param: None,
+    });
+}
+
+/// The runtime relation's dump of a `where` value on a coded `serialize` column, as Rails' serialized type casts it for
+/// the database: `def self.schema_coded_columns; [:arguments]; end`, and `def self._coded_where_value(col, value)`
+/// answering `RoundhouseJsonColumn.dump_coded(Coder, value)` for `col == "arguments"`. Nothing for a model without
+/// one, so the base class's defaults answer.
+fn push_coded_where_methods(methods: &mut Vec<MethodDef>, model: &Model, table: &Table) {
+    let decls = crate::lower::serialize::coded_serialize_decls(model);
+    let coded = |c: &Column| decls.iter().any(|d| d.column == c.name);
+    if !table.columns.iter().any(coded) {
+        return;
+    }
+    push_schema_symbol_list(methods, &model.name, "schema_coded_columns", table, coded);
+    let col_param = Symbol::from("col");
+    let value = Symbol::from("value");
+    let dumped_ty = Ty::Union { variants: vec![Ty::Str, Ty::Nil].into() };
+    let mut body = nil_lit();
+    for decl in decls.iter().rev().filter(|d| table.columns.iter().any(|c| c.name == d.column)) {
+        let dump = with_ty(
+            Expr::new(
+                Span::synthetic(),
+                ExprNode::Send {
+                    recv: Some(Expr::new(Span::synthetic(), ExprNode::Const { path: vec![Symbol::from("RoundhouseJsonColumn")] })),
+                    method: Symbol::from("dump_coded"),
+                    args: vec![Expr::new(Span::synthetic(), ExprNode::Const { path: decl.coder.clone() }), with_ty(var_ref(value.clone()), Ty::Untyped)],
+                    block: None,
+                    parenthesized: true,
+                },
+            ),
+            dumped_ty.clone(),
+        );
+        let is_col = with_ty(
+            Expr::new(
+                Span::synthetic(),
+                ExprNode::Send {
+                    recv: Some(with_ty(var_ref(col_param.clone()), Ty::Str)),
+                    method: Symbol::from("=="),
+                    args: vec![with_ty(lit_str(decl.column.as_str().to_string()), Ty::Str)],
+                    block: None,
+                    parenthesized: false,
+                },
+            ),
+            Ty::Bool,
+        );
+        body = with_ty(Expr::new(Span::synthetic(), ExprNode::If { cond: is_col, then_branch: dump, else_branch: body }), dumped_ty.clone());
+    }
+    let dumped = Symbol::from("dumped");
+    let body = seq(vec![
+        with_ty(
+            Expr::new(Span::synthetic(), ExprNode::Assign { target: LValue::Var { id: VarId(0), name: dumped.clone() }, value: body }),
+            dumped_ty.clone(),
+        ),
+        with_ty(var_ref(dumped), dumped_ty.clone()),
+    ]);
+    methods.push(MethodDef {
+        visibility: crate::dialect::MethodVisibility::Public,
+        unsupported_formals: None,
+        has_anonymous_block: false,
+        name_span: Span::synthetic(),
+        name: Symbol::from("_coded_where_value"),
+        receiver: MethodReceiver::Class,
+        params: vec![Param::positional(col_param.clone()), Param::positional(value.clone())],
+        body,
+        signature: Some(fn_sig(vec![(col_param, Ty::Str), (value, Ty::Untyped)], dumped_ty)),
         effects: EffectSet::default(),
         enclosing_class: Some(model.name.0.clone()),
         kind: AccessorKind::Method,
