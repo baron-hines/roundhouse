@@ -5301,6 +5301,17 @@ enum HelperReturn {
     Args(Vec<usize>),
 }
 
+fn writes_param(e: &Expr, params: &[crate::dialect::Param]) -> bool {
+    let named = |name: &Symbol| params.iter().any(|p| p.name == *name);
+    let mut found = match &*e.node {
+        ExprNode::Assign { target: LValue::Var { name, .. }, .. } => named(name),
+        ExprNode::OpAssign { target: LValue::Var { name, .. }, .. } => named(name),
+        _ => false,
+    };
+    e.node.for_each_child(&mut |c| found |= writes_param(c, params));
+    found
+}
+
 /// The app helper methods whose every return is a fixed positional parameter as given (`def identity(v) = v`), with
 /// those parameters' positions. Not `HelperReturn::Args`, which also admits a plain-text alternative: a helper that
 /// may answer its own text is no safe buffer whatever its argument.
@@ -5335,7 +5346,8 @@ fn passthrough_helpers(lcs: &[LibraryClass], helper_modules: &BTreeSet<ClassId>)
     for lc in lcs.iter().filter(|lc| helper_modules.contains(&lc.name)) {
         for m in &lc.methods {
             let fixed_arity = m.params.iter().all(|p| p.keyword || (p.default.is_none() && !p.rest && !p.forwarding));
-            if !fixed_arity {
+            // A parameter the body writes reads back as the new value, not the argument.
+            if !fixed_arity || writes_param(&m.body, &m.params) {
                 continue;
             }
             let mut ends = Vec::new();
@@ -5657,6 +5669,10 @@ fn is_html_safe_text(e: &Expr, index: &HashMap<Symbol, ClassId>) -> bool {
             joined
         }
         None => {
+            // Not a helper module's body: a bare call there is that class's own dispatch, which no helper's evidence speaks for.
+            if CURRENT_HELPER.with(|c| c.borrow().is_none()) {
+                return false;
+            }
             let own = CURRENT_HELPER.with(|c| c.borrow().clone()).filter(|current| {
                 HELPER_METHODS.with(|h| h.borrow().get(current).is_some_and(|ms| ms.contains(method.as_str())))
             });
