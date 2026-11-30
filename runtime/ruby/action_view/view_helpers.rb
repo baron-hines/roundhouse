@@ -155,13 +155,13 @@ module ActionView
 
     # Builder 3.3's `XChar.encode` ahead of either escape: a control
     # character XML cannot carry (all but tab, newline and carriage return)
-    # is U+FFFD. One match when there is none. Not the noncharacters
-    # U+FFFE and U+FFFF, which XChar replaces too: a `\u` class is no regex
-    # in every target's engine, and a String `gsub` does not transpile.
+    # is U+FFFD. No `match?` probe first (no portable match? emit, as in
+    # html_escape). Not the noncharacters U+FFFE and U+FFFF, which XChar
+    # replaces too: a `\u` class is no regex in every target's engine, and
+    # a String `gsub` does not transpile.
     BUILDER_CONTROL_PATTERN = /[\x00-\x08\x0B\x0C\x0E-\x1F]/.freeze
 
     def self.builder_xml_chars(s)
-      return s unless s.match?(BUILDER_CONTROL_PATTERN)
       s.gsub(BUILDER_CONTROL_PATTERN, "\uFFFD")
     end
 
