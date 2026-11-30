@@ -475,6 +475,14 @@ jobs:
           cp -R spinel-src/lib                  spinel-dist/lib
           cp -R spinel-src/packages             spinel-dist/packages
           cp -R spinel-src/builtins             spinel-dist/builtins
+          # The C extension layer: spin builds a package's `ext/` through `spinel-cext-build` (its PATH sibling),
+          # which compiles against `include/` and runs the `tools/cext*` recorder, as `make install` lays them out.
+          cp    spinel-src/bin/spinel-cext-build spinel-dist/
+          cp -R spinel-src/include               spinel-dist/include
+          mkdir -p spinel-dist/tools/cext spinel-dist/tools/spin
+          cp spinel-src/tools/cext/recorder.c spinel-src/tools/cext/recorder.h spinel-dist/tools/cext/
+          cp spinel-src/tools/cext-record.rb spinel-src/tools/cext-build.rb spinel-src/tools/cext-extconf.rb spinel-dist/tools/
+          cp spinel-src/tools/spin/toml.rb spinel-dist/tools/spin/
           git -C spinel-src rev-parse HEAD > spinel-dist/revision.txt
       - name: Upload spinel toolchain
         id: toolchain
@@ -1069,7 +1077,7 @@ jobs:
           path: spinel-dist
       - name: Stage spinel binaries
         run: |
-          chmod +x spinel-dist/spinel spinel-dist/spin spinel-dist/spinel_rbs_extract
+          chmod +x spinel-dist/spinel spinel-dist/spin spinel-dist/spinel_rbs_extract spinel-dist/spinel-cext-build
           echo "$PWD/spinel-dist" >> $GITHUB_PATH
       # Full runs select all native suites; targeted runs select their owners.
       # Continue after a failing suite without losing its failure status.
@@ -1150,7 +1158,7 @@ jobs:
           path: spinel-dist
       - name: Stage spinel binaries
         run: |
-          chmod +x spinel-dist/spinel spinel-dist/spin spinel-dist/spinel_rbs_extract
+          chmod +x spinel-dist/spinel spinel-dist/spin spinel-dist/spinel_rbs_extract spinel-dist/spinel-cext-build
           echo "$PWD/spinel-dist" >> $GITHUB_PATH
       # One thread: both tests flush and fill the same scratch database.
       - name: Run the live Sidekiq gates
@@ -1324,7 +1332,7 @@ jobs:
           path: spinel-dist
       - name: Stage spinel binaries
         run: |
-          chmod +x spinel-dist/spinel spinel-dist/spin spinel-dist/spinel_rbs_extract
+          chmod +x spinel-dist/spinel spinel-dist/spin spinel-dist/spinel_rbs_extract spinel-dist/spinel-cext-build
           echo "$PWD/spinel-dist" >> $GITHUB_PATH
       - name: System libvips + libsqlite3-dev + libjemalloc-dev
         # libvips-dev pulls ~150 packages; slow Azure apt has burned 8m
@@ -1590,7 +1598,7 @@ jobs:
           path: spinel-dist
       - name: Stage spinel binaries
         run: |
-          chmod +x spinel-dist/spinel spinel-dist/spin spinel-dist/spinel_rbs_extract
+          chmod +x spinel-dist/spinel spinel-dist/spin spinel-dist/spinel_rbs_extract spinel-dist/spinel-cext-build
           echo "$PWD/spinel-dist" >> $GITHUB_PATH
       - name: System libvips + libsqlite3-dev + libjemalloc-dev
         timeout-minutes: 20
@@ -1915,7 +1923,7 @@ jobs:
           path: spinel-dist
       - name: Stage spinel binaries
         run: |
-          chmod +x spinel-dist/spinel spinel-dist/spin spinel-dist/spinel_rbs_extract
+          chmod +x spinel-dist/spinel spinel-dist/spin spinel-dist/spinel_rbs_extract spinel-dist/spinel-cext-build
           echo "$PWD/spinel-dist" >> $GITHUB_PATH
       # Not -O2, as in spinel-framework: these tests judge behavior. `spin build` finds the spinel beside it and keeps -O2.
       - name: Compile with spinel at -O0
@@ -2125,7 +2133,7 @@ jobs:
           path: spinel-dist
       - name: Stage spinel binaries
         run: |
-          chmod +x spinel-dist/spinel spinel-dist/spin spinel-dist/spinel_rbs_extract
+          chmod +x spinel-dist/spinel spinel-dist/spin spinel-dist/spinel_rbs_extract spinel-dist/spinel-cext-build
           echo "$PWD/spinel-dist" >> $GITHUB_PATH
       # Every run_spinel contract and HTTP server overlay is collected (each test stops at it), and
       # the cases one build can share are planned as units; a case left out compiles in its test.
@@ -3069,7 +3077,7 @@ jobs:
           path: spinel-dist
       - name: Stage spinel binaries
         run: |
-          chmod +x spinel-dist/spinel spinel-dist/spin spinel-dist/spinel_rbs_extract
+          chmod +x spinel-dist/spinel spinel-dist/spin spinel-dist/spinel_rbs_extract spinel-dist/spinel-cext-build
           echo "$PWD/spinel-dist" >> $GITHUB_PATH
       - uses: actions/download-artifact@v8
         with:
@@ -3359,7 +3367,7 @@ jobs:
           path: spinel-dist
       - name: Stage spinel binaries
         run: |
-          chmod +x spinel-dist/spinel spinel-dist/spin spinel-dist/spinel_rbs_extract
+          chmod +x spinel-dist/spinel spinel-dist/spin spinel-dist/spinel_rbs_extract spinel-dist/spinel-cext-build
           echo "$PWD/spinel-dist" >> $GITHUB_PATH
       - name: Install libsqlite3-dev + libjemalloc-dev
         timeout-minutes: 8
@@ -3456,7 +3464,7 @@ jobs:
       - name: Stage spinel binaries (if built)
         run: |
           if [ -x spinel-dist/spinel ] || [ -f spinel-dist/spinel ]; then
-            chmod +x spinel-dist/spinel spinel-dist/spin spinel-dist/spinel_rbs_extract
+            chmod +x spinel-dist/spinel spinel-dist/spin spinel-dist/spinel_rbs_extract spinel-dist/spinel-cext-build
             echo "$PWD/spinel-dist" >> $GITHUB_PATH
           else
             echo "::warning::no spinel toolchain this run; campfire/docker.tgz will be skipped"
@@ -3692,7 +3700,7 @@ jobs:
           path: spinel-dist
       - name: Stage spinel binaries
         run: |
-          chmod +x spinel-dist/spinel spinel-dist/spin spinel-dist/spinel_rbs_extract
+          chmod +x spinel-dist/spinel spinel-dist/spin spinel-dist/spinel_rbs_extract spinel-dist/spinel-cext-build
           echo "$PWD/spinel-dist" >> $GITHUB_PATH
       - name: Install libsqlite3-dev + libjemalloc-dev + libvips-dev
         timeout-minutes: 20

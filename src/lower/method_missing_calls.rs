@@ -255,8 +255,37 @@ pub fn apply_method_missing_calls(app: &mut App, registry: &HashMap<ClassId, cra
         }
     }
     // Every other body reaches such a class through a receiver (`auth.provider` on OmniAuth's AuthHash in a model).
+    // A direct call on the model in its class body is class-side. Preserve its
+    // selector for the pass that claims the declaration (including writers).
+    // The children can still contain ordinary instance dispatch.
+    let resolver = app.const_resolver.for_sources(&app.sources);
+    let mut model_statements = crate::det::HashSet::default();
+    for model in &app.models {
+        for item in &model.body {
+            if let crate::dialect::ModelBodyItem::Unknown { expr, .. } = item
+                && !expr.span.is_synthetic()
+                && let ExprNode::Send { recv: Some(r), .. } = &*expr.node
+                && match &*r.node {
+                    ExprNode::SelfRef => true,
+                    ExprNode::Const { path } => resolver.namespace(r.span, path) == Some(&model.name),
+                    _ => false,
+                }
+            {
+                model_statements.insert(expr.span);
+            }
+        }
+    }
     let nobody = ClassId(Symbol::from(""));
-    crate::lower::for_each_emit_body(app, &mut |body| rewrite(body, &nobody, false, &[], &[], true, registry, &answers_missing, &core_of, &module_answers, &private_missing));
+    let mut instance_calls = |body: &mut Expr| {
+        rewrite(body, &nobody, false, &[], &[], true, registry, &answers_missing, &core_of, &module_answers, &private_missing)
+    };
+    crate::lower::for_each_emit_body(app, &mut |body| {
+        if model_statements.contains(&body.span) {
+            body.node.for_each_child_mut(&mut instance_calls);
+        } else {
+            instance_calls(body);
+        }
+    });
 }
 
 fn rewrite(

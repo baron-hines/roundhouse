@@ -228,3 +228,15 @@ fn a_coder_class_with_instance_methods_stays_reported() {
         .emit(roundhouse::project::BuildTarget::Ruby);
     assert!(errors.iter().any(|e| e.contains("serialize")), "{errors:?}");
 }
+
+/// solid_queue's `serialize :arguments, coder: Arguments, default: []` in `SolidQueue::RecurringTask`: a coder named
+/// from the model's namespace, its `load` and `dump` in `class << self`, is the class Ruby resolves there.
+#[test]
+fn a_coder_named_from_the_models_namespace_is_claimed() {
+    let app = emit_and_run::empty_app()
+        .write("app/models/application_record.rb", APPLICATION_RECORD)
+        .write("db/schema.rb", "ActiveRecord::Schema[8.1].define(version: 1) do\n  create_table \"solid_queue_recurring_tasks\", force: :cascade do |t|\n    t.text \"arguments\"\n  end\nend\n")
+        .write("app/models/solid_queue/recurring_task/arguments.rb", "module SolidQueue\n  class RecurringTask::Arguments\n    class << self\n      def load(data)\n        data.nil? ? [] : data.split(\",\")\n      end\n\n      def dump(data)\n        Array(data).join(\",\")\n      end\n    end\n  end\nend\n")
+        .write("app/models/solid_queue/recurring_task.rb", "module SolidQueue\n  class RecurringTask < ApplicationRecord\n    self.table_name = \"solid_queue_recurring_tasks\"\n    serialize :arguments, coder: Arguments, default: []\n  end\nend\n");
+    app.run_ruby("t = SolidQueue::RecurringTask.create!(arguments: [\"a\", \"b\"])\ngot = [SolidQueue::RecurringTask.new.arguments, SolidQueue::RecurringTask.find(t.id).arguments, ActiveRecord::Base.connection.select_value(\"select arguments from solid_queue_recurring_tasks where id = #{t.id}\")]\nraise \"got: #{got.inspect}\" unless got == [[], [\"a\", \"b\"], \"a,b\"]\nputs \"relative coder passed\"\n").assert_passes();
+}

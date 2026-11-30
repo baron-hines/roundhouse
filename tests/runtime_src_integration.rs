@@ -1405,14 +1405,24 @@ fn every_runtime_method_body_concretely_typed() {
     // MEASURED 1015 on the webauthn façade (1014): `WebAuthn.configure`'s
     // yield is its block's value (+1 in webauthn_facade.rb), as `set` and
     // `transaction` are; the method itself answers nil and adds none.
-    // MEASURED 1024 on Rails.application.message_verifier (main 163d056f6:
-    // 1015): `ActiveSupport::MessageVerifier#generate` signs a value of any
+    // MEASURED 1018 on a coded column's `where` (1015): the value a coder
+    // dumps is whatever the app gives it, so `coded_predicate`'s value,
+    // its Array elements and `_coded_where_value`'s parameter stay untyped
+    // (+3 in active_record/relation.rb and base.rb), as the coder's own are.
+    // MEASURED 1020 on the coded `where`'s Rails edges (1018): an Array's
+    // elements, read one by one to drop what the coder dumps to nil, and the
+    // Range refusal's message (+2 in active_record/relation.rb).
+    // MEASURED 1022 on a coded `where` taking a record as its id (1020): the
+    // untyped value's `_primary_key_value`, scalar and per element (+2 in
+    // active_record/relation.rb), as `column_predicate`'s own record arm reads it.
+    // MEASURED 1031 on Rails.application.message_verifier (main 06d05ce44:
+    // 1022): `ActiveSupport::MessageVerifier#generate` signs a value of any
     // type, and `verify` answers the JSON value it reads back, a value of
     // any shape, as the signed cookie jar's is (+9 in
     // action_controller/application_message_verifier.rb); `decode` and
     // `url_safe_as_strict` are typed and add none. Every other file equals
     // main's. The ceiling is the measure.
-    const CEILING: usize = 1024;
+    const CEILING: usize = 1031;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"
