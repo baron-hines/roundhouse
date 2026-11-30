@@ -114,6 +114,11 @@ pub struct App {
     /// preservation requires a source library declaration.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub native_library_keywords: bool,
+    /// `Data.define` subclass `initialize` `super(..., **rest)` rejects unknown
+    /// keywords at runtime (Ruby/JRuby). False on Spinel until Spinel enforces
+    /// unknown keywords through `super` into `Data#initialize`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub native_data_super_keywords: bool,
     /// Each gem-source file whose top level runs more than declarations
     /// when Ruby loads it (`ingest::library_class::file_program`): its
     /// declarations, statements and requires, in source order. The Ruby
@@ -1442,6 +1447,7 @@ impl App {
             library_classes: Vec::new(),
             pins_unresolved_params: false,
             native_library_keywords: false,
+            native_data_super_keywords: false,
             file_programs: Vec::new(),
             boot_gem_entries: Vec::new(),
             controllers: Vec::new(),

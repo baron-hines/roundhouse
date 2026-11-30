@@ -1022,3 +1022,7 @@ mod dirty_will_change;
 mod keyword_splat_beside_keywords_contract;
 #[path = "spinel_toolchain/keyword_splat_beside_keywords.rs"]
 mod keyword_splat_beside_keywords;
+#[path = "support/forwarding_spinel_native.rs"]
+mod forwarding_spinel_native;
+#[path = "spinel_toolchain/forwarding_spinel_native.rs"]
+mod forwarding_spinel_native_tests;
