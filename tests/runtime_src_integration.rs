@@ -1489,3 +1489,23 @@ fn empty_html_opts_emits_string_keyed_maps_on_csharp_and_kotlin() {
         "empty untyped hash arg must pin String keys for Kotlin invariance"
     );
 }
+
+/// The lowering calls the same `RoundhouseJsonColumn` methods on every ruby-family target, so the Spinel runtime
+/// defines each one the CRuby overlay does. A `store :col, coder: JSON` a source gem declares (solid_queue's
+/// `SolidQueue::Process`) reaches Spinel's even though check refuses an app's own, and a missing `hold_store` refused
+/// lobsters' whole build.
+#[test]
+fn the_spinel_json_column_runtime_defines_what_the_overlay_does() {
+    let defs = |path: &str| -> std::collections::BTreeSet<String> {
+        std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .filter_map(|l| l.trim_start().strip_prefix("def self."))
+            .map(|rest| rest.split(|c: char| c == '(' || c.is_whitespace()).next().unwrap().to_string())
+            .collect()
+    };
+    let overlay = defs("runtime/spinel/scaffold/ruby_overlay/runtime/json_column.rb");
+    let spinel = defs("runtime/spinel/json_column.rb");
+    let missing: Vec<_> = overlay.difference(&spinel).collect();
+    assert!(missing.is_empty(), "runtime/spinel/json_column.rb lacks {missing:?}");
+}
