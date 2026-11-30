@@ -23389,6 +23389,10 @@ mod erb_util_json_escape_runs;
 mod sitemap_generator_contract;
 #[path = "emit_and_run/sitemap_generator.rs"]
 mod sitemap_generator;
+#[path = "support/loaded_first.rs"]
+mod loaded_first_contract;
+#[path = "emit_and_run/loaded_first.rs"]
+mod loaded_first;
 #[path = "support/batches_order.rs"]
 mod batches_order_contract;
 #[path = "emit_and_run/batches_order.rs"]

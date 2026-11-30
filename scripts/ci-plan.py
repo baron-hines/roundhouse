@@ -124,6 +124,7 @@ SPINEL_TESTS = [
     "typed_store_rails_spinel",
     "sitemap_generator_spinel",
     "batches_order_spinel",
+    "loaded_first_spinel",
     "serialize_coder_where_spinel",
     "spinel_active_support_instrumentation",
     "around_block_filter_spinel",
