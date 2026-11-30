@@ -541,7 +541,7 @@ fn forwarding_refusal_is_reported_once_per_site_and_target() {
 
     for (source, expected) in [
         (
-            "class Other; def call(...); 1; end; end; class Probe; def run(fn, opts); fn.call(**opts); end; end",
+            "class Other; def initialize(...); 1; end; end; class Probe < StandardError; def initialize; opts = {}; super(**opts); end; end",
             "keyword splat into full argument forwarding",
         ),
         (
@@ -637,10 +637,24 @@ fn chained_keyword_splat_calls_report_one_refusal_per_site() {
         "end\n",
     );
 
-    for target in [BuildTarget::Ruby, BuildTarget::Spinel, BuildTarget::Go, BuildTarget::Rust] {
+    // On flattening targets, `x.foo(**h).bar(**h)` refuses both sites; on
+    // native-keyword targets (Ruby/Spinel), the same chained dedup check applies
+    // when the selectors have an unsafe in-app callee (unrepresented formals).
+    let unsafe_chain = concat!(
+        "class UnsafeFormals\n",
+        "  def foo((a, b)); self; end\n",
+        "  def bar((a, b)); :bar; end\n",
+        "end\n",
+    );
+    for (target, src) in [
+        (BuildTarget::Go, source.to_string()),
+        (BuildTarget::Rust, source.to_string()),
+        (BuildTarget::Ruby, format!("{source}{unsafe_chain}")),
+        (BuildTarget::Spinel, format!("{source}{unsafe_chain}")),
+    ] {
         let mut app = ingest_app_from_tree(HashMap::from([(
             PathBuf::from("app/lib/a_chain.rb"),
-            source.as_bytes().to_vec(),
+            src.as_bytes().to_vec(),
         )]))
         .expect("ingest");
         let lower = roundhouse::session::analyze_and_lower_for(&mut app, target);

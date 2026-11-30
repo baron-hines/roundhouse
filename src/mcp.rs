@@ -1211,6 +1211,7 @@ mod tests {
         }
         let server = Server { root: root.clone() };
         let spinel = text_of(&call(&server, "wont_lower", json!({ "target": "spinel" })));
+        let ruby = text_of(&call(&server, "wont_lower", json!({ "target": "ruby" })));
         let go = text_of(&call(&server, "wont_lower", json!({ "target": "go" })));
         let roda = text_of(&call(&server, "wont_lower", json!({ "target": "roda" })));
         let futamura = text_of(&call(&server, "wont_lower", json!({ "target": "futamura" })));
@@ -1220,7 +1221,23 @@ mod tests {
             futamura.contains("lowers cleanly"),
             "futamura skips post-analyze lowerings and must not emit keyword refusals: {futamura}"
         );
-        for (label, text) in [("spinel", &spinel), ("go", &go), ("roda", &roda)] {
+        for (label, text) in [("spinel", &spinel), ("ruby", &ruby)] {
+            assert!(
+                !text.contains("lowers cleanly"),
+                "{label} must still refuse super(**opts): {text}"
+            );
+            assert_eq!(
+                text.lines().filter(|l| l.contains("a_super.rb:10:5:") && l.contains("keyword splat into full argument forwarding")).count(),
+                1,
+                "{label} missing or duplicated super refusal at 10:5: {text}"
+            );
+            assert_eq!(
+                text.lines().filter(|l| l.contains("a_super.rb:16:5:")).count(),
+                0,
+                "{label} must admit fn.call(**opts) at 16:5: {text}"
+            );
+        }
+        for (label, text) in [("go", &go), ("roda", &roda)] {
             assert!(
                 !text.contains("lowers cleanly"),
                 "{label} must not report clean lowering: {text}"
@@ -1279,7 +1296,7 @@ mod tests {
             std::fs::write(file, body).unwrap();
         }
         let server = Server { root: root.clone() };
-        for target in ["ruby", "spinel", "go", "roda"] {
+        for target in ["go", "roda"] {
             let text = text_of(&call(&server, "wont_lower", json!({ "target": target })));
             let count = text
                 .lines()
@@ -1287,11 +1304,28 @@ mod tests {
                 .count();
             assert_eq!(count, 2, "{target} must keep both chained sites (distinct span.end): {text}");
         }
-        let futamura = text_of(&call(&server, "wont_lower", json!({ "target": "futamura" })));
+        for target in ["ruby", "spinel", "futamura"] {
+            let text = text_of(&call(&server, "wont_lower", json!({ "target": target })));
+            assert!(
+                text.contains("lowers cleanly"),
+                "{target} must not emit keyword refusals for native-safe chained calls: {text}"
+            );
+        }
+        // When the chained selectors also have an unsafe in-app callee, Ruby
+        // and Spinel keep both chained refusals separate as well.
+        std::fs::write(
+            root.join("app/lib/a_chain.rb"),
+            format!("{source}class UnsafeFormals\n  def foo((a, b)); self; end\n  def bar((a, b)); :bar; end\nend\n"),
+        )
+        .unwrap();
+        for target in ["ruby", "spinel"] {
+            let text = text_of(&call(&server, "wont_lower", json!({ "target": target })));
+            let count = text
+                .lines()
+                .filter(|l| l.contains("a_chain.rb:13:5:") && l.contains("keyword splat into full argument forwarding"))
+                .count();
+            assert_eq!(count, 2, "{target} must keep both unsafe chained sites: {text}");
+        }
         std::fs::remove_dir_all(&root).ok();
-        assert!(
-            futamura.contains("lowers cleanly"),
-            "futamura must not emit keyword refusals for chained calls: {futamura}"
-        );
     }
 }
