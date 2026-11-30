@@ -21201,6 +21201,8 @@ mod nil_operand;
 mod descendant_ivar;
 #[path = "emit_and_run/initializer_top_level_def.rs"]
 mod initializer_top_level_def;
+#[path = "emit_and_run/initializer_nested_class.rs"]
+mod initializer_nested_class;
 #[path = "emit_and_run/unknown_gem_namespace.rs"]
 mod unknown_gem_namespace;
 #[path = "emit_and_run/record_rebinding.rs"]

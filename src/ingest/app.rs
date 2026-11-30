@@ -251,7 +251,8 @@ pub(super) const FRAMEWORK_ROOTS: &[&str] = &[
 ];
 
 /// A module or class an initializer defines at the top level, kept
-/// when the app's own code names it and nothing else defines it.
+/// when the app's own code names it and nothing else defines it, and
+/// the classes nested in it (`SiteSettings::Hosts`) with it.
 ///
 /// Rails runs every initializer at boot, so a constant defined there
 /// is as live as one in `app/`. Lobsters' `telebugs.rb` is the shape:
@@ -417,12 +418,14 @@ fn keep_initializer_defined(
         .into_iter()
         .filter(|lc| {
             let name = lc.name.0.as_str();
-            !(name.contains("::")
-                || FRAMEWORK_ROOTS.contains(&name)
-                || CORE.contains(&name)
-                || app.library_classes.iter().any(|c| c.name == lc.name)
-                || app.models.iter().any(|m| m.name == lc.name)
-                || app.controllers.iter().any(|c| c.name == lc.name))
+            let root = name.split("::").next().unwrap_or(name);
+            // A nested name lives under its root: one under the framework, a core class or the app's own is a reopen.
+            let owned = |n: &str| {
+                app.library_classes.iter().any(|c| c.name.0.as_str() == n)
+                    || app.models.iter().any(|m| m.name.0.as_str() == n)
+                    || app.controllers.iter().any(|c| c.name.0.as_str() == n)
+            };
+            !(FRAMEWORK_ROOTS.contains(&root) || CORE.contains(&root) || owned(name) || (root != name && owned(root)))
         })
         .collect();
     // A kept definition's methods can call another the initializer
@@ -433,7 +436,10 @@ fn keep_initializer_defined(
         let mut grew = false;
         for (at, lc) in eligible.iter().enumerate() {
             let name = lc.name.0.as_str();
-            if kept[at] || !(referenced(name) || read_by_kept.contains(name)) {
+            // A nested class loads with its root namespace's initializer, so it is live when the root is.
+            let live = |n: &str| referenced(n) || read_by_kept.contains(n);
+            let root = name.split("::").next().unwrap_or(name);
+            if kept[at] || !(live(name) || (root != name && live(root))) {
                 continue;
             }
             kept[at] = true;
