@@ -1368,7 +1368,44 @@ fn every_runtime_method_body_concretely_typed() {
     // decides over the loaded records, one block-result site each, as
     // filter_map's (+5 in active_record/relation.rb); every other file is
     // unchanged. Main had no headroom left, so the ceiling is the measure.
-    const CEILING: usize = 1003;
+    // MEASURED 1004 on routed connection handles (main 105a34827: 1003):
+    // `ActiveRecord::Base.with_connection` answers what its block gives
+    // (+1 in active_record/connection.rb), as `transaction` does. The
+    // handle, `lease_connection` and the Db slot calls are typed and add
+    // none; every other file is unchanged. The ceiling is the measure.
+    // MEASURED 1006 on a held `with_connection` (1004): its block runs
+    // inside the handle's slot and binds its value before the slot is
+    // left, so the Spinel binary keeps it, as `Model.unscoped { }` does.
+    // `result = yield handle` and the `begin ... ensure` holding it are
+    // the block's untyped value (+2 in active_record/connection.rb);
+    // `_hold_slot`, `_release_slot` and the handle are typed and add none.
+    // MEASURED 1006 on merging main 3362ae95e (main: 1003): the same three
+    // sites in active_record/connection.rb; every other file equals main's.
+    // MEASURED 1006 after separating handle holds from model routing:
+    // `Db.hold_slot` remains typed; no additional gradual sites.
+    // Raise to 1008, preserving the two-site headroom.
+    // MEASURED 1010 on PostgreSQL uuid casts (base 7d9513597: 1006):
+    // Relation#uuid_list_predicate reads the elements of a hash
+    // condition's untyped Array, as integer_list_predicate does (+4 in
+    // active_record/relation.rb). UuidCast.cast_text and
+    // uuid_value_predicate take a typed scalar and add none; every other
+    // file is unchanged. The ceiling is the measure.
+    // MEASURED 1012 on merging main 81b6491fc (main's ceiling 1008, its
+    // headroom used) with the uuid casts' +4, which add up; the unsaved
+    // record's `IS NULL` arm adds none here.
+    // MEASURED 1013 on responders' renderer constants (1012):
+    // `ActionController::MissingRenderer#initialize`'s `super` reaches
+    // LoadError's, which no runtime signature declares (+1 in
+    // action_controller/parameter_missing.rb); `Renderers::RENDERERS` adds
+    // none. The ceiling is the measure.
+    // MEASURED 1014 on ActiveStorage::Current.set (1013): `set` answers what
+    // its block gives (+1 in active_storage.rb), as `transaction` does; the
+    // thread-held url_options are read through `.to_s` and add none.
+    // The ceiling is the measure.
+    // MEASURED 1015 on the webauthn façade (1014): `WebAuthn.configure`'s
+    // yield is its block's value (+1 in webauthn_facade.rb), as `set` and
+    // `transaction` are; the method itself answers nil and adds none.
+    const CEILING: usize = 1015;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"

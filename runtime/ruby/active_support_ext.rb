@@ -46,6 +46,9 @@ require_relative "active_support_number_helper"
 require_relative "json_builder"
 
 module ActiveSupport
+  class DelegationError < ::NoMethodError
+  end
+
   # `ActiveSupport::JSON` — Rails' JSON coder over the json library.
   #
   # `encode` is `value.as_json.to_json` with Rails' default HTML-entity
@@ -600,20 +603,64 @@ module ActiveSupport
   end
 
   # Rails' PBKDF2 key derivation (`ActiveSupport::KeyGenerator`): `secret` stretched with each salt it is asked for,
-  # 2**16 iterations by default, by the SHA256 digest a `load_defaults 7.0` app sets as its `hash_digest_class`.
-  # Not SHA1, an older app's: the digest primitives this runtime carries derive by SHA256 only.
+  # 2**16 iterations by default, by the SHA256 digest a `load_defaults 7.0` app sets as its `hash_digest_class`,
+  # or by SHA1, the digest an app rotating its pre-7.0 cookies derives their old keys with.
   class KeyGenerator
     def initialize(secret, options = {})
-      digest = options[:hash_digest_class]
+      digest = options[:hash_digest_class].to_s
+      @sha1 = digest.end_with?("SHA1")
       # Not a SHA256 key under another digest's name: it would never match the keys that digest derived.
-      raise ArgumentError, "hash_digest_class #{digest} is not supported; keys derive by SHA256" unless digest.nil? || digest.to_s.end_with?("SHA256")
+      raise ArgumentError, "hash_digest_class #{digest} is not supported; keys derive by SHA256 or SHA1" unless digest == "" || @sha1 || digest.end_with?("SHA256")
       @secret = secret
       iterations = options[:iterations]
       @iterations = iterations.nil? ? 65536 : iterations.to_i
     end
 
     def generate_key(salt, key_size = 64)
+      return MessageDigest.pbkdf2_sha1(@secret, salt, @iterations, key_size) if @sha1
       MessageDigest.pbkdf2_sha256(@secret, salt, @iterations, key_size)
+    end
+  end
+
+  # Only the key length of the cookie jar's ciphers: the encryption itself is `ActionController::MessageEncryptor`.
+  # Rails' class, as a tree loading the real ActiveSupport reopens it; the analysis answers no `new` on it (`registry::stdlib`).
+  class MessageEncryptor
+    def self.key_len(cipher = "aes-256-gcm")
+      raise ArgumentError, "unsupported cipher #{cipher}" unless cipher == "aes-256-gcm" || cipher == "aes-256-cbc"
+      32
+    end
+  end
+
+  module Messages
+    # `config.action_dispatch.cookies_rotations`: the old secrets the signed and encrypted cookie jars also accept.
+    # One shared instance, as the app's config has one: this runtime's `Rails.application.config` is built per call.
+    class RotationConfiguration
+      def self.shared
+        @shared ||= RotationConfiguration.new
+      end
+
+      def initialize
+        @signed = []
+        @encrypted = []
+      end
+
+      def signed
+        @signed
+      end
+
+      def encrypted
+        @encrypted
+      end
+
+      # One secret per rotation: a signed verifier takes no second, and the AES-256-GCM jar ignores a sign secret.
+      def rotate(kind, secret)
+        if kind == :signed
+          @signed << secret
+        elsif kind == :encrypted
+          @encrypted << secret
+        end
+        nil
+      end
     end
   end
 
@@ -1797,6 +1844,93 @@ module ActiveSupport
       i = i + 1
     end
     sign + out + rest
+  end
+
+  # bigdecimal/util's `String#to_d` (`BigDecimal.interpret_loosely`): leading whitespace skipped, a sign, then the
+  # longest decimal it can read (`_` only between digits, an exponent only with digits); none reads as a signed zero.
+  def self.loose_decimal_text(raw)
+    # Not by character: the grammar is single-byte ASCII, and a byte string indexes in constant time.
+    text = raw.b
+    i = 0
+    n = text.length
+    i = i + 1 while i < n && " \t\n\v\f\r".include?(text[i].to_s)
+    sign = ""
+    signed = false
+    if i < n && (text[i] == "+" || text[i] == "-")
+      sign = text[i] == "-" ? "-" : ""
+      signed = true
+      i = i + 1
+    end
+    # A special value only as the whole rest (trailing whitespace allowed): `"Infinityjunk"` reads as a zero.
+    rest = text[i, n].to_s.rstrip
+    return sign + "Infinity" if rest == "Infinity"
+    # Not a signed one: bigdecimal reads `NaN` before any sign, so `+NaN` is a zero.
+    return "NaN" if !signed && rest == "NaN"
+    int_part = loose_digits(text, i)
+    i = loose_digits_end(text, i)
+    frac_part = ""
+    if i < n && text[i] == "."
+      frac_part = loose_digits(text, i + 1)
+      i = loose_digits_end(text, i + 1)
+    end
+    return sign + "0" if int_part.empty? && frac_part.empty?
+    exponent = ""
+    if i < n && (text[i] == "e" || text[i] == "E" || text[i] == "d" || text[i] == "D")
+      j = i + 1
+      exp_sign = ""
+      if j < n && (text[j] == "+" || text[j] == "-")
+        exp_sign = text[j].to_s
+        j = j + 1
+      end
+      exp_digits = loose_digits(text, j)
+      exponent = "e" + exp_sign + exp_digits unless exp_digits.empty?
+    end
+    sign + (int_part.empty? ? "0" : int_part) + (frac_part.empty? ? "" : "." + frac_part) + exponent
+  end
+
+  # The digits from `at` on, an `_` kept out between two of them.
+  def self.loose_digits(text, at)
+    out = +""
+    j = at
+    n = text.length
+    while j < n
+      c = text[j].to_s
+      if c >= "0" && c <= "9"
+        out << c
+      elsif !(c == "_" && !out.empty? && j + 1 < n && text[j + 1].to_s >= "0" && text[j + 1].to_s <= "9")
+        break
+      end
+      j = j + 1
+    end
+    out
+  end
+
+  def self.loose_digits_end(text, at)
+    j = at
+    n = text.length
+    seen = false
+    while j < n
+      c = text[j].to_s
+      if c >= "0" && c <= "9"
+        seen = true
+      elsif !(c == "_" && seen && j + 1 < n && text[j + 1].to_s >= "0" && text[j + 1].to_s <= "9")
+        break
+      end
+      j = j + 1
+    end
+    j
+  end
+
+  # `to_d` on what a String's or nil's position holds (a request param, a nullable column): nil is zero, as
+  # bigdecimal/util's `NilClass#to_d`, and a shape with no `to_d` raises.
+  # A value the analysis could not type takes the Numeric reopens' `to_d` too.
+  def self.loose_to_d(value)
+    return BigDecimal("0") if value.nil?
+    return value if value.is_a?(BigDecimal)
+    return BigDecimal(value) if value.is_a?(Integer)
+    return BigDecimal(float_decimal_text(value)) if value.is_a?(Float)
+    raise NoMethodError, "undefined method 'to_d' for a value that is neither a String nor a number" unless value.is_a?(String)
+    BigDecimal(loose_decimal_text(value))
   end
 
   # Not `f.to_s` as it is: `Float#to_d` keeps the shortest digits but cuts them at 16 without rounding (bigdecimal's BIGDECIMAL_DOUBLE_FIGURES).

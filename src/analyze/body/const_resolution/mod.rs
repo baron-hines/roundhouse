@@ -58,6 +58,14 @@ class Enumerator < Object\nend\n";
 /// `core_rbs()` emits the RBS; `core_value_type` answers the type.
 const CORE_VALUE_CONSTS: &[(&str, &str, fn() -> Ty)] = &[
     ("Float", "INFINITY", || Ty::Float),
+    // `2 * Math::PI * radius` (maybe's progress circle).
+    ("Math", "PI", || Ty::Float),
+    ("Math", "E", || Ty::Float),
+    // `Date::ABBR_MONTHNAMES.compact` (maybe's budget picker): index 0 is nil, as Ruby's are.
+    ("Date", "MONTHNAMES", || Ty::Array { elem: std::sync::Arc::new(Ty::Union { variants: vec![Ty::Str, Ty::Nil].into() }) }),
+    ("Date", "ABBR_MONTHNAMES", || Ty::Array { elem: std::sync::Arc::new(Ty::Union { variants: vec![Ty::Str, Ty::Nil].into() }) }),
+    ("Date", "DAYNAMES", || Ty::Array { elem: std::sync::Arc::new(Ty::Str) }),
+    ("Date", "ABBR_DAYNAMES", || Ty::Array { elem: std::sync::Arc::new(Ty::Str) }),
     ("Float", "NAN", || Ty::Float),
     ("Float", "EPSILON", || Ty::Float),
     ("Float", "MAX", || Ty::Float),
@@ -113,6 +121,21 @@ const CORE_VALUE_CONSTS: &[(&str, &str, fn() -> Ty)] = &[
     // `packages/openssl` (same values) on spinel.
     ("OpenSSL::SSL", "VERIFY_NONE", || Ty::Int),
     ("OpenSSL::SSL", "VERIFY_PEER", || Ty::Int),
+    // `sock.setsockopt(Socket::IPPROTO_TCP, Socket::TCP_NODELAY, 1)` — a network client's connection options.
+    // The values both CRuby and spinel answer on every platform the trees build on (not SOL_TCP or
+    // TCP_KEEPIDLE, which one of them lacks on macOS).
+    ("Socket", "IPPROTO_TCP", || Ty::Int),
+    ("Socket", "IPPROTO_IPV6", || Ty::Int),
+    ("Socket", "SOL_SOCKET", || Ty::Int),
+    ("Socket", "SO_KEEPALIVE", || Ty::Int),
+    ("Socket", "SO_REUSEADDR", || Ty::Int),
+    ("Socket", "TCP_NODELAY", || Ty::Int),
+    ("Socket", "TCP_KEEPINTVL", || Ty::Int),
+    ("Socket", "TCP_KEEPCNT", || Ty::Int),
+    ("Socket", "AF_INET", || Ty::Int),
+    ("Socket", "AF_INET6", || Ty::Int),
+    ("Socket", "AF_UNSPEC", || Ty::Int),
+    ("Socket", "SOCK_STREAM", || Ty::Int),
     ("Zlib", "BEST_COMPRESSION", || Ty::Int),
     ("Zlib", "MAX_WBITS", || Ty::Int),
     ("Zlib", "FINISH", || Ty::Int),
@@ -152,7 +175,7 @@ const CORE_TOP_CONSTS: &[&str] = &["STDIN", "STDOUT", "STDERR"];
 
 /// `if RUBY_VERSION >= "2.7.1"` (aasm, hashie): the running Ruby's own
 /// version, which a compile-time answer would freeze to the wrong one.
-const CORE_TOP_STR_CONSTS: &[&str] = &["RUBY_VERSION", "RUBY_PLATFORM"];
+const CORE_TOP_STR_CONSTS: &[&str] = &["RUBY_VERSION", "RUBY_PLATFORM", "RUBY_ENGINE"];
 
 fn io_ty() -> Ty {
     Ty::Class { id: ClassId(Symbol::from("IO")), args: vec![].into() }
@@ -165,6 +188,7 @@ const CORE_VALUE_CLASSES: &[(&str, &str)] = &[
     ("File", "IO"),
     ("Encoding", "Object"),
     ("OpenSSL::SSL", "Object"),
+    ("Socket", "IO"),
     ("Regexp", "Object"),
     ("Date", "Object"),
 ];
@@ -180,6 +204,8 @@ fn rbs_type_name(ty: &Ty) -> &'static str {
         Ty::Str => "String",
         Ty::Class { id, .. } if id.0.as_str() == "Encoding" => "Encoding",
         Ty::Hash { key, value } if matches!((&**key, &**value), (Ty::Str, Ty::Str)) => "Hash[String, String]",
+        Ty::Array { elem } if matches!(&**elem, Ty::Str) => "Array[String]",
+        Ty::Array { elem } if matches!(&**elem, Ty::Union { variants } if variants.len() == 2 && variants.contains(&Ty::Str) && variants.contains(&Ty::Nil)) => "Array[String?]",
         _ => "untyped",
     }
 }
@@ -188,6 +214,22 @@ fn core_rbs() -> &'static str {
     static RBS: OnceLock<String> = OnceLock::new();
     RBS.get_or_init(|| {
         let mut out = String::from(CORE_RBS_BASE);
+        // (the namespace too: a `class OpenSSL::SSL` alone leaves `OpenSSL` undeclared, and a read of
+        // `OpenSSL::SSL::VERIFY_NONE` from inside a nested module found no `OpenSSL` to start the path from)
+        let mut declared: Vec<&str> = Vec::new();
+        for (class, _) in CORE_VALUE_CLASSES {
+            let mut at = 0;
+            while let Some(i) = class[at..].find("::") {
+                let outer = &class[..at + i];
+                if !declared.contains(&outer) && !CORE_VALUE_CLASSES.iter().any(|(c, _)| *c == outer) {
+                    declared.push(outer);
+                    out.push_str("module ");
+                    out.push_str(outer);
+                    out.push_str("\nend\n");
+                }
+                at += i + 2;
+            }
+        }
         for (class, parent) in CORE_VALUE_CLASSES {
             out.push_str("class ");
             out.push_str(class);
@@ -270,6 +312,19 @@ pub(crate) fn is_core_value_constant(name: &str) -> bool {
     core_value_type(name).is_some()
 }
 
+/// The type of a value constant `core_rbs()` declares (`Math::PI`), for a reference no source document answers.
+pub(crate) fn core_value_constant_type(name: &str) -> Option<Ty> {
+    core_value_type(name)
+}
+
+/// The constants a platform may lack, read where a load-time branch has tested for them
+/// (`ingest::platform_guards`); not core values, since a read anywhere else may raise NameError.
+const PLATFORM_CONSTANTS: &[&str] = &["Socket::SOL_TCP", "Socket::TCP_KEEPIDLE", "Socket::TCP_KEEPALIVE"];
+
+pub(crate) fn platform_constant_type(name: &str) -> Option<Ty> {
+    PLATFORM_CONSTANTS.contains(&name.trim_start_matches("::")).then_some(Ty::Int)
+}
+
 /// The value contract contributed by a constant declared in `core_rbs()`.
 fn core_value_type(name: &str) -> Option<Ty> {
     if name.trim_start_matches("Object::") == "ENV" {
@@ -281,6 +336,7 @@ fn core_value_type(name: &str) -> Option<Ty> {
     if CORE_TOP_STR_CONSTS.contains(&name.trim_start_matches("Object::")) {
         return Some(Ty::Str);
     }
+    let name = name.trim_start_matches("Object::");
     CORE_VALUE_CONSTS.iter().find_map(|(owner, field, ty)| {
         let need = owner.len() + 2 + field.len();
         (name.len() == need
@@ -824,7 +880,7 @@ impl ConstResolver {
 
     /// A declaration header is not a constant reference. Its body still runs
     /// on the resolved namespace, including qualified reopenings and aliases.
-    pub(in crate::analyze) fn namespace_body(&self, span: Span) -> Option<&ClassId> {
+    pub(crate) fn namespace_body(&self, span: Span) -> Option<&ClassId> {
         self.file(span.file)?.namespace_bodies.get(&span.end)
     }
 
@@ -1394,6 +1450,43 @@ fn answer_file(
                     slot.insert(target);
                 }
             }
+        }
+    }
+    // `extend Plugs::Basic` in a file-level block (`Version.class_eval do … end`): the index records a mixin only in
+    // a namespace's body, so it keeps the path's `Plugs` and drops `Basic`. A name after a resolved namespace is that
+    // namespace's own, as `Plugs::Basic` is anywhere; only a class or module there is taken.
+    let namespaces: Vec<(u32, Arc<ClassId>)> = answers.references.iter()
+        .filter_map(|(key, answer)| match answer {
+            Some(ResolvedConstant::Namespace { class, .. }) => Some((*key, Arc::clone(class))),
+            _ => None,
+        })
+        .collect();
+    let ident_len = |at: usize| source.text.get(at..).map_or(0, |rest| rest.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'_').count());
+    for (start, class) in namespaces {
+        let mut owner = class.0.to_string();
+        let mut end = start as usize + ident_len(start as usize);
+        while source.text.get(end..end + 2) == Some("::") {
+            let at = end + 2;
+            let len = ident_len(at);
+            let Some(name) = source.text.get(at..at + len).filter(|n| n.starts_with(|c: char| c.is_ascii_uppercase())) else { break };
+            let Ok(key) = u32::try_from(at) else { break };
+            if answers.references.contains_key(&key) {
+                break;
+            }
+            let full = format!("{owner}::{name}");
+            let Some(declaration) = graph.declarations().get(&DeclarationId::from(full.as_str())) else { break };
+            if declaration.as_namespace().is_none() || is_assigned_value(graph, declaration) {
+                break;
+            }
+            if declaration.kind() == "Class" {
+                answers.class_references.insert(key);
+            }
+            answers.references.insert(key, Some(ResolvedConstant::Namespace {
+                class: Arc::new(ClassId(Symbol::from(hoisted_name(declaration.name()).as_ref()))),
+                runtime: is_runtime_declaration(graph, declaration),
+            }));
+            owner = full;
+            end = at + len;
         }
     }
     for definition_id in document.definitions() {

@@ -258,6 +258,13 @@ pub fn emit_expr(e: &Expr) -> String {
             }
         }
     }
+    if let ExprNode::Send { recv: None, method, args, block: None, .. } = &*e.node
+        && args.is_empty()
+        && e.decisions & crate::expr::WRITTEN_EMPTY_PARENS != 0
+        && method.as_str().chars().next().is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+    {
+        return format!("{method}()");
+    }
     emit_node(&e.node)
 }
 
@@ -1154,8 +1161,10 @@ pub(super) fn emit_arg(e: &Expr) -> String {
     // the parens keep them one value.
     let binding = matches!(&*e.node, ExprNode::Let { .. });
     // A `raise` takes every argument after it as its own: `raise raise E.new(m), "x"` raises E with "x".
-    let raise = matches!(&*e.node, ExprNode::Raise { .. });
-    if renders_as_trailing_modifier(e) || renders_as_command_with_block(e) || is_multi_seq(e) || multi_assign || binding || raise {
+    // Not only a `raise`: any command (`puts "x"`, `raise "x"` read as a send) does not parse as a hash value, an
+    // array element or one of several arguments (`{ title: raise "boom" }`).
+    let open_ended = renders_open_ended(e);
+    if renders_as_trailing_modifier(e) || renders_as_command_with_block(e) || is_multi_seq(e) || multi_assign || binding || open_ended {
         format!("({})", emit_expr(e))
     } else {
         emit_expr(e)
@@ -1569,7 +1578,9 @@ pub(super) fn emit_send_base(
             // operand needs parens too.
             // A trailing-modifier operand (`(x rescue nil) == true`) would
             // swallow the operator.
+            // Nor an open-ended one (`raise E.new(m) =~ /x/` raises the comparison): it takes the operator in.
             let lhs = if renders_as_trailing_modifier(r)
+                || renders_open_ended(r)
                 || binop_of(r).is_some_and(|o| {
                     binop_prec(o) < prec || (prec == 30 && binop_prec(o) == 30)
                 })
@@ -1578,7 +1589,7 @@ pub(super) fn emit_send_base(
             } else {
                 emit_expr(r)
             };
-            let rhs = if binop_of(&args[0]).is_some_and(|o| binop_prec(o) <= prec) {
+            let rhs = if binop_of(&args[0]).is_some_and(|o| binop_prec(o) <= prec) || renders_open_ended(&args[0]) {
                 format!("({})", args_s[0])
             } else {
                 args_s[0].clone()
@@ -2549,6 +2560,25 @@ mod tests {
         // as the same command.
         let raise = Expr::new(Span::default(), ExprNode::Raise { value: lit_str("missing") });
         assert_eq!(emit_expr(&or_sym(send(None, "found", vec![]), raise)), "found || (raise \"missing\")");
+    }
+
+    #[test]
+    fn synthesized_raise_operand_of_a_binary_operator_is_parenthesized() {
+        // An absent constant read as `Raise` in `RUBY_ENGINE =~ /rbx/` (method_source): bare, `raise` takes `=~` in.
+        let raise = Expr::new(Span::default(), ExprNode::Raise { value: lit_str("missing") });
+        assert_eq!(emit_expr(&send(Some(raise), "=~", vec![lit_str("rbx")])), "(raise \"missing\") =~ \"rbx\"");
+    }
+
+    #[test]
+    fn a_command_as_a_hash_value_or_one_of_several_arguments_is_parenthesized() {
+        // `{ title: raise "boom" }` and `foo(1, puts "x")` do not parse: a paren-less call with arguments runs to the end.
+        let mut command = send(None, "raise", vec![lit_str("boom")]);
+        if let ExprNode::Send { parenthesized, .. } = &mut *command.node {
+            *parenthesized = false;
+        }
+        let hash = Expr::new(Span::default(), ExprNode::Hash { entries: vec![(lit_sym("title"), command.clone())], kwargs: false });
+        assert_eq!(emit_expr(&hash), "{ title: (raise \"boom\") }");
+        assert_eq!(emit_expr(&send(None, "foo", vec![lit_str("a"), command])), "foo(\"a\", (raise \"boom\"))");
     }
 
     #[test]
