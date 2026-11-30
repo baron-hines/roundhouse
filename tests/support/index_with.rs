@@ -30,6 +30,16 @@ pub fn overlay() -> super::emit_and_run::Overlay {
     end
   end
 
+  def self.skipped_without_a_parameter
+    seen = 0
+    %w[a b c].index_with do
+      seen += 1
+      next if seen == 1
+      next :two if seen == 2
+      :three
+    end
+  end
+
   def self.counts
     %w[x yy].index_with { |n| n.length * 10 }
   end
@@ -92,6 +102,7 @@ raise "value form: #{Article::UNSET.inspect}" unless Article::UNSET == { "draft"
 raise "symbol block: #{Article::SIZES.inspect}" unless Article::SIZES == { "a" => 1, "bb" => 2 }
 raise "block: #{Article.counts.inspect}" unless Article.counts == { "x" => 10, "yy" => 20 }
 raise "next in the block: #{Article.skipped.inspect}" unless Article.skipped == { 1 => nil, 2 => :two, 3 => :three }
+raise "next in a block without a parameter: #{Article.skipped_without_a_parameter.inspect}" unless Article.skipped_without_a_parameter == { "a" => nil, "b" => :two, "c" => :three }
 raise "value: #{Article.zeroes.inspect}" unless Article.zeroes == { "p" => 0 }
 raise "empty: #{Article.empty_zeroes.inspect}" unless Article.empty_zeroes == {}
 raise "block without a parameter: #{Article.unset_rules.inspect}" unless Article.unset_rules.to_a == [["identity", nil], ["clean", nil]]

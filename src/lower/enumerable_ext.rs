@@ -1002,40 +1002,49 @@ mod tests {
         }
     }
 
-    #[test]
-    fn index_with_block_next_yields_the_pair() {
-        let next = |value: Option<Expr>| Expr::new(Span::synthetic(), ExprNode::Next { value });
-        let nested = Expr::new(Span::synthetic(), ExprNode::Lambda {
-            params: Vec::new(), rest_param: None, extra_params: Vec::new(), block_param: None,
-            body: next(Some(int(3))), block_style: Default::default(),
-        });
-        let body = Expr::new(Span::synthetic(), ExprNode::Seq {
-            exprs: vec![next(Some(int(1))), next(None), nested],
-        });
+    /// `list.index_with { |params| body }` after lowering: the `to_h` block's parameters and body.
+    fn lowered_block(params: &[&str], body: Expr) -> (Vec<Symbol>, Expr) {
         let block = Expr::new(Span::synthetic(), ExprNode::Lambda {
-            params: vec![Symbol::from("n")], rest_param: None, extra_params: Vec::new(), block_param: None,
-            body, block_style: Default::default(),
+            params: params.iter().map(|p| Symbol::from(*p)).collect(), rest_param: None, extra_params: Vec::new(),
+            block_param: None, body, block_style: Default::default(),
         });
         let mut e = index_with_on(strs(), int(0));
         let ExprNode::Send { args, block: slot, .. } = &mut *e.node else { panic!("send") };
         args.clear();
         *slot = Some(block);
         assert!(rewrite_node(&mut e));
+        assert_eq!(method_of(&e), "to_h");
         let ExprNode::Send { block: Some(b), .. } = &*e.node else { panic!("to_h") };
-        let ExprNode::Lambda { body, .. } = &*b.node else { panic!("lambda") };
-        let ExprNode::Array { elements, .. } = &*body.node else { panic!("pair") };
-        let ExprNode::Seq { exprs } = &*elements[1].node else { panic!("seq") };
-        let paired = |e: &Expr| {
-            let ExprNode::Next { value: Some(v) } = &*e.node else { panic!("next") };
-            let ExprNode::Array { elements, .. } = &*v.node else { panic!("pair") };
-            assert!(matches!(&*elements[0].node, ExprNode::Var { name, .. } if name.as_str() == "n"));
-            elements[1].node.clone()
-        };
-        assert!(matches!(*paired(&exprs[0]), ExprNode::Lit { value: crate::expr::Literal::Int { value: 1 } }));
-        assert!(matches!(*paired(&exprs[1]), ExprNode::Lit { value: crate::expr::Literal::Nil }));
-        let ExprNode::Lambda { body: inner, .. } = &*exprs[2].node else { panic!("nested lambda") };
-        let ExprNode::Next { value: Some(v) } = &*inner.node else { panic!("nested next") };
-        assert!(matches!(&*v.node, ExprNode::Lit { value: crate::expr::Literal::Int { value: 3 } }));
+        let ExprNode::Lambda { params, body, .. } = &*b.node else { panic!("lambda") };
+        (params.clone(), body.clone())
+    }
+
+    #[test]
+    fn index_with_block_next_yields_the_pair() {
+        let next = |value: Option<Expr>| Expr::new(Span::synthetic(), ExprNode::Next { value });
+        for (params, key) in [(&["n"][..], "n"), (&[][..], "__index_with_key")] {
+            let nested = Expr::new(Span::synthetic(), ExprNode::Lambda {
+                params: Vec::new(), rest_param: None, extra_params: Vec::new(), block_param: None,
+                body: next(Some(int(3))), block_style: Default::default(),
+            });
+            let body = Expr::new(Span::synthetic(), ExprNode::Seq {
+                exprs: vec![next(Some(int(1))), next(None), nested],
+            });
+            let (_, body) = lowered_block(params, body);
+            let ExprNode::Array { elements, .. } = &*body.node else { panic!("pair") };
+            let ExprNode::Seq { exprs } = &*elements[1].node else { panic!("seq") };
+            let paired = |e: &Expr| {
+                let ExprNode::Next { value: Some(v) } = &*e.node else { panic!("next") };
+                let ExprNode::Array { elements, .. } = &*v.node else { panic!("pair") };
+                assert!(matches!(&*elements[0].node, ExprNode::Var { name, .. } if name.as_str() == key));
+                elements[1].node.clone()
+            };
+            assert!(matches!(*paired(&exprs[0]), ExprNode::Lit { value: crate::expr::Literal::Int { value: 1 } }));
+            assert!(matches!(*paired(&exprs[1]), ExprNode::Lit { value: crate::expr::Literal::Nil }));
+            let ExprNode::Lambda { body: inner, .. } = &*exprs[2].node else { panic!("nested lambda") };
+            let ExprNode::Next { value: Some(v) } = &*inner.node else { panic!("nested next") };
+            assert!(matches!(&*v.node, ExprNode::Lit { value: crate::expr::Literal::Int { value: 3 } }));
+        }
     }
 
     #[test]
