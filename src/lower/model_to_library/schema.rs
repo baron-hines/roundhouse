@@ -2749,6 +2749,7 @@ pub(crate) fn is_pending_change_spelling(name: &str) -> bool {
         || name.ends_with("_was")
         || (name.starts_with("clear_") && name.ends_with("_change"))
         || (name.starts_with("restore_") && name.ends_with('!'))
+        || name.ends_with("_will_change!")
 }
 
 fn pending_change_methods(col: &Column) -> Vec<(Symbol, &'static str, Ty)> {
@@ -2762,6 +2763,9 @@ fn pending_change_methods(col: &Column) -> Vec<(Symbol, &'static str, Ty)> {
         // the original value back.
         (Symbol::from(format!("clear_{n}_change")), "clear_attribute_change", Ty::Untyped),
         (Symbol::from(format!("restore_{n}!")), "restore_attribute!", Ty::Untyped),
+        // `<col>_will_change!`: marks the column pending, so the next
+        // save writes it even when its value is unchanged.
+        (Symbol::from(format!("{n}_will_change!")), "attribute_will_change!", Ty::Untyped),
     ]
 }
 
@@ -2831,7 +2835,8 @@ fn demanded_names(models: &[Model]) -> std::rc::Rc<crate::det::HashSet<Symbol>> 
 /// the models — the demand set for the pending-change synthesis. The
 /// callers in practice are the models' own validations and callbacks
 /// (lobsters' User `username_changed?`, campfire's Room `type_was`),
-/// sometimes on another model's record. A controller or view calling
+/// sometimes on another model's record. A library class's sends reach
+/// it through `mixin_sends`. A controller or view calling
 /// `<col>_changed?` is not seen; that is a runtime NoMethodError, the
 /// state every such call was in before this synthesis existed.
 fn model_body_names(models: &[Model]) -> crate::det::HashSet<Symbol> {

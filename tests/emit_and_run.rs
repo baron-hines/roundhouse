@@ -163,6 +163,10 @@ mod discard;
 mod callback_abort;
 #[path = "emit_and_run/dirty_clear_restore.rs"]
 mod dirty_clear_restore;
+#[path = "support/dirty_will_change.rs"]
+mod dirty_will_change_contract;
+#[path = "emit_and_run/dirty_will_change.rs"]
+mod dirty_will_change;
 #[path = "emit_and_run/partial_writes.rs"]
 mod partial_writes;
 #[path = "emit_and_run/will_save_change_to_attribute.rs"]
