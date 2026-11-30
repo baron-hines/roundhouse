@@ -1877,6 +1877,12 @@ fn ground_merged(v: Expr, ctx: &ViewCtx) -> Expr {
 /// `{ size: 40 }.merge(q.present? ? {} : { autofocus: "autofocus" })` (lobsters' search field) as one entry per key:
 /// a key the merged Hash sets on one branch only is that branch's value or the base's (nil when neither has it, which
 /// drops the attribute as Rails drops a nil option).
+/// The options a field reads as more than an attribute, which a conditional merge may not set.
+const CONDITIONAL_UNSAFE_KEYS: &[&str] = &[
+    "name", "id", "value", "type", "size", "maxlength", "index", "namespace", "multiple", "include_blank", "prompt",
+    "include_hidden", "checked", "data", "aria", "class", "skip_default_ids", "allow_method_names_outside_object",
+];
+
 fn merged_opts(e: &Expr) -> Option<Vec<(Expr, Expr)>> {
     let ExprNode::Send { recv: Some(base), method, args, block: None, .. } = &*e.node else { return None };
     if method.as_str() != "merge" || args.len() != 1 {
@@ -1915,6 +1921,11 @@ fn merged_opts(e: &Expr) -> Option<Vec<(Expr, Expr)>> {
         if !keys.contains(k) {
             keys.push(k.clone());
         }
+    }
+    // Not a key the field reads as more than an attribute (a `name:` override, `size:` → cols/rows): absent and nil
+    // differ there, and a branch value cannot say which.
+    if keys.iter().any(|k| CONDITIONAL_UNSAFE_KEYS.contains(&k.as_str())) {
+        return None;
     }
     for key in keys {
         let base_value = entries.iter().find(|(k, _)| sym(k).as_ref() == Some(&key)).map(|(_, v)| v.clone());
