@@ -22617,6 +22617,10 @@ mod view_statement_helper_call;
 mod helper_view_context;
 #[path = "emit_and_run/view_keyword_splat.rs"]
 mod view_keyword_splat;
+#[path = "support/keyword_splat_beside_keywords.rs"]
+mod keyword_splat_beside_keywords_contract;
+#[path = "emit_and_run/keyword_splat_beside_keywords.rs"]
+mod keyword_splat_beside_keywords;
 #[path = "emit_and_run/link_to_app_helper_path.rs"]
 mod link_to_app_helper_path;
 #[path = "emit_and_run/partial_object_as.rs"]
