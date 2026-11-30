@@ -55,6 +55,21 @@ pub fn overlay() -> super::emit_and_run::Overlay {
     end
   end
 
+  def self.ends_with_next
+    [1, 2, 3].index_with do |n|
+      next :one if n == 1
+      if n == 2 then next :two else next :three end
+    end
+  end
+
+  def self.reassigned_then_next
+    [1].index_with { |n| n = 2; next :value }
+  end
+
+  def self.ends_with_a_next_in_a_next
+    [1, 2].index_with { |n| next(begin; next :inner if n == 1; :outer; end) }
+  end
+
   def self.counts
     %w[x yy].index_with { |n| n.length * 10 }
   end
@@ -120,6 +135,9 @@ raise "next in the block: #{Article.skipped.inspect}" unless Article.skipped == 
 raise "next in a block without a parameter: #{Article.skipped_without_a_parameter.inspect}" unless Article.skipped_without_a_parameter == { "a" => nil, "b" => :two, "c" => :three }
 raise "a block that assigns its parameter: #{Article.reassigned_parameter.inspect}" unless Article.reassigned_parameter == { 1 => :small, 2 => :big }
 raise "next inside the value of a next: #{Article.next_in_a_next.inspect}" unless Article.next_in_a_next == { 1 => :inner, 2 => :outer }
+raise "a block that ends with next: #{Article.ends_with_next.inspect}" unless Article.ends_with_next == { 1 => :one, 2 => :two, 3 => :three }
+raise "an assigned parameter, then next: #{Article.reassigned_then_next.inspect}" unless Article.reassigned_then_next == { 1 => :value }
+raise "a block that ends with a next in a next: #{Article.ends_with_a_next_in_a_next.inspect}" unless Article.ends_with_a_next_in_a_next == { 1 => :inner, 2 => :outer }
 raise "value: #{Article.zeroes.inspect}" unless Article.zeroes == { "p" => 0 }
 raise "empty: #{Article.empty_zeroes.inspect}" unless Article.empty_zeroes == {}
 raise "block without a parameter: #{Article.unset_rules.inspect}" unless Article.unset_rules.to_a == [["identity", nil], ["clean", nil]]

@@ -350,6 +350,7 @@ fn ground_index_with(expr: &mut Expr) -> bool {
             // Not always a saved copy: only a body that assigns the parameter changes what a `next` reads.
             let key = if rebinds(body, param.as_str()) { fresh() } else { param.clone() };
             let mut body = body.clone();
+            tail_next_as_value(&mut body);
             next_as_pair(&mut body, &key_read(&key));
             let mut block_body = pair(key_read(&key), body);
             if key != param {
@@ -397,6 +398,38 @@ fn rebinds(expr: &Expr, name: &str) -> bool {
     let mut found = bound.iter().any(|n| n.as_str() == name);
     expr.node.for_each_child(&mut |c| found |= rebinds(c, name));
     found
+}
+
+/// A `next v` the body ends with, also at the end of an `if` or `case`
+/// branch, becomes `v`, and a bare one `nil`. The block answers the same, and
+/// a `next` there would make `[key, body]` a void value, which Ruby does not parse.
+fn tail_next_as_value(e: &mut Expr) {
+    let span = e.span;
+    match &mut *e.node {
+        ExprNode::Next { value } => {
+            let v = value
+                .take()
+                .unwrap_or_else(|| Expr::new(span, ExprNode::Lit { value: crate::expr::Literal::Nil }));
+            *e = v;
+        }
+        ExprNode::Seq { exprs } => {
+            if let Some(last) = exprs.last_mut() {
+                tail_next_as_value(last);
+            }
+        }
+        ExprNode::If { then_branch, else_branch, .. } => {
+            tail_next_as_value(then_branch);
+            tail_next_as_value(else_branch);
+        }
+        ExprNode::Case { arms, .. } => arms.iter_mut().for_each(|arm| tail_next_as_value(&mut arm.body)),
+        ExprNode::CaseMatch { arms, else_body, .. } => {
+            arms.iter_mut().for_each(|arm| tail_next_as_value(&mut arm.body));
+            if let Some(body) = else_body {
+                tail_next_as_value(body);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// `next v` → `next [key, v]` in the block's own body, outside any block or
@@ -1108,6 +1141,22 @@ mod tests {
         let ExprNode::Seq { exprs: value } = &*outer[1].node else { panic!("value") };
         let inner = pair_of(&value[0]);
         assert!(matches!(&*inner[1].node, ExprNode::Lit { value: crate::expr::Literal::Int { value: 1 } }));
+    }
+
+    #[test]
+    fn index_with_ends_a_block_with_the_value_of_its_last_next() {
+        let next = |value: Option<Expr>| Expr::new(Span::synthetic(), ExprNode::Next { value });
+        let branches = Expr::new(Span::synthetic(), ExprNode::If {
+            cond: var("c"), then_branch: next(Some(int(1))), else_branch: next(None),
+        });
+        let body = Expr::new(Span::synthetic(), ExprNode::Seq { exprs: vec![next(Some(int(0))), branches] });
+        let (_, body) = lowered_block(&["n"], body);
+        let ExprNode::Array { elements, .. } = &*body.node else { panic!("pair") };
+        let ExprNode::Seq { exprs } = &*elements[1].node else { panic!("body") };
+        assert!(matches!(&*exprs[0].node, ExprNode::Next { value: Some(_) }));
+        let ExprNode::If { then_branch, else_branch, .. } = &*exprs[1].node else { panic!("if") };
+        assert!(matches!(&*then_branch.node, ExprNode::Lit { value: crate::expr::Literal::Int { value: 1 } }));
+        assert!(matches!(&*else_branch.node, ExprNode::Lit { value: crate::expr::Literal::Nil }));
     }
 
     #[test]
