@@ -1010,3 +1010,7 @@ mod data_declaration_composition;
 mod application_message_verifier;
 #[path = "spinel_toolchain/application_message_verifier.rs"]
 mod application_message_verifier_native;
+#[path = "support/keyword_splat_beside_keywords.rs"]
+mod keyword_splat_beside_keywords_contract;
+#[path = "spinel_toolchain/keyword_splat_beside_keywords.rs"]
+mod keyword_splat_beside_keywords;

@@ -198,6 +198,9 @@ pub struct App {
     /// Routes a gem's routing method draws that are left out (`ingest::gem_hooks::omits_on_failure`), at the call.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gem_route_gaps: Vec<crate::diagnostic::Diagnostic>,
+    /// What `config/sitemap.rb` asks of sitemap_generator that the compiled config does not carry (`ingest::sitemap_config`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sitemap_gaps: Vec<crate::diagnostic::Diagnostic>,
     /// `RouteHelpers` methods a gem's load generates from its route tables (Devise's `new_session_path(resource_or_scope)`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub generated_route_helpers: Vec<crate::dialect::MethodDef>,
@@ -1461,6 +1464,7 @@ impl App {
             superclass_refusals: Vec::new(),
             current_attribute_refusals: Vec::new(),
             gem_route_gaps: Vec::new(),
+            sitemap_gaps: Vec::new(),
             generated_route_helpers: Vec::new(),
             importmap: None,
             engine_importmaps: Vec::new(),
