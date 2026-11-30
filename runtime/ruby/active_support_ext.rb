@@ -591,9 +591,10 @@ module ActiveSupport
     end
   end
 
-  # A namespace with no verifier in it, because ours is
-  # `ActionController::MessageVerifier` (it serves the cookie jar first).
-  # The error keeps Rails' path so app code that names it resolves.
+  # The error keeps Rails' path so app code that names it resolves. The
+  # verifier's methods are in action_controller/application_message_verifier.rb,
+  # not here: they call Base64 and MessageDigest, which a program that
+  # loads only this file does not have.
   class MessageVerifier
     class InvalidSignature < StandardError
       def initialize(message = "ActiveSupport::MessageVerifier::InvalidSignature")

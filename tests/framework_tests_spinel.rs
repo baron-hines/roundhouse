@@ -219,6 +219,7 @@ require_relative "../runtime/action_controller/base"
 require_relative "../runtime/message_digest"
 require_relative "../runtime/rails"
 require_relative "../runtime/action_controller/message_verifier"
+require_relative "../runtime/action_controller/application_message_verifier"
 require_relative "../runtime/action_controller/cookies"
 require_relative "../runtime/action_controller/rate_limiter"
 require_relative "../runtime/active_support_instrumentation"
@@ -445,6 +446,18 @@ fn ac_message_verifier_test_passes_under_spinel() {
     build_and_run(
         Path::new("runtime/ruby/test/action_controller/message_verifier_test.rb"),
         "ac_message_verifier",
+    );
+}
+
+/// `Rails.application.message_verifier(name)` and the
+/// `ActiveSupport::MessageVerifier` it answers, against tokens Rails
+/// minted. Ruby-family lanes only, like the cookie jar's verifier.
+#[test]
+#[ignore]
+fn as_message_verifier_test_passes_under_spinel() {
+    build_and_run(
+        Path::new("runtime/ruby/test/active_support/message_verifier_test.rb"),
+        "as_message_verifier",
     );
 }
 

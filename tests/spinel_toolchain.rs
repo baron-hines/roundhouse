@@ -1010,6 +1010,10 @@ mod data_declaration_composition;
 mod erb_util_json_escape;
 #[path = "spinel_toolchain/erb_util_json_escape.rs"]
 mod erb_util_json_escape_native;
+#[path = "support/application_message_verifier.rs"]
+mod application_message_verifier;
+#[path = "spinel_toolchain/application_message_verifier.rs"]
+mod application_message_verifier_native;
 #[path = "support/dirty_will_change.rs"]
 mod dirty_will_change_contract;
 #[path = "spinel_toolchain/dirty_will_change.rs"]
