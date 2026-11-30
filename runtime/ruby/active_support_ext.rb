@@ -703,6 +703,15 @@ module ActiveSupport
     h
   end
 
+  # ActiveSupport's `ERB::Util.json_escape` (core_ext/erb/util.rb), which
+  # the `ERB::Util` of the Spinel and CRuby trees calls: the HTML entities
+  # as `JsonBuilder.escape_html_entities` escapes them, and the line
+  # separators U+2028/U+2029 as `\u2028`/`\u2029`, which Rails escapes
+  # here even where `ActiveSupport::JSON.encode` leaves them.
+  def self.json_escape(s)
+    JsonBuilder.escape_html_entities(s).gsub("\u2028", "\\u2028").gsub("\u2029", "\\u2029")
+  end
+
   # Rails' `Array#excluding` (`Array#without` is its alias): Array#-
   # preserves the receiver's order and any non-excluded duplicates.
   # Rails flattens one level of the excluded arguments before

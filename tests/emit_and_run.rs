@@ -83,10 +83,14 @@ mod form_builder_fields;
 #[path = "emit_and_run/time_zone_tzinfo.rs"]
 mod time_zone_tzinfo;
 
-#[path = "support/helper_returned_tags_app.rs"]
-mod helper_returned_tags_app;
-#[path = "emit_and_run/helper_returned_tags.rs"]
-mod helper_returned_tags;
+#[path = "support/singleton_url_options_app.rs"]
+mod singleton_url_options_app;
+#[path = "emit_and_run/singleton_url_options.rs"]
+mod singleton_url_options;
+#[path = "support/layout_controller_name_app.rs"]
+mod layout_controller_name_app;
+#[path = "emit_and_run/layout_controller_name.rs"]
+mod layout_controller_name;
 #[path = "emit_and_run/current_page.rs"]
 mod current_page;
 #[path = "emit_and_run/strict_json_render_escape.rs"]
@@ -21209,6 +21213,8 @@ mod nil_operand;
 mod descendant_ivar;
 #[path = "emit_and_run/initializer_top_level_def.rs"]
 mod initializer_top_level_def;
+#[path = "emit_and_run/initializer_nested_class.rs"]
+mod initializer_nested_class;
 #[path = "emit_and_run/unknown_gem_namespace.rs"]
 mod unknown_gem_namespace;
 #[path = "emit_and_run/record_rebinding.rs"]
@@ -21551,6 +21557,10 @@ mod concern_with_options;
 #[path = "emit_and_run/content_tag_block.rs"]
 mod content_tag_block;
 
+#[path = "support/helper_returned_tags_app.rs"]
+mod helper_returned_tags_app;
+#[path = "emit_and_run/helper_returned_tags.rs"]
+mod helper_returned_tags;
 #[path = "support/html_safe_method_owner.rs"]
 mod html_safe_method_owner;
 
@@ -23385,10 +23395,18 @@ mod serialize_coder;
 mod nested_record_form_app;
 #[path = "emit_and_run/nested_record_form.rs"]
 mod nested_record_form;
+#[path = "support/erb_util_json_escape.rs"]
+mod erb_util_json_escape;
+#[path = "emit_and_run/erb_util_json_escape.rs"]
+mod erb_util_json_escape_runs;
 #[path = "support/sitemap_generator.rs"]
 mod sitemap_generator_contract;
 #[path = "emit_and_run/sitemap_generator.rs"]
 mod sitemap_generator;
+#[path = "support/loaded_first.rs"]
+mod loaded_first_contract;
+#[path = "emit_and_run/loaded_first.rs"]
+mod loaded_first;
 #[path = "support/batches_order.rs"]
 mod batches_order_contract;
 #[path = "emit_and_run/batches_order.rs"]

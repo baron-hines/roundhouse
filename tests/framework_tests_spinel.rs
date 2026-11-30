@@ -548,3 +548,12 @@ fn active_support_number_helper_test_passes_under_spinel() {
         "active_support_number_helper",
     );
 }
+
+#[test]
+#[ignore]
+fn active_support_json_escape_test_passes_under_spinel() {
+    build_and_run(
+        Path::new("runtime/ruby/test/active_support/json_escape_test.rb"),
+        "active_support_json_escape",
+    );
+}
