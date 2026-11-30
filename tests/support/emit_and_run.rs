@@ -208,6 +208,14 @@ impl Overlay {
     /// `test/x_test.rb`, so `test_path` is the emitted path.
     pub fn run_spin_test(self, test_path: &str) -> Run {
         let (emitted, errors) = self.emit_tree(BuildTarget::Spinel);
+        // `spin test` answers success for a path it finds no file at, so a test the emit dropped would pass unrun.
+        let flat = Path::new("test").join(Path::new(test_path).file_name().expect("a test file path"));
+        assert!(
+            emitted.join(test_path).is_file() || emitted.join(&flat).is_file(),
+            "`{test_path}` is not in the emitted Spinel tree (nor `{}`), so `spin test` would run nothing: {}",
+            flat.display(),
+            emitted.display()
+        );
         let output =
             Command::new("spin").args(["test", test_path]).current_dir(&emitted).output().expect("spawn spin");
         Run::new(format!("spin test {test_path}"), emitted, errors, output)
