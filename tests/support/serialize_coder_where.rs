@@ -54,9 +54,14 @@ begin
 rescue NotImplementedError
 end
 got << rel.to_a.first.name
+Task.create!(name: "e", arguments: 1)
+ra = Task.find_by(name: "a")
+got << Task.where(arguments: ra).order(:name).pluck(:name)
+got << Task.where(arguments: [ra, nil]).order(:name).pluck(:name)
+got << Task.where(arguments: [ra, "q"]).order(:name).pluck(:name)
 "#;
 
-pub const WANT: &str = r#"[["a", "c"], [], [], ["b"], ["d"], ["d"], ["a", "c"], "d", true, "d", ["d"], ["d"], :range_refused, ["b", "d"], ["b", "d"], ["a", "c"], [], [], ["b"], [], "edited"]"#;
+pub const WANT: &str = r#"[["a", "c"], [], [], ["b"], ["d"], ["d"], ["a", "c"], "d", true, "d", ["d"], ["d"], :range_refused, ["b", "d"], ["b", "d"], ["a", "c"], [], [], ["b"], [], "edited", ["e"], ["b", "e"], ["d", "e"]]"#;
 
 pub fn app() -> emit_and_run::Overlay {
     emit_and_run::empty_app()

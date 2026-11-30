@@ -4326,8 +4326,9 @@ module ActiveRecord
     def coded_predicate(col, qcol, val)
       # (Rails dumps a Range's bounds; read as an untyped value here, they would leave the runtime's typing)
       raise NotImplementedError, "a Range on serialized column #{col} is not carried by this build" if val.is_a?(Range)
+      return coded_predicate(col, qcol, val._primary_key_value) if val.is_a?(Base)
       if val.is_a?(Array)
-        given = val.compact
+        given = val.compact.map { |x| x.is_a?(Base) ? x._primary_key_value : x }
         return coded_predicate(col, qcol, given[0]) if given.length == 1 && given.length == val.length
         return "#{qcol} IS NULL" if given.empty? && !val.empty?
         values_sql = if given.length == 1
