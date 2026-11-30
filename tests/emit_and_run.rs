@@ -87,6 +87,10 @@ mod time_zone_tzinfo;
 mod singleton_url_options_app;
 #[path = "emit_and_run/singleton_url_options.rs"]
 mod singleton_url_options;
+#[path = "support/layout_controller_name_app.rs"]
+mod layout_controller_name_app;
+#[path = "emit_and_run/layout_controller_name.rs"]
+mod layout_controller_name;
 #[path = "emit_and_run/current_page.rs"]
 mod current_page;
 #[path = "emit_and_run/strict_json_render_escape.rs"]
