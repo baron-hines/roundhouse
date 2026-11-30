@@ -4437,7 +4437,6 @@ pub(crate) fn apply_helper_lowering(lcs: &mut [LibraryClass], app: &App) {
         app.helper_method_index.values().cloned().collect();
     PLAIN_HELPERS.with(|p| *p.borrow_mut() = plain_text_helpers(&app.library_classes, &helper_modules, &app.html_safe_method_owners));
     ELEMENT_HELPERS.with(|p| *p.borrow_mut() = element_helpers(&app.library_classes, &helper_modules, &app.html_safe_whole_defs, &app.helper_method_index));
-    PASSTHROUGH_HELPERS.with(|p| *p.borrow_mut() = passthrough_helpers(&app.library_classes, &helper_modules));
     HELPER_METHODS.with(|p| {
         *p.borrow_mut() = app
             .library_classes
@@ -5284,8 +5283,6 @@ thread_local! {
     static PLAIN_HELPERS: std::cell::RefCell<HashMap<(String, String), HelperReturn>> = Default::default();
     /// The app helpers `(module, method)` whose every return is an element (`element_helpers`).
     static ELEMENT_HELPERS: std::cell::RefCell<std::collections::HashSet<(String, String)>> = Default::default();
-    /// The app helpers whose every return is one of these positional arguments as given (`passthrough_helpers`).
-    static PASSTHROUGH_HELPERS: std::cell::RefCell<HashMap<(String, String), Vec<usize>>> = Default::default();
     /// Each helper module's own methods, and the module whose method body is being rewritten.
     static HELPER_METHODS: std::cell::RefCell<HashMap<String, std::collections::HashSet<String>>> = Default::default();
     static CURRENT_HELPER: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
@@ -5299,78 +5296,6 @@ enum HelperReturn {
     /// Plain text or one of these positional arguments as given: safe
     /// exactly when each such argument is.
     Args(Vec<usize>),
-}
-
-fn writes_param(e: &Expr, params: &[crate::dialect::Param]) -> bool {
-    let named = |name: &Symbol| params.iter().any(|p| p.name == *name);
-    let mut found = match &*e.node {
-        ExprNode::Assign { target: LValue::Var { name, .. }, .. } => named(name),
-        ExprNode::OpAssign { target: LValue::Var { name, .. }, .. } => named(name),
-        _ => false,
-    };
-    e.node.for_each_child(&mut |c| found |= writes_param(c, params));
-    found
-}
-
-/// The app helper methods whose every return is a fixed positional parameter as given (`def identity(v) = v`), with
-/// those parameters' positions. Not `HelperReturn::Args`, which also admits a plain-text alternative: a helper that
-/// may answer its own text is no safe buffer whatever its argument.
-fn passthrough_helpers(lcs: &[LibraryClass], helper_modules: &BTreeSet<ClassId>) -> HashMap<(String, String), Vec<usize>> {
-    fn tails<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
-        match &*e.node {
-            ExprNode::Seq { exprs } => match exprs.last() {
-                Some(last) => tails(last, out),
-                None => out.push(e),
-            },
-            ExprNode::If { then_branch, else_branch, .. } => {
-                tails(then_branch, out);
-                tails(else_branch, out);
-            }
-            ExprNode::Case { arms, .. } => {
-                for arm in arms {
-                    tails(&arm.body, out);
-                }
-                out.push(e);
-            }
-            ExprNode::Return { value } => tails(value, out),
-            _ => out.push(e),
-        }
-    }
-    fn returns<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
-        e.node.for_each_child(&mut |c| returns(c, out));
-        if let ExprNode::Return { value } = &*e.node {
-            tails(value, out);
-        }
-    }
-    let mut out = HashMap::default();
-    for lc in lcs.iter().filter(|lc| helper_modules.contains(&lc.name)) {
-        for m in &lc.methods {
-            if lc.methods.iter().filter(|o| o.name == m.name).count() > 1 {
-                continue;
-            }
-            let fixed_arity = m.params.iter().all(|p| p.keyword || (p.default.is_none() && !p.rest && !p.forwarding));
-            // A parameter the body writes reads back as the new value, not the argument.
-            if !fixed_arity || writes_param(&m.body, &m.params) {
-                continue;
-            }
-            let mut ends = Vec::new();
-            tails(&m.body, &mut ends);
-            returns(&m.body, &mut ends);
-            let positions: Option<Vec<usize>> = ends
-                .iter()
-                .map(|e| match &*e.node {
-                    ExprNode::Var { name, .. } => m.params.iter().position(|p| p.name == *name && !p.keyword),
-                    _ => None,
-                })
-                .collect();
-            if let Some(mut positions) = positions.filter(|p| !p.is_empty()) {
-                positions.sort_unstable();
-                positions.dedup();
-                out.insert((lc.name.0.as_str().to_string(), m.name.as_str().to_string()), positions);
-            }
-        }
-    }
-    out
 }
 
 /// The app helper methods whose every return is an element: a framework tag helper's, another such helper's, or one
@@ -5436,8 +5361,10 @@ fn element_helpers(
             tails(&m.body, &mut out);
             returns(&m.body, &mut out);
             let element = |e: &Expr| match &*strip_to_s(e).node {
-                ExprNode::Send { recv: None, method, .. } => {
-                    if defines(module, method.as_str()) {
+                ExprNode::Send { recv: None, method, block, .. } => {
+                    if block.is_some() && (defines(module, method.as_str()) || index.contains_key(method)) {
+                        false
+                    } else if defines(module, method.as_str()) {
                         found.contains(&(module.clone(), method.as_str().to_string()))
                     } else if let Some(owner) = index.get(method) {
                         // An app helper of the name is what the bare call reaches before the framework's.
@@ -5446,13 +5373,13 @@ fn element_helpers(
                         is_view_helper_element(method.as_str())
                     }
                 }
-                ExprNode::Send { recv: Some(r), method, .. } => match &*r.node {
+                ExprNode::Send { recv: Some(r), method, block, .. } => match &*r.node {
                     ExprNode::Const { path } => {
                         let joined = path.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("::");
                         if joined == "ActionView::ViewHelpers" {
                             is_view_helper_element(method.as_str())
                         } else {
-                            found.contains(&(joined, method.as_str().to_string()))
+                            block.is_none() && found.contains(&(joined, method.as_str().to_string()))
                         }
                     }
                     _ => false,
@@ -5659,11 +5586,11 @@ fn is_view_helper_element(method: &str) -> bool {
 }
 
 /// A `link_to` label or `content_tag` content Rails holds as a safe buffer: a framework element, or an app helper
-/// known to answer one (`element_helpers`), or one only handing back an argument that is (`passthrough_helpers`). A bare call
+/// known to answer one (`element_helpers`). A bare call
 /// is the enclosing helper module's own method when it defines one, as Ruby dispatches it, else the indexed helper's.
 fn is_html_safe_text(e: &Expr, index: &HashMap<Symbol, ClassId>) -> bool {
     let e = strip_to_s(e);
-    let ExprNode::Send { recv, method, args, .. } = &*e.node else {
+    let ExprNode::Send { recv, method, block, .. } = &*e.node else {
         return false;
     };
     let module = match recv.as_ref().map(|r| &*r.node) {
@@ -5672,14 +5599,16 @@ fn is_html_safe_text(e: &Expr, index: &HashMap<Symbol, ClassId>) -> bool {
             if joined == "ActionView::ViewHelpers" {
                 return is_view_helper_element(method.as_str());
             }
-            if !HELPER_METHODS.with(|h| h.borrow().contains_key(&joined)) {
+            // Not an app helper given a block: a `break` in it answers the call with the block's value instead.
+            if block.is_some() || !HELPER_METHODS.with(|h| h.borrow().contains_key(&joined)) {
                 return false;
             }
             joined
         }
         None => {
-            // Not a helper module's body: a bare call there is that class's own dispatch, which no helper's evidence speaks for.
-            if CURRENT_HELPER.with(|c| c.borrow().is_none()) {
+            // Not a helper module's body: a bare call there is that class's own dispatch, which no helper's evidence
+            // speaks for. Nor a call given a block, whose `break` answers the call instead.
+            if block.is_some() || CURRENT_HELPER.with(|c| c.borrow().is_none()) {
                 return false;
             }
             let own = CURRENT_HELPER.with(|c| c.borrow().clone()).filter(|current| {
@@ -5692,14 +5621,7 @@ fn is_html_safe_text(e: &Expr, index: &HashMap<Symbol, ClassId>) -> bool {
         }
         _ => return false,
     };
-    let key = (module, method.as_str().to_string());
-    if ELEMENT_HELPERS.with(|h| h.borrow().contains(&key)) {
-        return true;
-    }
-    match PASSTHROUGH_HELPERS.with(|p| p.borrow().get(&key).cloned()) {
-        Some(idxs) => idxs.iter().all(|&i| args.get(i).is_some_and(|a| is_html_safe_text(a, index))),
-        None => false,
-    }
+    ELEMENT_HELPERS.with(|h| h.borrow().contains(&(module, method.as_str().to_string())))
 }
 
 /// `<Const ending in Base>.helpers` — the Rails idiom
