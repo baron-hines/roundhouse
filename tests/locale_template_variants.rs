@@ -457,16 +457,32 @@ fn a_block_render_of_a_partial_whose_locale_templates_each_yield_once() {
         .assert_passes();
 }
 
-/// A captured block is Rails' answer only when every locale's template
-/// yields once: a `de` template that does not yield would run the block
-/// where Rails doesn't, and so would a `when` that yields, which runs
-/// only until an earlier arm matches (and runs it again before the arm's
-/// own `yield` when none does), or a `case` without `else`, which yields
-/// nothing for a value no arm matches. All are refused.
+/// A locale's template that does not yield beside one that does: the block
+/// render copies the merged partial and puts the block's body at each
+/// `yield` (`yield_partials`), so the `de` arm, which has none, renders
+/// without it, as Rails runs no block there.
+#[test]
+fn a_block_render_of_a_partial_whose_de_template_does_not_yield() {
+    app(false)
+        .write("app/views/pages/about_de.html.erb", "<%= render \"wrapper\" do %><b>Body</b><% end %>\n")
+        .write("app/views/pages/_wrapper.html.erb", "<div><%= yield %></div>\n")
+        .write("app/views/pages/_wrapper.de.html.erb", "<section>none</section>\n")
+        .run_ruby(&format!(
+            "require \"stringio\"\ndef req(env)\n  status, _headers, body = Main.run_rack({RACK_ENV})\n  text = +\"\"\n  body.each {{ |part| text << part }}\n  status == 200 ? text.gsub(/\\s*\\n\\s*/, \"\") : \"!#{{status}}\"\nend\n\
+             got = [req([\"about_de\", \"locale=en\"]), req([\"about_de\", \"locale=de\"]), req([\"about_de\", \"locale=de-AT\"])]\n\
+             want = [\"[en]<div><b>Body</b></div>\", \"[de]<section>none</section>\", \"[de]<section>none</section>\"]\n\
+             raise got.inspect unless got == want\nputs \"PASS\"\n"
+        ))
+        .assert_passes();
+}
+
+/// A `when` that yields runs only until an earlier arm matches (and runs
+/// again before the arm's own `yield` when none does), and a `case`
+/// without `else` yields nothing for a value no arm matches: both are
+/// refused.
 #[test]
 fn a_block_render_of_a_partial_whose_locale_templates_yield_otherwise_is_refused() {
     for (default, de) in [
-        ("<div><%= yield %></div>\n", "<section>none</section>\n"),
         ("<%= case \"x\" when yield then yield else yield end %>\n", "<section><%= yield %></section>\n"),
         ("<%= case \"x\" when \"x\" then \"a\" when yield then \"b\" else \"c\" end %>\n", "<section><%= yield %></section>\n"),
         ("<%= case \"x\" when \"x\" then yield end %>\n", "<section><%= yield %></section>\n"),
