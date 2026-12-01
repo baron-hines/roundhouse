@@ -349,18 +349,18 @@ fn ground_index_with(expr: &mut Expr) -> bool {
             let param = params.first().cloned().unwrap_or_else(fresh);
             let mut body = body.clone();
             tail_next_as_value(&mut body);
-            // Not always a saved copy: it can overwrite a method local of the same name,
-            // and only a `next` reads the parameter after the body has run.
+            // Not always a saved copy: only a `next` reads the parameter after the body has run.
             let key = if has_own_next(&body) && rebinds(&body, param.as_str()) { fresh() } else { param.clone() };
             next_as_pair(&mut body, &key_read(&key));
             let mut block_body = pair(key_read(&key), body);
-            let block_locals = block_locals.clone();
+            let mut block_locals = block_locals.clone();
             if key != param {
                 let save = Expr::new(span, ExprNode::Assign {
                     target: crate::expr::LValue::Var { id: crate::ident::VarId(0), name: key.clone() },
                     value: key_read(&param),
                 });
                 block_body = Expr::new(span, ExprNode::Seq { exprs: vec![save, block_body] });
+                block_locals.push(key);
             }
             (lambda(vec![param], block_locals, block_body, *block_style), None)
         }
@@ -1070,8 +1070,8 @@ mod tests {
         }
     }
 
-    /// `list.index_with { |params| body }` after lowering: the `to_h` block's parameters and body.
-    fn lowered_block(params: &[&str], body: Expr) -> (Vec<Symbol>, Expr) {
+    /// `list.index_with { |params| body }` after lowering: the `to_h` block.
+    fn lowered_lambda(params: &[&str], body: Expr) -> Expr {
         let block = Expr::new(Span::synthetic(), ExprNode::Lambda {
             params: params.iter().map(|p| Symbol::from(*p)).collect(), rest_param: None, extra_params: Vec::new(),
             block_param: None, block_locals: Vec::new(), body, block_style: Default::default(),
@@ -1083,7 +1083,13 @@ mod tests {
         assert!(rewrite_node(&mut e));
         assert_eq!(method_of(&e), "to_h");
         let ExprNode::Send { block: Some(b), .. } = &*e.node else { panic!("to_h") };
-        let ExprNode::Lambda { params, body, .. } = &*b.node else { panic!("lambda") };
+        b.clone()
+    }
+
+    /// `list.index_with { |params| body }` after lowering: the `to_h` block's parameters and body.
+    fn lowered_block(params: &[&str], body: Expr) -> (Vec<Symbol>, Expr) {
+        let lambda = lowered_lambda(params, body);
+        let ExprNode::Lambda { params, body, .. } = &*lambda.node else { panic!("lambda") };
         (params.clone(), body.clone())
     }
 
@@ -1123,8 +1129,10 @@ mod tests {
         });
         let next = Expr::new(Span::synthetic(), ExprNode::Next { value: Some(var("__index_with_key")) });
         let body = Expr::new(Span::synthetic(), ExprNode::Seq { exprs: vec![assign_n, next, int(0)] });
-        let (params, body) = lowered_block(&["n"], body);
+        let lambda = lowered_lambda(&["n"], body);
+        let ExprNode::Lambda { params, block_locals, body, .. } = &*lambda.node else { panic!("lambda") };
         assert_eq!(params.iter().map(|p| p.as_str()).collect::<Vec<_>>(), ["n"]);
+        assert_eq!(block_locals, &[Symbol::from("__index_with_key1")]);
         let ExprNode::Seq { exprs } = &*body.node else { panic!("saved key, then the pair") };
         let ExprNode::Assign { target: crate::expr::LValue::Var { name, .. }, value } = &*exprs[0].node else {
             panic!("save")
