@@ -118,6 +118,14 @@ res.body = "<html><body><p>hi</p></body></html>"
 RequestHooks.request_end(req, res)
 raise "no nonce: #{res.body}" unless res.body.include?("<script async nonce=\"Q3s+/9w==\" type=\"text/javascript\" id=\"mini-profiler\"")
 
+req = mp_request("GET", "/csp-tab", "", "")
+res = Tep::Response.new
+RequestHooks.request_begin(req, res)
+res.headers["Content-Security-Policy"] = "default-src 'none'; Script-Src\t'nonce-VGFi'"
+res.body = "<html><body><p>hi</p></body></html>"
+RequestHooks.request_end(req, res)
+raise "no tab nonce: #{res.body}" unless res.body.include?("<script async nonce=\"VGFi\" type=\"text/javascript\" id=\"mini-profiler\"")
+
 req = mp_request("POST", "/mini-profiler-resources/results", "", "")
 req.raw_body = "id=" + id + "&popup=1"
 req.req_headers["x-requested-with"] = "XMLHttpRequest"

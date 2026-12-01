@@ -288,10 +288,20 @@ module Rack
         # The directive a `<script>` is checked against, as CSP falls back: not another directive's nonce.
         directives = policy.split(";").map { |d| d.strip }
         ["script-src-elem", "script-src", "default-src"].each do |name|
-          found = directives.find { |d| d == name || d.start_with?(name + " ") }
+          found = directives.find { |d| directive_name(d) == name }
           return directive_nonce(found) unless found.nil?
         end
         ""
+      end
+
+      # Not split on " " alone: CSP separates a directive's name from its value by any ASCII whitespace, and names ignore case.
+      def directive_name(directive)
+        stop = directive.length
+        [" ", "\t", "\n", "\f", "\r"].each do |space|
+          at = directive.index(space)
+          stop = at if !at.nil? && at < stop
+        end
+        directive[0, stop].to_s.downcase
       end
 
       def directive_nonce(directive)
