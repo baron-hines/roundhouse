@@ -1994,6 +1994,7 @@ fn block_of(param: &str, body: Expr) -> Expr {
             params: vec![Symbol::from(param)],
             rest_param: None,
             block_param: None,
+            block_locals: Vec::new(),
             body,
             block_style: crate::expr::BlockStyle::Brace,
         },

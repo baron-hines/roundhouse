@@ -13160,6 +13160,7 @@ fn apply_string_keyed_attrs_lowering(lcs: &mut [LibraryClass], app: &App) {
             rest_param: None,
             extra_params: Vec::new(),
             block_param: None,
+            block_locals: Vec::new(),
             body,
             block_style: crate::expr::BlockStyle::Brace,
         })

@@ -332,7 +332,7 @@ fn restore_writing_scopes(expr: &mut Expr) {
     let span = expr.span;
     let symbol = |name: &str| Expr::new(span, ExprNode::Lit { value: Literal::Sym { value: Symbol::from(name) } });
     let body = std::mem::replace(expr, Expr::new(span, ExprNode::Lit { value: Literal::Nil }));
-    let block = ExprNode::Lambda { params: Vec::new(), rest_param: None, extra_params: Vec::new(), block_param: None, body, block_style: Default::default() };
+    let block = ExprNode::Lambda { params: Vec::new(), rest_param: None, extra_params: Vec::new(), block_param: None, block_locals: Vec::new(), body, block_style: Default::default() };
     let mut base = Expr::new(span, ExprNode::Const { path: vec![Symbol::from("ActiveRecord"), Symbol::from("Base")] });
     base.decisions |= crate::expr::GENERATED_CONST_REF;
     *expr = Expr::new(span, ExprNode::Send {

@@ -743,13 +743,14 @@ fn fold_bulk(
                         params: vec![Symbol::from("item")],
                         rest_param: None,
                         block_param: None,
+                        block_locals: Vec::new(),
                         body: async_with_call(span, base, queue(), &retry, vec![item]),
                         block_style: crate::expr::BlockStyle::Brace,
                     },
                 )
             }
             Some(b) => {
-                let ExprNode::Lambda { params, rest_param: None, block_param: None, extra_params, body, block_style } = &*b.node
+                let ExprNode::Lambda { params, rest_param: None, block_param: None, extra_params, block_locals, body, block_style } = &*b.node
                 else {
                     return reject(folds);
                 };
@@ -791,6 +792,7 @@ fn fold_bulk(
                         params: params.clone(),
                         rest_param: None,
                         block_param: None,
+                        block_locals: block_locals.clone(),
                         body: new_body,
                         block_style: block_style.clone(),
                     },
