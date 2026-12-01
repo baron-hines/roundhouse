@@ -858,6 +858,19 @@ pub struct App {
     /// `prepend`s the module, so the splice gives these to that class.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub concern_prepended_items: HashMap<ClassId, Vec<ModelBodyItem>>,
+    /// A concern's `included do` `alias_method :to, :from` of two literal
+    /// symbols, keyed by module, in source order. The block runs it on the
+    /// includer; the controller splice gives it to each including
+    /// controller beside the block's `delegate`s (#2349).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub concern_hook_aliases: HashMap<ClassId, Vec<Expr>>,
+    /// What each statement of a concern's `included do` defines on the
+    /// includer, keyed by module, with the statement's span: a name, or
+    /// `None` for a statement that may define any. The controller splice
+    /// leaves a hook's alias out where another statement may define its
+    /// name (#2349).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub concern_hook_definers: HashMap<ClassId, Vec<(Option<Symbol>, Span)>>,
     /// Instance-method names a concern's `included do` block (re)defines
     /// (`def x`, `alias_method :x, ...`, `define_method`, `attr_*`), keyed by
     /// module. Those statements are not carried as `concern_model_items`, so
@@ -1559,6 +1572,8 @@ impl App {
             concern_guarded_items: HashMap::default(),
             concern_class_attr_defaults: HashMap::default(),
             concern_prepended_items: HashMap::default(),
+            concern_hook_aliases: HashMap::default(),
+            concern_hook_definers: HashMap::default(),
             concern_included_redefs: HashMap::default(),
             validates_with_guards: Vec::new(),
             current_attribute_classes: Vec::new(),

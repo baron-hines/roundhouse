@@ -8581,6 +8581,15 @@ pub(in crate::ingest) struct ConcernModelScan {
     /// `prepended do` items, keyed by module: the same model DSL, run on
     /// the classes that `prepend` the module instead of including it.
     pub prepended: Vec<(ClassId, Vec<crate::dialect::ModelBodyItem>)>,
+    /// A concern's `included do` `alias_method :to, :from` of two literal
+    /// symbols, keyed by module: the block runs it on the includer, which the
+    /// controller splice gives it to (#2349). Still unclaimed for models.
+    pub hook_aliases: Vec<(ClassId, Vec<Expr>)>,
+    /// What each statement of a concern's `included do` defines on the
+    /// includer, keyed by module ([`hook_statement_definers`]): the
+    /// controller splice leaves a hook's alias out where another statement
+    /// may define its name (#2349).
+    pub hook_definers: Vec<(ClassId, Vec<(Option<Symbol>, Span)>)>,
 }
 
 /// Same as [`ingest_concern_model_items`], with the app-wide constant
@@ -8605,6 +8614,8 @@ pub(in crate::ingest) fn ingest_concern_model_items_with_constants(
     let mut guarded_out: ConcernGuardedItems = Vec::new();
     let mut class_attr_out: ConcernClassAttrDefaults = Vec::new();
     let mut prepended_out: Vec<(ClassId, Vec<ModelBodyItem>)> = Vec::new();
+    let mut hook_aliases_out: Vec<(ClassId, Vec<Expr>)> = Vec::new();
+    let mut hook_definers_out: Vec<(ClassId, Vec<(Option<Symbol>, Span)>)> = Vec::new();
     for (scope, module) in find_all_modules_with_scope(&root) {
         let Some(name_path) = module_name_path(&module) else { continue };
         let mut full_path: Vec<String> = scope.clone();
@@ -8647,6 +8658,8 @@ pub(in crate::ingest) fn ingest_concern_model_items_with_constants(
         // includer, in declaration order.
         let mut class_attr_defaults: IndexMap<Symbol, Expr> = IndexMap::new();
         let mut prepended_items: Vec<ModelBodyItem> = Vec::new();
+        let mut hook_aliases: Vec<Expr> = Vec::new();
+        let mut hook_definers: Vec<(Option<Symbol>, Span)> = Vec::new();
         for stmt in flatten_statements(body) {
             let Some(call) = stmt.as_call_node() else { continue };
             if call.receiver().is_some() {
@@ -8664,6 +8677,9 @@ pub(in crate::ingest) fn ingest_concern_model_items_with_constants(
             let Some(block) = call.block().and_then(|b| b.as_block_node()) else { continue };
             let Some(block_body) = block.body() else { continue };
             let direct = flatten_statements(block_body);
+            if is_concern && !prepended {
+                hook_definers.extend(hook_statement_definers(&direct, file));
+            }
             let _named = super::define_method_loop::Scope::enter(super::define_method_loop::ConstTable::named_only(&direct));
             let block_start = items.len();
             let mut unclaimed = false;
@@ -8875,6 +8891,12 @@ pub(in crate::ingest) fn ingest_concern_model_items_with_constants(
                                         unclaimed |= !writes_a_framework_class_setting(&item);
                                         items.push(item);
                                     } else {
+                                        if is_concern && is_direct && !prepended
+                                            && let ModelBodyItem::Unknown { expr, .. } = &item
+                                            && is_literal_alias_method(expr)
+                                        {
+                                            hook_aliases.push(expr.clone());
+                                        }
                                         unclaimed = true;
                                     }
                                 }
@@ -8928,6 +8950,12 @@ pub(in crate::ingest) fn ingest_concern_model_items_with_constants(
         if !prepended_items.is_empty() {
             prepended_out.push((id.clone(), prepended_items));
         }
+        if !hook_aliases.is_empty() {
+            hook_aliases_out.push((id.clone(), hook_aliases));
+        }
+        if !hook_definers.is_empty() {
+            hook_definers_out.push((id.clone(), hook_definers));
+        }
         if !items.is_empty() {
             out.push((id, items));
         }
@@ -8938,7 +8966,82 @@ pub(in crate::ingest) fn ingest_concern_model_items_with_constants(
         guarded: guarded_out,
         class_attrs: class_attr_out,
         prepended: prepended_out,
+        hook_aliases: hook_aliases_out,
+        hook_definers: hook_definers_out,
     }
+}
+
+/// What each statement of a concern's `included do` defines on the includer, read only where the form is known: an
+/// instance `def`, the keyword `alias`, `alias_method` or `define_method` of a literal name, `attr_reader`,
+/// `attr_writer` or `attr_accessor` of literal symbols (a reader `x`, a writer `x=`), and a `delegate` of literal
+/// symbols without `prefix:`. Any other statement gives `None`: it may define any name (#2349). A `def self.x`, a
+/// constant write and a `private`, `public` or `protected` of literal symbols define no instance method.
+fn hook_statement_definers(stmts: &[ruby_prism::Node<'_>], file: &str) -> Vec<(Option<Symbol>, Span)> {
+    let mut out: Vec<(Option<Symbol>, Span)> = Vec::new();
+    for stmt in stmts {
+        let span = super::util::node_span(stmt, file);
+        let mut push = |name: Option<String>| out.push((name.map(|n| Symbol::from(n.as_str())), span));
+        if let Some(def) = visibility::definition(stmt) {
+            if def.receiver().is_none() {
+                push(Some(constant_id_str(&def.name()).to_string()));
+            }
+        } else if let Some(alias) = stmt.as_alias_method_node() {
+            push(alias_keyword_name(&alias.new_name()));
+        } else if let Some(call) = stmt.as_call_node()
+            && call.receiver().is_none()
+        {
+            let args: Vec<ruby_prism::Node<'_>> = call.arguments().map(|a| a.arguments().iter().collect()).unwrap_or_default();
+            let symbols = || args.iter().all(|arg| arg.as_symbol_node().is_some());
+            match constant_id_str(&call.name()).as_ref() {
+                name @ ("attr_reader" | "attr_writer" | "attr_accessor") => {
+                    if args.is_empty() || !symbols() {
+                        push(None);
+                    }
+                    for attr in args.iter().filter_map(super::util::symbol_value) {
+                        if name != "attr_writer" {
+                            push(Some(attr.clone()));
+                        }
+                        if name != "attr_reader" {
+                            push(Some(format!("{attr}=")));
+                        }
+                    }
+                }
+                "alias_method" | "define_method" => push(args.first().and_then(super::util::symbol_value)),
+                "delegate" => {
+                    let readable = args.iter().all(|arg| {
+                        arg.as_symbol_node().is_some()
+                            || arg.as_keyword_hash_node().is_some_and(|hash| {
+                                hash.elements().iter().all(|el| {
+                                    el.as_assoc_node()
+                                        .and_then(|assoc| super::util::symbol_value(&assoc.key()))
+                                        .is_some_and(|key| key != "prefix")
+                                })
+                            })
+                    });
+                    if !readable {
+                        push(None);
+                    }
+                    for name in args.iter().filter_map(super::util::symbol_value) {
+                        push(Some(name));
+                    }
+                }
+                "private" | "public" | "protected" if !args.is_empty() && symbols() => {}
+                _ => push(None),
+            }
+        } else if stmt.as_constant_write_node().is_none() {
+            push(None);
+        }
+    }
+    out
+}
+
+/// `alias_method :to, :from` with two literal symbols and no block.
+fn is_literal_alias_method(expr: &Expr) -> bool {
+    use crate::expr::{ExprNode, Literal};
+    matches!(&*expr.node, ExprNode::Send { recv: None, method, args, block: None, .. }
+        if method.as_str() == "alias_method"
+            && args.len() == 2
+            && args.iter().all(|arg| matches!(&*arg.node, ExprNode::Lit { value: Literal::Sym { .. } })))
 }
 
 /// Does this class's ancestry, as a `sig/**/*.rbs` sidecar states it,
