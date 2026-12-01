@@ -15817,9 +15817,10 @@ fn spin_shape(files: Vec<(String, String)>) -> Result<Vec<(String, String)>, Str
             // left `make build` with nothing to do.
             // The flags of the last build are one too, rewritten only when they differ: a plain
             // `make build` after `SPINEL_INCREMENTAL=1` otherwise kept the unit-built binary.
+            // Through the environment: a quoted literal broke on a flag with an apostrophe.
             makefile.1 = makefile.1.replacen(
                 "$(BUILD)/blog: $(RUBY_SRC)",
-                "$(BUILD)/spinel-build-flags: FORCE\n\t@mkdir -p $(BUILD)\n\t@echo '$(SPINEL_BUILD_FLAGS)' | cmp -s - $@ || echo '$(SPINEL_BUILD_FLAGS)' > $@\nFORCE:\n\n$(BUILD)/blog: bin/blog.rb $(BUILD)/spinel-build-flags $(RUBY_SRC)",
+                "$(BUILD)/spinel-build-flags: export SPINEL_BUILD_FLAGS_NOW = $(SPINEL_BUILD_FLAGS)\n$(BUILD)/spinel-build-flags: FORCE\n\t@mkdir -p $(BUILD)\n\t@printf '%s\\n' \"$$SPINEL_BUILD_FLAGS_NOW\" | cmp -s - $@ || printf '%s\\n' \"$$SPINEL_BUILD_FLAGS_NOW\" > $@\nFORCE:\n\n$(BUILD)/blog: bin/blog.rb $(BUILD)/spinel-build-flags $(RUBY_SRC)",
                 1,
             );
         } else if needs_bcrypt || needs_vips || needs_rqrcode || needs_nokogiri || needs_webauthn || needs_commonmarker || needs_redis || !extension_packages.is_empty() {
