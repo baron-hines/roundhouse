@@ -2410,6 +2410,15 @@ pub const RAILS_HEALTH_CONTROLLER: &str = "Rails::HealthController";
 /// `redirect("/path")` / `redirect("/path", status: 302)` — the literal
 /// form, which is all that can be served without running Rails'
 /// redirect block. Answers the location and the status Rails would use.
+/// A scheme at the start (`https:`, `mailto:`), as `URI.parse` reads one: not a `://` later in the query
+/// (`login?next=https://auth.example` is a relative path).
+fn has_uri_scheme(location: &str) -> bool {
+    let Some(colon) = location.find(':') else { return false };
+    let scheme = &location[..colon];
+    scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+}
+
 fn redirect_literal(node: &Node<'_>) -> Option<(String, u16, bool)> {
     let call = node.as_call_node()?;
     if call.receiver().is_some() {
@@ -2456,7 +2465,11 @@ fn redirect_literal(node: &Node<'_>) -> Option<(String, u16, bool)> {
             }
         }
     }
-    Some((location?, status, path_option))
+    // Rails' Redirect roots a relative path (`redirect("~%{user}/threads")`) at the script name before it adds the
+    // request's host; a path with no leading slash would otherwise read as relative to the request's own path.
+    let location = location?;
+    let location = if location.starts_with('/') || has_uri_scheme(&location) { location } else { format!("/{location}") };
+    Some((location, status, path_option))
 }
 
 /// `redirect { |params, request| "/path" }` when the block returns a

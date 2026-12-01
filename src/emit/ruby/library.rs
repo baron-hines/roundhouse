@@ -18,7 +18,7 @@ use crate::dialect::{AccessorKind, LibraryClass, LibraryClassOrigin, MethodDef, 
 use crate::expr::{Expr, ExprNode, LValue, Literal, Pattern};
 use crate::ident::{ClassId, Symbol, VarId};
 use crate::span::Span;
-use crate::lower::view_to_library::hoist_constants::{hoist_pure_helper_constants, is_view_helpers_const};
+use crate::lower::view_to_library::hoist_constants::{hoist_pure_helper_constants_with_nonces, is_view_helpers_const};
 use crate::ty::{FnTy, Ty};
 
 /// Base's shared methods return Base in the runtime sidecar. A concrete
@@ -4744,7 +4744,10 @@ pub(crate) fn apply_helper_lowering(lcs: &mut [LibraryClass], app: &App) {
     // LAST, because it matches the qualified call shape the rewrite above
     // produces — and over the whole slice at once, because constant NAMES
     // have to be unique across every class that shares a Ruby namespace.
-    hoist_pure_helper_constants(lcs);
+    let request_nonces = app.rails_application.as_ref().is_some_and(|application| {
+        application.methods.iter().any(|m| m.name.as_str() == "content_security_policy_nonce_generator?")
+    });
+    hoist_pure_helper_constants_with_nonces(lcs, request_nonces);
 }
 
 /// Does this method use `self` as a value, in its body (answered

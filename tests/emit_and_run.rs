@@ -21221,6 +21221,10 @@ mod nil_operand;
 mod descendant_ivar;
 #[path = "emit_and_run/spin_test_missing_file.rs"]
 mod spin_test_missing_file;
+#[path = "support/importmap_nonce_app.rs"]
+mod importmap_nonce_app;
+#[path = "emit_and_run/importmap_nonce.rs"]
+mod importmap_nonce;
 #[path = "emit_and_run/initializer_top_level_def.rs"]
 mod initializer_top_level_def;
 #[path = "emit_and_run/initializer_nested_class.rs"]

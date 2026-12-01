@@ -98,6 +98,10 @@ mod nested_record_form;
 mod scopeless_form_fields_app;
 #[path = "spinel_toolchain/scopeless_form_fields.rs"]
 mod scopeless_form_fields;
+#[path = "support/importmap_nonce_app.rs"]
+mod importmap_nonce_app;
+#[path = "spinel_toolchain/importmap_nonce.rs"]
+mod importmap_nonce;
 #[path = "support/command_argument_parens_app.rs"]
 mod command_argument_parens_app;
 #[path = "spinel_toolchain/command_argument_parens.rs"]
