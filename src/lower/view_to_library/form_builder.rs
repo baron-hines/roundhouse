@@ -415,7 +415,7 @@ fn emit_select(
         matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { value } }
             if value.as_str() == "include_blank")
             && matches!(&*v.node, ExprNode::Lit { value: Literal::Bool { value: true } })
-    });
+    }) || placeholder_required(opts);
     // `multiple: true` is select BEHAVIOR too: Rails renders
     // ` multiple="multiple"` (not multiple="true") and marks EVERY
     // option whose value the selected ARRAY includes.
@@ -457,6 +457,23 @@ fn emit_select(
     let mut out = setup;
     out.push(accumulator_append_call(string_interp(parts), ctx));
     out
+}
+
+/// Rails' `placeholder_required?`: a `required: true` select that is not `multiple`, shows one row and names no
+/// `prompt:` or `include_blank:` gets the blank option, so the browser's required check has an empty choice to refuse.
+fn placeholder_required(opts: &[(Expr, Expr)]) -> bool {
+    let value_of = |name: &str| {
+        opts.iter().find_map(|(k, v)| match &*k.node {
+            ExprNode::Lit { value: Literal::Sym { value } } if value.as_str() == name => Some(v),
+            _ => None,
+        })
+    };
+    let is_true = |v: &Expr| matches!(&*v.node, ExprNode::Lit { value: Literal::Bool { value: true } });
+    value_of("required").is_some_and(is_true)
+        && value_of("multiple").is_none_or(|v| matches!(&*v.node, ExprNode::Lit { value: Literal::Bool { value: false } }))
+        && value_of("size").is_none_or(|v| matches!(&*v.node, ExprNode::Lit { value: Literal::Int { value: 1 } }))
+        && value_of("prompt").is_none()
+        && value_of("include_blank").is_none()
 }
 
 /// Compile-time select-option rendering — replaces the runtime
@@ -760,7 +777,23 @@ fn scalar_select_loop(
     let el = Symbol::from("_choice");
     let el_ref = Expr::new(Span::synthetic(), ExprNode::Var { id: VarId(0), name: el.clone() });
     let mut option = Vec::new();
-    push_dynamic_option(&mut option, to_s(el_ref.clone()), to_s(el_ref), &[], selected, multiple);
+    // Rails' `option_text_and_value` takes an element's first and last as text and value; a pair typed as such (a
+    // Hash's `to_a`, lobsters' `User::AVATAR_SOURCES.to_a`) is split here, as the runtime can't ask it `first`.
+    let pairs = matches!(container.ty.as_ref(), Some(crate::ty::Ty::Array { elem })
+        if matches!(&**elem, crate::ty::Ty::Tuple { elems } if elems.len() == 2));
+    let (text, value) = if pairs {
+        let at = |i: i64| Expr::new(Span::synthetic(), ExprNode::Send {
+            recv: Some(el_ref.clone()),
+            method: Symbol::from("[]"),
+            args: vec![Expr::new(Span::synthetic(), ExprNode::Lit { value: Literal::Int { value: i } })],
+            block: None,
+            parenthesized: false,
+        });
+        (to_s(at(0)), to_s(at(1)))
+    } else {
+        (to_s(el_ref.clone()), to_s(el_ref))
+    };
+    push_dynamic_option(&mut option, text, value, &[], selected, multiple);
     each_loop(container, el, string_interp(option), field_str, blank, ctx)
 }
 
