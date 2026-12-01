@@ -5145,6 +5145,10 @@ fn walk_decl_body_hosted<'pr>(
         // the alias in Ruby. One the body defined before the loop is replaced by the copy.
         let receiver = if mode.is_class_side() { MethodReceiver::Class } else { MethodReceiver::Instance };
         let top_level = string_top_level_starts(&wrapped);
+        let definers = string_top_level_definers(&wrapped);
+        // This string's copies, by method index, with their `alias_method`'s offset in it: a `def` the string
+        // writes before the alias doesn't replace the copy (#2410).
+        let mut aliased_here: Vec<(usize, u32)> = Vec::new();
         let mut unknown_calls = unknown_calls;
         unknown_calls.retain(|call| {
             if in_hook(call.span) || call.decisions & crate::expr::SINGLETON_BODY != 0 || !top_level.contains(&call.span.start) {
@@ -5186,9 +5190,11 @@ fn walk_decl_body_hosted<'pr>(
                     if !from_eval.contains(&at) {
                         from_eval.push(at);
                     }
+                    aliased_here.push((at, call.span.start));
                 }
                 None => {
                     from_eval.push(out.methods.len());
+                    aliased_here.push((out.methods.len(), call.span.start));
                     out.methods.push(copy);
                 }
             }
@@ -5201,6 +5207,8 @@ fn walk_decl_body_hosted<'pr>(
             call
         }));
         for mut method in methods {
+            // (where the string writes it, before the span moves to the loop's)
+            let written = method.name_span;
             mark_constants(&mut method.body);
             for param in &mut method.params {
                 if let Some(default) = param.default.as_mut() {
@@ -5214,6 +5222,13 @@ fn walk_decl_body_hosted<'pr>(
             // At the loop: the carrier spans (`ingest_concern_class_method_spans`) name it, as they do the body's `def`s.
             method.name_span = if in_hook(method.name_span) { at_hook } else { at_loop };
             match out.methods.iter().position(|m| m.name == method.name && m.receiver == method.receiver) {
+                // This string's `alias_method` ran last among its own statements that define the name: its copy
+                // stands (#2410). One written after it (a `def`, a second `attr_reader` the walk folded) replaces it.
+                Some(at)
+                    if !in_hook(written)
+                        && aliased_here.iter().any(|&(copied, alias_at)| {
+                            copied == at && !definers.iter().any(|(name, def_at)| name.as_deref().is_none_or(|name| name == method.name.as_str()) && *def_at > alias_at)
+                        }) => {}
                 // A later string's `def` replaces an earlier string's, as Ruby runs them in order.
                 Some(at) if from_eval.contains(&at) => out.methods[at] = method,
                 Some(_) => {}
@@ -5260,6 +5275,70 @@ fn string_top_level_starts(wrapped: &str) -> Vec<u32> {
         };
         let Some(body) = class.body().and_then(|b| b.as_statements_node()) else { return Vec::new() };
         body.body().iter().map(|stmt| stmt.location().start_offset() as u32).collect()
+    })
+    .0
+}
+
+/// The instance-method names a wrapped `class_eval` string's own top-level statements define, each with the
+/// statement's offset in the wrapped text: a `def`, an `attr_reader`/`attr_accessor`/`attr_writer`, an
+/// `alias_method` or `alias`, a `define_method` of a literal name. A string can define one name more than once;
+/// the walk keeps only one of them, so these say which ran last (#2410).
+/// Where a string's top-level statements define names, by name: `None` where the statement may define any
+/// name. Only the forms read here count as defining nothing else: a `def`, `alias`, accessor, `alias_method`
+/// or `define_method` with names it can read, a constant write, and a visibility call on symbols. Any other
+/// statement (`mattr_reader`, `delegate`, a block, a splat) is `None`, so a copy gives way to it, as on main.
+fn string_top_level_definers(wrapped: &str) -> Vec<(Option<String>, u32)> {
+    super::prism::scope(|| {
+        let parsed = super::prism::parse_silent(wrapped.as_bytes());
+        let root = parsed.node();
+        let Some(class) = root.as_program_node().and_then(|p| p.statements().body().iter().find_map(|s| s.as_class_node())) else {
+            return Vec::new();
+        };
+        let Some(body) = class.body() else { return Vec::new() };
+        let mut out = Vec::new();
+        // As the walk reads them: a met `with_minimum_ruby` gate's `def`s are the string's own.
+        for stmt in inline_version_gates(inline_load_time_definers(flatten_statements(body))) {
+            let at = stmt.location().start_offset() as u32;
+            if let Some(def) = visibility::definition(&stmt) {
+                if def.receiver().is_none() {
+                    out.push((Some(constant_id_str(&def.name()).to_string()), at));
+                }
+            } else if let Some(alias) = stmt.as_alias_method_node() {
+                out.push((alias_keyword_name(&alias.new_name()), at));
+            } else if let Some(call) = stmt.as_call_node()
+                && call.receiver().is_none_or(|r| r.as_self_node().is_some())
+            {
+                let args: Vec<_> = call.arguments().map(|a| a.arguments().iter().collect()).unwrap_or_default();
+                match call.name().as_slice() {
+                    b"attr_reader" | b"attr_accessor" | b"attr_writer" => {
+                        let (reader, writer) = match call.name().as_slice() {
+                            b"attr_reader" => (true, false),
+                            b"attr_writer" => (false, true),
+                            _ => (true, true),
+                        };
+                        // A name this can't read (`attr_reader *READERS`) may be any of them: the walk's
+                        // method replaces the copy, as on main.
+                        if args.iter().any(|arg| symbol_value(arg).is_none()) {
+                            out.push((None, at));
+                        }
+                        for name in args.iter().filter_map(symbol_value) {
+                            if reader {
+                                out.push((Some(name.clone()), at));
+                            }
+                            if writer {
+                                out.push((Some(format!("{name}=")), at));
+                            }
+                        }
+                    }
+                    b"alias_method" | b"define_method" => out.push((args.first().and_then(symbol_value), at)),
+                    b"private" | b"public" | b"protected" if args.iter().all(|arg| arg.as_symbol_node().is_some()) => {}
+                    _ => out.push((None, at)),
+                }
+            } else if stmt.as_constant_write_node().is_none() {
+                out.push((None, at));
+            }
+        }
+        out
     })
     .0
 }
