@@ -5298,6 +5298,11 @@ enum HelperReturn {
     Args(Vec<usize>),
 }
 
+/// A framework element for the stricter evidence: not `options_for_select`, which hands a String argument back as given.
+fn is_strict_view_element(method: &str) -> bool {
+    method != "options_for_select" && is_view_helper_element(method)
+}
+
 /// Whether a call's block holds a `break`, whose value answers the call (or what it captures) in place of its own.
 fn block_breaks(block: &Option<Expr>) -> bool {
     fn walk(e: &Expr) -> bool {
@@ -5382,14 +5387,14 @@ fn element_helpers(
                         // An app helper of the name is what the bare call reaches before the framework's.
                         found.contains(&(owner.0.as_str().to_string(), method.as_str().to_string()))
                     } else {
-                        is_view_helper_element(method.as_str())
+                        is_strict_view_element(method.as_str())
                     }
                 }
                 ExprNode::Send { recv: Some(r), method, block, .. } => match &*r.node {
                     ExprNode::Const { path } => {
                         let joined = path.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("::");
                         if joined == "ActionView::ViewHelpers" {
-                            !block_breaks(block) && is_view_helper_element(method.as_str())
+                            !block_breaks(block) && is_strict_view_element(method.as_str())
                         } else {
                             block.is_none() && found.contains(&(joined, method.as_str().to_string()))
                         }
@@ -5609,7 +5614,7 @@ fn is_html_safe_text(e: &Expr, index: &HashMap<Symbol, ClassId>) -> bool {
         Some(ExprNode::Const { path }) => {
             let joined = path.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("::");
             if joined == "ActionView::ViewHelpers" {
-                return !block_breaks(block) && is_view_helper_element(method.as_str());
+                return !block_breaks(block) && is_strict_view_element(method.as_str());
             }
             // Not an app helper given a block: a `break` in it answers the call with the block's value instead.
             if block.is_some() || !HELPER_METHODS.with(|h| h.borrow().contains_key(&joined)) {
