@@ -15815,7 +15815,13 @@ fn spin_shape(files: Vec<(String, String)>) -> Result<Vec<(String, String)>, Str
             // not in $(RUBY_SRC) (main.rb, runtime, app, config), and it
             // holds the call that starts the server: an edit of it alone
             // left `make build` with nothing to do.
-            makefile.1 = makefile.1.replacen("$(BUILD)/blog: $(RUBY_SRC)", "$(BUILD)/blog: bin/blog.rb $(RUBY_SRC)", 1);
+            // The flags of the last build are one too, rewritten only when they differ: a plain
+            // `make build` after `SPINEL_INCREMENTAL=1` otherwise kept the unit-built binary.
+            makefile.1 = makefile.1.replacen(
+                "$(BUILD)/blog: $(RUBY_SRC)",
+                "$(BUILD)/spinel-build-flags: FORCE\n\t@mkdir -p $(BUILD)\n\t@echo '$(SPINEL_BUILD_FLAGS)' | cmp -s - $@ || echo '$(SPINEL_BUILD_FLAGS)' > $@\nFORCE:\n\n$(BUILD)/blog: bin/blog.rb $(BUILD)/spinel-build-flags $(RUBY_SRC)",
+                1,
+            );
         } else if needs_bcrypt || needs_vips || needs_rqrcode || needs_nokogiri || needs_webauthn || needs_commonmarker || needs_redis || !extension_packages.is_empty() {
             return Err(
                 "spin_shape: Makefile dep-patch anchors not found (scaffold \
@@ -18361,7 +18367,8 @@ mod tests {
         assert!(mk.contains("SPINEL_BUILD_FLAGS ?= $(if $(SPINEL_INCREMENTAL),--incremental)\n"), "{mk}");
         assert!(!mk.contains("$(SPINEL) main.rb"), "{mk}");
         // The root `spin build` compiles is a prerequisite of the binary.
-        assert!(mk.contains("$(BUILD)/blog: bin/blog.rb $(RUBY_SRC) $(RBS_SRC)\n"), "{mk}");
+        assert!(mk.contains("$(BUILD)/blog: bin/blog.rb $(BUILD)/spinel-build-flags $(RUBY_SRC) $(RBS_SRC)\n"), "{mk}");
+        assert!(mk.contains("$(BUILD)/spinel-build-flags: FORCE\n"), "{mk}");
     }
 
     /// An app that names RQRCode (a QR code rendered as SVG) gets the
