@@ -298,13 +298,11 @@ fn an_unset_available_locales_is_an_error_for_a_locale_only_rails_files_make_ava
     assert!(!errors.iter().any(|e| e.contains("`pages/greeting`")), "{errors:#?}");
 }
 
-/// The two tests above, against Rails 8.1.4: with only `de.yml` and no
+/// The two tests above, against the Rails oracle: with only `de.yml` and no
 /// `available_locales`, `en` renders `welcome.en` and `fr` is invalid.
 #[test]
 fn rails_makes_its_own_en_available() {
-    let probe = r#"gem "railties", "8.1.4"; gem "activerecord", "8.1.4"; gem "actionmailer", "8.1.4"; require "rails"; require "sqlite3""#;
-    if !Command::new("ruby").args(["-e", probe]).status().is_ok_and(|s| s.success()) {
-        eprintln!("skipping: ruby with railties 8.1.4, actionmailer and sqlite3 not available");
+    if !rails_available() {
         return;
     }
     let root = scratch::dir("roundhouse-locale-templates-unset");
@@ -514,12 +512,10 @@ fn a_lone_segment_only_a_gem_makes_available_is_a_locale() {
     assert!(errors.iter().any(|e| e.contains("`pages/greeting`") && e.contains("makes `zh-Hans` available")), "{errors:#?}");
 }
 
-/// `greeting.zh-Hans.erb`, against Rails 8.1.4.
+/// `greeting.zh-Hans.erb`, against the Rails oracle.
 #[test]
 fn rails_reads_a_lone_segment_available_locales_names() {
-    let probe = r#"gem "railties", "8.1.4"; gem "activerecord", "8.1.4"; gem "actionmailer", "8.1.4"; require "rails"; require "sqlite3""#;
-    if !Command::new("ruby").args(["-e", probe]).status().is_ok_and(|s| s.success()) {
-        eprintln!("skipping: ruby with railties 8.1.4, actionmailer and sqlite3 not available");
+    if !rails_available() {
         return;
     }
     let root = scratch::dir("roundhouse-locale-templates-lone");
@@ -543,12 +539,10 @@ fn rails_reads_a_lone_segment_available_locales_names() {
 }
 
 /// A locale only a locale file outside the app's makes available
-/// (`de-CH`), against Rails 8.1.4: it renders `welcome.de`.
+/// (`de-CH`), against the Rails oracle: it renders `welcome.de`.
 #[test]
 fn rails_renders_a_gem_locales_parent_template() {
-    let probe = r#"gem "railties", "8.1.4"; gem "activerecord", "8.1.4"; gem "actionmailer", "8.1.4"; require "rails"; require "sqlite3""#;
-    if !Command::new("ruby").args(["-e", probe]).status().is_ok_and(|s| s.success()) {
-        eprintln!("skipping: ruby with railties 8.1.4, actionmailer and sqlite3 not available");
+    if !rails_available() {
         return;
     }
     let root = scratch::dir("roundhouse-locale-templates-gem");
@@ -572,12 +566,10 @@ fn rails_renders_a_gem_locales_parent_template() {
     );
 }
 
-/// The table, against Rails 8.1.4.
+/// The table, against the Rails oracle.
 #[test]
 fn rails_answers_the_table() {
-    let probe = r#"gem "railties", "8.1.4"; gem "activerecord", "8.1.4"; gem "actionmailer", "8.1.4"; require "rails"; require "sqlite3""#;
-    if !Command::new("ruby").args(["-e", probe]).status().is_ok_and(|s| s.success()) {
-        eprintln!("skipping: ruby with railties 8.1.4, actionmailer and sqlite3 not available");
+    if !rails_available() {
         return;
     }
     for fallbacks in [false, true] {
@@ -594,17 +586,32 @@ fn rails_answers_the_table() {
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(
             output.status.success() && stdout.contains("Rails agrees"),
-            "Rails 8.1.4 disagrees with the table (fallbacks: {fallbacks})\n=== stdout ===\n{stdout}\n=== stderr ===\n{}",
+            "Rails disagrees with the table (fallbacks: {fallbacks})\n=== stdout ===\n{stdout}\n=== stderr ===\n{}",
             String::from_utf8_lossy(&output.stderr)
         );
     }
 }
 
+fn rails_oracle() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/rails_oracle.rb")
+}
+
+fn rails_available() -> bool {
+    let probe = format!(
+        "require {:?}\nexit(RailsOracle.available?(\"railties\", \"activerecord\", \"actionmailer\", sqlite3: \">= 0\") ? 0 : 77)",
+        rails_oracle()
+    );
+    let ok = Command::new("ruby").args(["-e", &probe]).status().is_ok_and(|s| s.success());
+    if !ok {
+        eprintln!("skipping: the Rails oracle with railties, actionmailer and sqlite3 not available");
+    }
+    ok
+}
+
 fn rails(root: &Path, config: &str, asserts: &str) -> std::process::Output {
     let script = format!(
-        r#"gem "railties", "8.1.4"
-gem "activerecord", "8.1.4"
-gem "actionmailer", "8.1.4"
+        r#"require {oracle:?}
+RailsOracle.activate("railties", "activerecord", "actionmailer", sqlite3: ">= 0")
 ENV["DATABASE_URL"] = "sqlite3::memory:"
 require "rails"
 require "active_record/railtie"
@@ -629,6 +636,7 @@ load File.join({root:?}, "db/schema.rb")
 {asserts}puts "Rails agrees"
 "#,
         root = root.display().to_string(),
+        oracle = rails_oracle(),
     );
     Command::new("ruby").arg("-e").arg(&script).output().expect("ruby is on PATH")
 }

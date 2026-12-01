@@ -209,12 +209,15 @@ pub fn ingest_roda_app_with_vfs<V: Vfs + ?Sized>(vfs: &V, dir: &Path) -> IngestR
                 if view.name.as_str() == layout_stem {
                     view.name = Symbol::from("layouts/application");
                 }
-                rewrite_part_to_render(&mut view.body, &mut part_locals);
-                rewrite_flash_reads(&mut view.body);
                 app.views.push(view);
             }
         }
+        // After the skip: a dropped variant's `part(...)` kwargs would otherwise win the partial's locals.
         skip_non_locale_segments(&mut app, &lone_segments, None)?;
+        for view in &mut app.views {
+            rewrite_part_to_render(&mut view.body, &mut part_locals);
+            rewrite_flash_reads(&mut view.body);
+        }
         for view in &mut app.views {
             if let Some(locals) = part_locals.get(view.name.as_str()) {
                 view.strict_locals = Some(
