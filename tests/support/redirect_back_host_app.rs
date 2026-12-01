@@ -34,6 +34,17 @@ class BacksControllerTest < ActionDispatch::IntegrationTest
     assert_equal "http://www.example.com/fallback", response.location
     post "/back", headers: { "Referer" => "http://evil.example/x" }
     assert_equal "http://www.example.com/fallback", response.location
+    post "/back", headers: { "Referer" => "/search?next=https://other.example/x" }
+    assert_equal "http://www.example.com/search?next=https://other.example/x", response.location
+    post "/back", headers: { "Referer" => "/\\evil.example/x" }
+    assert_equal "http://www.example.com/fallback", response.location
+    post "/back", headers: { "Referer" => "http://www.example.com:3000/port" }
+    assert_equal "http://www.example.com:3000/port", response.location
+    post "/back", headers: { "Referer" => "http://user@www.example.com/u" }
+    assert_equal "http://user@www.example.com/u", response.location
+    host! "www.example.com:3000"
+    post "/back", headers: { "Referer" => "http://www.example.com:3000/same-port" }
+    assert_equal "http://www.example.com:3000/same-port", response.location
   end
 end
 "#,

@@ -27,17 +27,40 @@ module ActionController
     end
 
     # Not a prefix match on `base_url`: Rails' `_url_host_allowed?` compares the HOST alone, scheme and port aside,
-    # and allows a path with no host (`/x`, not `//x`).
+    # and allows a path with no host (`/x`, not `//x`); a referer `URI()` cannot parse (a backslash, a space) is refused.
     def referer_host_allowed?(ref, host)
+      return false if ref.include?("\\") || ref.include?(" ")
+      return !ref.start_with?("//") if ref.start_with?("/")
       scheme_end = ref.index("://")
-      return ref.start_with?("/") && !ref.start_with?("//") if scheme_end.nil?
+      return false if scheme_end.nil? || !uri_scheme?(ref[0, scheme_end].to_s)
       rest = ref[scheme_end + 3, ref.length - scheme_end - 3].to_s
       stop = rest.length
-      ["/", "?", "#", ":"].each do |mark|
+      ["/", "?", "#"].each do |mark|
         at = rest.index(mark)
         stop = at if !at.nil? && at < stop
       end
-      rest[0, stop].to_s == host.to_s
+      authority = rest[0, stop].to_s
+      at_sign = authority.rindex("@")
+      authority = authority[at_sign + 1, authority.length - at_sign - 1].to_s unless at_sign.nil?
+      host_without_port(authority) == host_without_port(host.to_s)
+    end
+
+    def uri_scheme?(text)
+      return false if text.empty?
+      first = text[0, 1].to_s
+      return false unless (first >= "a" && first <= "z") || (first >= "A" && first <= "Z")
+      text.each_char.all? { |c| (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c == "+" || c == "." || c == "-" }
+    end
+
+    # The request's host here carries its port, unlike Rails' `request.host`, so both sides drop it; a bracketed IPv6
+    # host keeps its colons.
+    def host_without_port(authority)
+      if authority.start_with?("[")
+        close = authority.index("]")
+        return close.nil? ? authority : authority[0, close + 1].to_s
+      end
+      colon = authority.index(":")
+      colon.nil? ? authority : authority[0, colon].to_s
     end
   end
 end
