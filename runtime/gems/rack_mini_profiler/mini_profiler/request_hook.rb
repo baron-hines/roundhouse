@@ -228,7 +228,7 @@ module Rack
         # Tep stamps text/html on an inline body that names no type, after this runs.
         content_type = "text/html; charset=utf-8" if content_type.nil? && res.file_path.empty? && !res.body.empty?
         return nil unless ctx.inject_js && !content_type.nil? && content_type.include?("text/html") && res.file_path.empty?
-        script = profile_script(page)
+        script = profile_script(page, csp_nonce(res))
         ctx.inject_js = false
         body = res.body
         index = body.rindex(/<\/body>/i)
@@ -251,11 +251,11 @@ module Rack
       end
 
       # views.rb's get_profile_script over html/profile_handler.js; an empty `current_id` is the gem's `current` being nil.
-      def profile_script_for(current_id, ids_value)
+      def profile_script_for(current_id, ids_value, nonce)
         config = MiniProfiler.config
         path = config.resources_path
         version = ASSET_VERSION
-        "<script async nonce=\"\" type=\"text/javascript\" id=\"mini-profiler\" src=\"" + path + "includes.js?v=" + version +
+        "<script async nonce=\"" + RequestHook.h(nonce) + "\" type=\"text/javascript\" id=\"mini-profiler\" src=\"" + path + "includes.js?v=" + version +
           "\" data-css-url=\"" + path + "includes.css?v=" + version +
           "\" data-version=\"" + version +
           "\" data-path=\"" + path +
@@ -276,8 +276,20 @@ module Rack
           "\" data-turbo-permanent=\"" + config.enable_hotwire_turbo_drive_support.to_s + "\"></script>\n"
       end
 
-      def profile_script(page)
-        profile_script_for(page.id, ids(page).join(","))
+      def profile_script(page, nonce)
+        profile_script_for(page.id, ids(page).join(","), nonce)
+      end
+
+      # The gem's `env["action_dispatch.content_security_policy_nonce"]`: Rails' CSP middleware draws the request's
+      # nonce whenever the app has a generator and writes it into the header, so the header is where this layer reads it.
+      def csp_nonce(res)
+        policy = header(res, "content-security-policy")
+        return "" if policy.nil?
+        start = policy.index("'nonce-")
+        return "" if start.nil?
+        rest = policy[start + 7, policy.length - start - 7].to_s
+        stop = rest.index("'")
+        stop.nil? ? "" : rest[0, stop].to_s
       end
 
       def serve_results(req, res)
@@ -316,7 +328,7 @@ module Rack
         # Not raw as the gem (4.0.0) writes both: request data could close the title or the script; the browser reads the same values either way.
         "<html>\n    <head>\n        <title>" + RequestHook.h(name) + " (" + duration + " ms) - Profiling Results</title>\n" \
           "        <script type='text/javascript'> var profiler = " + RequestHook.json_escape(json) + "; </script>\n" \
-          "        " + profile_script_for("", "[]") + "\n" \
+          "        " + profile_script_for("", "[]", "") + "\n" \
           "    </head>\n    <body>\n        <div class='profiler-result-full'></div>\n    </body>\n</html>\n"
       end
 
