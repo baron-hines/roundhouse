@@ -21586,6 +21586,10 @@ fn an_html_safe_method_is_trusted_by_its_owner_on_spinel() {
 mod scopeless_form_fields_app;
 #[path = "emit_and_run/scopeless_form_fields.rs"]
 mod scopeless_form_fields;
+#[path = "support/helper_super_tag_app.rs"]
+mod helper_super_tag_app;
+#[path = "emit_and_run/helper_super_tag.rs"]
+mod helper_super_tag;
 #[path = "support/content_tag_options.rs"]
 mod content_tag_options;
 

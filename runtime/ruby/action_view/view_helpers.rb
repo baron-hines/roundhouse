@@ -1317,6 +1317,14 @@ module ActionView
     # content default is nil, NOT "" — `content` is untyped, which
     # lands as C# `object`, and C# rejects any non-null default on a
     # reference-typed parameter (CS1763); `to_s` maps nil → "".
+    # Rails' legacy `tag(name, options, open, escape)` (TagHelper#tag given a name): one empty element, left open when
+    # `open` is true. What an app helper's `def tag(…) = super` reaches. Not `escape: false`: attribute values are always
+    # escaped here, which only a caller passing raw markup in an attribute would notice.
+    def self.tag(name, opts = EMPTY_HTML_OPTS, open = false, escape = true)
+      close = open ? ">" : " />"
+      "<#{name}#{render_attrs(opts.to_h)}#{close}"
+    end
+
     def self.content_tag(name, content = nil, opts = EMPTY_HTML_OPTS)
       n = content_tag_name(name.to_s)
       "<#{n}#{render_attrs(opts.to_h)}>#{content_tag_pre(n)}#{html_escape(content.to_s)}</#{n}>"
