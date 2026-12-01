@@ -313,7 +313,7 @@ fn emit_check_box(
     // Rails' `input_checked?`: a `checked:` option decides, `true` or `"checked"`, whatever the record holds.
     let checked_expr = if let Some(given) = given_checked {
         // Read once into a local: the option may be a query, and Rails evaluates it once.
-        let local = Symbol::from(format!("_checked_{field_str}"));
+        let local = Symbol::from(format!("rh_checked_{field_str}"));
         let read = || Expr::new(Span::synthetic(), ExprNode::Var { id: VarId(0), name: local.clone() });
         let eq = |rhs: Expr| send(Some(read()), "==", vec![rhs], None, false);
         let bind = Expr::new(Span::synthetic(), ExprNode::Assign {
@@ -563,23 +563,54 @@ fn emit_select(
     let mut name_id = name_id_attrs_for(binding, field_str, opts);
     // Rails' `Tags::Select` names a `multiple` select `field[]` and writes a hidden empty value of that name ahead of it,
     // so a submit with nothing chosen still sends the field (`include_hidden: false` drops it).
-    let mut multiple_hidden = None;
-    if multiple && let Some(start) = name_id.find(" name=\"") {
-        let end = name_id[start + 7..].find('"').map(|i| start + 7 + i).unwrap_or(name_id.len());
-        let name = format!("{}[]", &name_id[start + 7..end]);
-        name_id = format!("{} name=\"{name}\"{}", &name_id[..start], &name_id[end + 1..]);
-        let keep_hidden = !opts.iter().any(|(k, v)| {
-            matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { value } } if value.as_str() == "include_hidden")
-                && matches!(&*v.node, ExprNode::Lit { value: Literal::Bool { value: false } | Literal::Nil })
-        });
-        if keep_hidden {
-            let autocomplete = if ctx.hidden_autocomplete { " autocomplete=\"off\"" } else { "" };
-            multiple_hidden = Some(format!("<input name=\"{name}\" type=\"hidden\" value=\"\"{autocomplete} />"));
+    let opt = |key: &str| {
+        opts.iter()
+            .find(|(k, _)| matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { value } } if value.as_str() == key))
+            .map(|(_, v)| v.clone())
+    };
+    let mut multiple_hidden: Option<Expr> = None;
+    if multiple {
+        // An explicit `name:` is used as written, `[]` and all; only the generated one gains the suffix.
+        let name = match (opt("name"), name_id.find(" name=\"")) {
+            (Some(given), _) => Some(given),
+            (None, Some(start)) => {
+                let end = name_id[start + 7..].find('"').map(|i| start + 7 + i).unwrap_or(name_id.len());
+                let name = format!("{}[]", &name_id[start + 7..end]);
+                name_id = format!("{} name=\"{name}\"{}", &name_id[..start], &name_id[end + 1..]);
+                Some(lit_str(name))
+            }
+            (None, None) => None,
+        };
+        let include_hidden = opt("include_hidden");
+        let dropped = include_hidden
+            .as_ref()
+            .is_some_and(|v| matches!(&*v.node, ExprNode::Lit { value: Literal::Bool { value: false } | Literal::Nil }));
+        if let (Some(name), false) = (name, dropped) {
+            // Rails' `tag("input", disabled: html_options["disabled"], name:, type: "hidden", value: "", autocomplete: "off")`.
+            let sym = |s: &str| lit_sym(Symbol::from(s));
+            let mut hidden_opts: Vec<(Expr, Expr)> = opt("disabled").map(|d| (sym("disabled"), d)).into_iter().collect();
+            hidden_opts.push((sym("name"), name));
+            hidden_opts.push((sym("type"), lit_str("hidden".to_string())));
+            hidden_opts.push((sym("value"), lit_str(String::new())));
+            if ctx.hidden_autocomplete {
+                hidden_opts.push((sym("autocomplete"), lit_str("off".to_string())));
+            }
+            let mut hidden = vec![InterpPart::Text { value: "<input".to_string() }];
+            append_attr_parts(&mut hidden, &hidden_opts);
+            hidden.push(InterpPart::Text { value: " />".to_string() });
+            let hidden = Expr::new(Span::synthetic(), ExprNode::StringInterp { parts: hidden });
+            multiple_hidden = Some(match include_hidden {
+                Some(flag) if !matches!(&*flag.node, ExprNode::Lit { .. }) => Expr::new(
+                    Span::synthetic(),
+                    ExprNode::If { cond: flag, then_branch: hidden, else_branch: lit_str(String::new()) },
+                ),
+                _ => hidden,
+            });
         }
     }
     let mut parts: Vec<InterpPart> = Vec::new();
     if let Some(hidden) = multiple_hidden {
-        parts.push(InterpPart::Text { value: hidden });
+        parts.push(InterpPart::Expr { expr: hidden });
     }
     parts.push(InterpPart::Text { value: format!("<select{name_id}") });
     if multiple {
@@ -889,7 +920,7 @@ fn is_escape_call(e: &Expr) -> bool {
             matches!(method.as_str(), "h" | "html_escape")
                 && args.len() == 1
                 && matches!(&*r.node, ExprNode::Const { path }
-                    if path.last().is_some_and(|l| matches!(l.as_str(), "Util" | "ViewHelpers")))
+                    if matches!(path.iter().map(|s| s.as_str()).collect::<Vec<_>>().as_slice(), ["ERB", "Util"] | ["ActionView", "ViewHelpers"]))
         }
         _ => false,
     }
