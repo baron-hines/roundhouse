@@ -4863,6 +4863,11 @@ fn baked_propshaft_name(app: &App, rel: &str) -> Option<String> {
     })
 }
 
+fn propshaft_compiled(app: &App, rel: &str) -> Option<String> {
+    let (_, bytes) = app.binary_assets.iter().find(|(path, _)| path.strip_prefix("static/assets/") == Some(rel))?;
+    String::from_utf8(bytes.clone()).ok()
+}
+
 fn propshaft_logical_name(app: &App, rel: &str) -> Option<String> {
     if !app.binary_assets.iter().any(|(path, _)| path.strip_prefix("static/assets/") == Some(rel)) {
         return None;
@@ -4916,16 +4921,17 @@ fn ensure_static_assets(
         // its fingerprint.
         place_baked_stylesheet(&mut files, app, &rel, &content);
     }
-    // The baked graph holds the importmap's JS under its logical names, and the pins ask for Propshaft's fingerprints.
+    // Not the baked logical file: Propshaft's compile rewrote its RAILS_ASSET_URL calls into the fingerprinted bytes.
     for pin in app.importmap.iter().flat_map(|m| &m.pins) {
         let Some(rel) = pin.path.strip_prefix("/assets/") else { continue };
         let path = format!("static/assets/{rel}");
         if files.iter().any(|(p, _)| p == &path) {
             continue;
         }
-        let Some(logical) = propshaft_logical_name(app, rel) else { continue };
-        let logical = format!("static/assets/{logical}");
-        if let Some(content) = files.iter().find(|(p, _)| p == &logical).map(|(_, c)| c.clone()) {
+        if propshaft_logical_name(app, rel).is_none() {
+            continue;
+        }
+        if let Some(content) = propshaft_compiled(app, rel) {
             files.push((path, content));
         }
     }
@@ -13898,7 +13904,7 @@ const RAILS_JS: &str = "app/assets/javascripts";
 ///     tree that cannot build its assets at all because one pin is
 ///     unresolvable); naming it keeps the gap readable to whoever unpacks
 ///     the archive, which a silent drop would not.
-fn apply_makefile_asset_list(files: &mut [(String, String)], app: &App) {
+fn apply_makefile_asset_list(files: &mut Vec<(String, String)>, app: &App) {
     const BLOG_LIST: &str = "ASSET_JS := $(ASSETS)/turbo.min.js \\\n\
                              \x20           $(ASSETS)/stimulus.min.js \\\n\
                              \x20           $(ASSETS)/stimulus-loading.js \\\n\
@@ -13931,6 +13937,7 @@ fn apply_makefile_asset_list(files: &mut [(String, String)], app: &App) {
     let mut gems: Vec<(String, String, String)> = Vec::new();
     let mut unsourced: Vec<String> = Vec::new();
     let mut digested: Vec<(String, String)> = Vec::new();
+    let mut compiled_js: Vec<(String, String)> = Vec::new();
     for rel in &rels {
         if has(&format!("app/javascript/{rel}")) || has(&format!("vendor/javascript/{rel}")) {
             targets.push(rel.clone());
@@ -13940,7 +13947,16 @@ fn apply_makefile_asset_list(files: &mut [(String, String)], app: &App) {
             .find(|source| has(source))
         {
             targets.push(rel.clone());
-            digested.push((rel.clone(), source));
+            let source_text = files.iter().find(|(p, _)| p == &source).map(|(_, c)| c.as_str());
+            match propshaft_compiled(app, rel) {
+                // Not the logical source: Propshaft's compile rewrote its RAILS_ASSET_URL calls.
+                Some(compiled) if source_text != Some(compiled.as_str()) => {
+                    let built = format!("app/assets/builds/{rel}");
+                    compiled_js.push((built.clone(), compiled));
+                    digested.push((rel.clone(), built));
+                }
+                _ => digested.push((rel.clone(), source)),
+            }
         } else if let Some((_, gem, gem_dir)) = GEM_JS_BUNDLES.iter().find(|(file, _, _)| file == rel) {
             targets.push(rel.clone());
             gems.push((rel.clone(), (*gem).to_string(), (*gem_dir).to_string()));
@@ -14016,6 +14032,7 @@ fn apply_makefile_asset_list(files: &mut [(String, String)], app: &App) {
     }
 
     apply_makefile_asset_blocks(files, BLOG_LIST, &list, &rules);
+    files.extend(compiled_js);
 
     // The rules above shell out to `bundle exec ruby -e ...find_by_name`,
     // which answers only for a gem IN THE BUNDLE. The scaffold's
@@ -17514,10 +17531,11 @@ mod tests {
                 .map(|p| crate::app::ImportmapPin { name: p.to_string(), path: p.to_string() })
                 .collect(),
         });
-        app.binary_assets = ["static/assets/application-bfcdf840.js", "static/assets/controllers/index-ee64e1f1.js"]
-            .iter()
-            .map(|p| (p.to_string(), Vec::new()))
-            .collect();
+        // application's compiled bytes differ from its source (a rewritten RAILS_ASSET_URL); index's do not.
+        app.binary_assets = vec![
+            ("static/assets/application-bfcdf840.js".to_string(), b"import \"/assets/logo-1234abcd.svg\"".to_vec()),
+            ("static/assets/controllers/index-ee64e1f1.js".to_string(), Vec::new()),
+        ];
         let mut files = vec![
             ("Makefile".to_string(), makefile),
             ("Gemfile".to_string(), gemfile),
@@ -17526,8 +17544,10 @@ mod tests {
             ("app/javascript/stray.js".to_string(), String::new()),
         ];
         apply_makefile_asset_list(&mut files, &app);
-        let mk = &files.iter().find(|(p, _)| p == "Makefile").unwrap().1;
-        assert!(mk.contains("$(ASSETS)/application-bfcdf840.js: app/javascript/application.js\n"), "{mk}");
+        let mk = &files.iter().find(|(p, _)| p == "Makefile").unwrap().1.clone();
+        assert!(mk.contains("$(ASSETS)/application-bfcdf840.js: app/assets/builds/application-bfcdf840.js\n"), "{mk}");
+        let built = files.iter().find(|(p, _)| p == "app/assets/builds/application-bfcdf840.js").map(|(_, c)| c.as_str());
+        assert_eq!(built, Some("import \"/assets/logo-1234abcd.svg\""));
         assert!(mk.contains("$(ASSETS)/controllers/index-ee64e1f1.js: app/javascript/controllers/index.js\n"), "{mk}");
         // Not an asset ingest compiled: a name that only looks fingerprinted stays unbuilt.
         assert!(mk.contains("NOT BUILT — `stray-0123abcd.js`"), "{mk}");
