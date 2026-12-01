@@ -534,7 +534,7 @@ fn walk_stmt(stmt: &Expr, ctx: &ViewCtx) -> Vec<Expr> {
             block: Some(block),
             ..
         } if method.as_str() == "each" && args.is_empty() => {
-            let ExprNode::Lambda { params, rest_param, extra_params, body, block_style, .. } = &*block.node else {
+            let ExprNode::Lambda { params, rest_param, extra_params, block_locals, body, block_style, .. } = &*block.node else {
                 return vec![todo_io_append("each block shape", stmt.span)];
             };
             let var_name = params
@@ -562,6 +562,7 @@ fn walk_stmt(stmt: &Expr, ctx: &ViewCtx) -> Vec<Expr> {
                 ExprNode::Lambda { rest_param: rest_param.clone(), extra_params: extra_params.clone(),
                     params: params.clone(),
                     block_param: None,
+                    block_locals: block_locals.clone(),
                     body: inner_body,
                     block_style: *block_style,
                 },
@@ -588,7 +589,7 @@ fn walk_stmt(stmt: &Expr, ctx: &ViewCtx) -> Vec<Expr> {
         // or `<% card.with_item do %> markup <% end %>`). Kept as written; a template body is captured into a string
         // the block returns, as an output helper's is, not left as buffer writes the block does not own.
         ExprNode::Send { recv: Some(recv), method, args, block: Some(block), parenthesized } => {
-            let ExprNode::Lambda { rest_param, extra_params, params, block_param, body, block_style } = &*block.node else {
+            let ExprNode::Lambda { rest_param, extra_params, params, block_param, block_locals, body, block_style } = &*block.node else {
                 return vec![stmt.clone()];
             };
             if !block_body_is_template(body) {
@@ -615,6 +616,7 @@ fn walk_stmt(stmt: &Expr, ctx: &ViewCtx) -> Vec<Expr> {
                     extra_params: extra_params.clone(),
                     params: params.clone(),
                     block_param: block_param.clone(),
+                    block_locals: block_locals.clone(),
                     body: seq(cap_stmts),
                     block_style: *block_style,
                 },
@@ -1475,7 +1477,7 @@ fn emit_io_append(arg: &Expr, ctx: &ViewCtx) -> Vec<Expr> {
         parenthesized,
     } = &*inner.node
     {
-        if let ExprNode::Lambda { rest_param, extra_params, params, block_param, body, block_style } = &*block.node {
+        if let ExprNode::Lambda { rest_param, extra_params, params, block_param, block_locals, body, block_style } = &*block.node {
             if block_body_is_template(body) {
                 // NESTED CAPTURES NEED DISTINCT NAMES. A block-with-block
                 // helper (campfire's rooms/show wraps `messages_tag` inside
@@ -1573,6 +1575,7 @@ fn emit_io_append(arg: &Expr, ctx: &ViewCtx) -> Vec<Expr> {
                     ExprNode::Lambda { rest_param: rest_param.clone(), extra_params: extra_params.clone(),
                         params: params.clone(),
                         block_param: block_param.clone(),
+                        block_locals: block_locals.clone(),
                         body: seq(cap_stmts),
                         block_style: *block_style,
                     },
@@ -1736,6 +1739,7 @@ fn turbo_stream_collection_fragment(
                 rest_param: None,
                 params: vec![var],
                 block_param: None,
+                block_locals: Vec::new(),
                 body: accumulator_append_call(html, &cap_ctx),
                 block_style: BlockStyle::Brace,
             },
@@ -2596,6 +2600,7 @@ mod tests {
                         rest_param: None,
                         params: Vec::new(),
                         block_param: None,
+                        block_locals: Vec::new(),
                         body: inner,
                         block_style: crate::expr::BlockStyle::Do,
                     },
@@ -2861,6 +2866,7 @@ mod tests {
             ExprNode::Lambda { extra_params: Vec::new(), rest_param: None,
                 params: Vec::new(),
                 block_param: None,
+                block_locals: Vec::new(),
                 body: buf_append(str_lit("inner")),
                 block_style: BlockStyle::Do,
             },

@@ -845,6 +845,7 @@ fn each_destroy(rows: Expr) -> Expr {
             params: vec![var.clone()],
             rest_param: None,
             block_param: None,
+            block_locals: Vec::new(),
             body: no_arg_send(var_ref(var), "destroy"),
             block_style: crate::expr::BlockStyle::Brace,
         },

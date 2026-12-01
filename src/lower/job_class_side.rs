@@ -533,6 +533,7 @@ pub fn apply_job_class_side(app: &mut App) -> Vec<Diagnostic> {
                         params: Vec::new(),
                         rest_param: None,
                         block_param: None,
+                        block_locals: Vec::new(),
                         body: block_body,
                         block_style: crate::expr::BlockStyle::Do,
                     },

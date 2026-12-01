@@ -492,6 +492,10 @@ mod cable_broadcast_json;
 mod encrypted_session_cookie_contract;
 #[path = "emit_and_run/encrypted_session_cookie.rs"]
 mod encrypted_session_cookie;
+#[path = "support/each_with_index.rs"]
+mod each_with_index_contract;
+#[path = "emit_and_run/each_with_index.rs"]
+mod each_with_index;
 #[path = "support/index_with.rs"]
 mod index_with_contract;
 #[path = "emit_and_run/index_with.rs"]

@@ -12,6 +12,8 @@
 //! `Array#each_with_index` compiles and means the same thing when the offset
 //! is zero / omitted. A non-zero offset becomes `index = __with_index_i + offset`
 //! at the top of the block so the caller's binding keeps its name and value.
+//! `index` is then a block-local (`|item, __with_index_i; index|`), as the
+//! parameter was, so the assignment leaves a method local `index` alone.
 //!
 //! Shared home (not a Spinel-only emit patch): every target gets the flatter
 //! call, and CRuby/`each_with_index` semantics match `each.with_index`.
@@ -121,9 +123,9 @@ pub(crate) fn rewrite_node(expr: &mut Expr) {
     };
 }
 
-/// Rename the index parameter to `__with_index_i` and prepend
-/// `index = __with_index_i + offset` so the block body keeps reading
-/// the caller's name at the offset-adjusted value.
+/// Rename the index parameter to `__with_index_i`, declare `index` a
+/// block-local and prepend `index = __with_index_i + offset` so the block
+/// body keeps reading the caller's name at the offset-adjusted value.
 fn inject_offset_binding(block: &mut Expr, offset: Expr, span: crate::span::Span) {
     let ExprNode::Lambda { extra_params, params, .. } = &*block.node else {
         return;
@@ -136,10 +138,13 @@ fn inject_offset_binding(block: &mut Expr, offset: Expr, span: crate::span::Span
     }
     let index_name = params[1].clone();
     let tmp = unique_index_temp(block, &index_name);
-    let ExprNode::Lambda { params, body, .. } = &mut *block.node else {
+    let ExprNode::Lambda { params, block_locals, body, .. } = &mut *block.node else {
         return;
     };
     params[1] = tmp.clone();
+    if index_name != tmp {
+        block_locals.push(index_name.clone());
+    }
 
     let mut tmp_var = Expr::new(
         span,
@@ -250,6 +255,7 @@ mod tests {
                 params: params.iter().map(|p| Symbol::from(*p)).collect(),
                 rest_param: None,
                 block_param: None,
+                block_locals: Vec::new(),
                 body,
                 block_style: Default::default(),
             },
@@ -315,13 +321,14 @@ mod tests {
             panic!("expected Send");
         };
         assert_eq!(method.as_str(), "each_with_index");
-        let ExprNode::Lambda { extra_params, params, body, .. } = &*block.as_ref().unwrap().node else {
+        let ExprNode::Lambda { extra_params, params, block_locals, body, .. } = &*block.as_ref().unwrap().node else {
             panic!("expected Lambda");
         };
         if !extra_params.is_empty() {
             panic!("expected Lambda")
         }
         assert_eq!(params[1].as_str(), "__with_index_i");
+        assert_eq!(block_locals, &[Symbol::from("index")]);
         let ExprNode::Seq { exprs } = &*body.node else {
             panic!("expected Seq, got {}", body.node.kind_str());
         };
@@ -371,6 +378,7 @@ mod tests {
                 params: vec![Symbol::from("item")],
                 rest_param: Some(Symbol::from("rest")),
                 block_param: None,
+                block_locals: Vec::new(),
                 body: lit_int(0),
                 block_style: Default::default(),
             },
@@ -470,6 +478,22 @@ mod tests {
         for body in [op_assigned, var("__with_index_i")] {
             assert_eq!(index_param_after_offset(lambda(&["item", "__with_index_i"], body)), "__with_index_i");
         }
+    }
+
+    #[test]
+    fn an_index_parameter_named_like_the_temp_stays_a_parameter_only() {
+        let each = send(Some(var("items")), "each", vec![], None);
+        let block = lambda(&["item", "__with_index_i"], var("__with_index_i"));
+        let mut expr = send(Some(each), "with_index", vec![lit_int(1)], Some(block));
+        rewrite(&mut expr);
+        let ExprNode::Send { block, .. } = &*expr.node else {
+            panic!("expected Send");
+        };
+        let ExprNode::Lambda { params, block_locals, .. } = &*block.as_ref().unwrap().node else {
+            panic!("expected Lambda");
+        };
+        assert_eq!(params[1].as_str(), "__with_index_i");
+        assert!(block_locals.is_empty(), "{block_locals:?}");
     }
 
     #[test]

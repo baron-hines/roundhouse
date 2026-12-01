@@ -125,6 +125,12 @@ pub fn overlay() -> super::emit_and_run::Overlay {
     __index_with_key + " " + seen.to_a.flatten.join(",")
   end
 
+  def self.next_beside_an_outer_key
+    __index_with_key = "kept"
+    seen = %w[x].index_with { |n| n = "y"; next "seen" if n; "unseen" }
+    __index_with_key + " " + seen.to_a.flatten.join(",")
+  end
+
   def self.queried_outer
     __index_with_key = "old"
     [1].index_with { defined?(__index_with_key.even?) }
@@ -154,5 +160,6 @@ raise "a method called like the key: #{Article.called_key.inspect}" unless Artic
 raise "a pattern binding an outer local: #{Article.pattern_bound_outer.inspect}" unless Article.pattern_bound_outer == "new x,seen"
 raise "an outer local inside defined?: #{Article.queried_outer.inspect}" unless Article.queried_outer == { 1 => nil }
 raise "an assigned parameter beside an outer local: #{Article.reassigned_beside_an_outer_key.inspect}" unless Article.reassigned_beside_an_outer_key == "kept x,seen"
+raise "an assigned parameter and a next beside an outer local: #{Article.next_beside_an_outer_key.inspect}" unless Article.next_beside_an_outer_key == "kept x,seen"
 puts "index_with contract passed"
 "#;
