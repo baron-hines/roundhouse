@@ -23449,3 +23449,7 @@ mod typed_store_rails;
 mod serialize_coder_where_contract;
 #[path = "emit_and_run/serialize_coder_where.rs"]
 mod serialize_coder_where;
+#[path = "support/template_iteration_app.rs"]
+mod template_iteration_app;
+#[path = "emit_and_run/template_iteration.rs"]
+mod template_iteration;

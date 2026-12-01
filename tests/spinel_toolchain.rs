@@ -1058,3 +1058,7 @@ mod keyword_splat_beside_keywords;
 mod forwarding_spinel_native;
 #[path = "spinel_toolchain/forwarding_spinel_native.rs"]
 mod forwarding_spinel_native_tests;
+#[path = "support/template_iteration_app.rs"]
+mod template_iteration_app;
+#[path = "spinel_toolchain/template_iteration.rs"]
+mod template_iteration;

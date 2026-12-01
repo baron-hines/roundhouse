@@ -533,7 +533,7 @@ fn walk_stmt(stmt: &Expr, ctx: &ViewCtx) -> Vec<Expr> {
             args,
             block: Some(block),
             ..
-        } if method.as_str() == "each" && args.is_empty() => {
+        } if is_template_iteration(method.as_str(), args) => {
             let ExprNode::Lambda { params, rest_param, extra_params, block_locals, body, block_style, .. } = &*block.node else {
                 return vec![todo_io_append("each block shape", stmt.span)];
             };
@@ -545,12 +545,14 @@ fn walk_stmt(stmt: &Expr, ctx: &ViewCtx) -> Vec<Expr> {
             // objects. Real Rails templates iterate via `e.full_message`;
             // rewrite that bareword projection back to the local so it
             // type-checks against spinel's runtime.
-            let body = if is_errors_each(recv) {
+            let body = if method.as_str() == "each" && is_errors_each(recv) {
                 rewrite_errors_each_body(body, &var_name)
             } else {
                 body.clone()
             };
-            let inner_ctx = ctx.with_locals([var_name.clone()]);
+            let inner_ctx = ctx.with_locals(
+                params.iter().chain(extra_params.iter().map(|p| &p.name)).map(|p| p.as_str().to_string()),
+            );
             let inner_stmts = walk_body(&body, &inner_ctx);
             let inner_body = if inner_stmts.len() == 1 {
                 inner_stmts.into_iter().next().unwrap()
@@ -572,9 +574,9 @@ fn walk_stmt(stmt: &Expr, ctx: &ViewCtx) -> Vec<Expr> {
                 ExprNode::Send {
                     recv: Some(recv.clone()),
                     method: method.clone(),
-                    args: Vec::new(),
+                    args: args.clone(),
                     block: Some(block_lambda),
-                    parenthesized: false,
+                    parenthesized: !args.is_empty(),
                 },
             )]
         }
@@ -2234,6 +2236,17 @@ pub(super) fn record_segment_method(a: &Expr, ctx: &ViewCtx) -> Option<&'static 
 /// enclosing name rather than counted in the context because the walk
 /// reaches nested blocks through several recursion paths and a counter
 /// threaded through all of them is a second source of truth.
+/// A `<% coll.<m> do … %>` whose block runs over a collection or a count: ERB's buffer writes inside it land in the
+/// page, as `each`'s do. Not the slot capture below, which keeps only what the block returns, and that a `<% %>`
+/// iteration drops (lobsters' hat requests, `each_with_index`, rendered nothing).
+fn is_template_iteration(method: &str, args: &[Expr]) -> bool {
+    match method {
+        "each" | "each_with_index" | "reverse_each" | "each_pair" | "each_key" | "each_value" | "times" => args.is_empty(),
+        "each_slice" | "each_cons" | "each_with_object" | "upto" | "downto" | "step" => args.len() == 1,
+        _ => false,
+    }
+}
+
 fn next_capture_name(outer: &str) -> String {
     let Some(rest) = outer.strip_prefix("_cap") else {
         return "_cap".to_string();
