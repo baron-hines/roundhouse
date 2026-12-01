@@ -4516,7 +4516,7 @@ module ActiveRecord
         if index < args.length
           value = args[index]
           # Rails' `quote_bound_value`: an Array is its quoted elements joined, an empty one NULL, as the named binds do.
-          result = result + (value.is_a?(Array) ? (value.empty? ? "NULL" : escape_list(value)) : bound_text(value))
+          result = result + (value.is_a?(Array) ? bound_list(value) : bound_text(value))
         else
           result = result + "?"
         end
@@ -4576,10 +4576,16 @@ module ActiveRecord
       named_bind_start?(ch) || (ch >= "0" && ch <= "9")
     end
 
-    def escape_list(vals)
+    # `quote_bound_value`'s list: joined by "," with no space, which `to_sql` shows.
+    def bound_list(vals)
+      return "NULL" if vals.empty?
+      escape_list(vals, ",")
+    end
+
+    def escape_list(vals, separator = ", ")
       out = []
       vals.each { |v| out << ActiveRecord.adapter.escape_value(v) }
-      out.join(", ")
+      out.join(separator)
     end
 
     # ---- bound values -----------------------------------------------
