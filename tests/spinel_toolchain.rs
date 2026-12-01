@@ -162,6 +162,10 @@ fn ordinary_class_body_calls_run_natively() {
         .run_spinel_with_rbs(class_body_calls_contract::ASSERTIONS)
         .assert_passes();
 }
+#[path = "support/select_pairs_required_app.rs"]
+mod select_pairs_required_app;
+#[path = "spinel_toolchain/select_pairs_required.rs"]
+mod select_pairs_required;
 #[path = "support/dry_initializer.rs"]
 mod dry_initializer;
 #[path = "support/data_factory.rs"]
