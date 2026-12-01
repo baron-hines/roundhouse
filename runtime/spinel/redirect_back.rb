@@ -27,13 +27,18 @@ module ActionController
     end
 
     # Not a prefix match on `base_url`: Rails' `_url_host_allowed?` compares the HOST alone, scheme and port aside,
-    # and allows a path with no host (`/x`, not `//x`); a referer `URI()` cannot parse (a backslash, a space) is refused.
+    # and allows a path with no host (`/x`); a referer `URI()` cannot parse (a backslash, a space, a port not in digits) is refused.
     def referer_host_allowed?(ref, host)
       return false if ref.include?("\\") || ref.include?(" ")
-      return !ref.start_with?("//") if ref.start_with?("/")
-      scheme_end = ref.index("://")
-      return false if scheme_end.nil? || !uri_scheme?(ref[0, scheme_end].to_s)
-      rest = ref[scheme_end + 3, ref.length - scheme_end - 3].to_s
+      if ref.start_with?("//")
+        rest = ref[2, ref.length - 2].to_s
+      elsif ref.start_with?("/")
+        return true
+      else
+        scheme_end = ref.index("://")
+        return false if scheme_end.nil? || !uri_scheme?(ref[0, scheme_end].to_s)
+        rest = ref[scheme_end + 3, ref.length - scheme_end - 3].to_s
+      end
       stop = rest.length
       ["/", "?", "#"].each do |mark|
         at = rest.index(mark)
@@ -42,7 +47,11 @@ module ActionController
       authority = rest[0, stop].to_s
       at_sign = authority.rindex("@")
       authority = authority[at_sign + 1, authority.length - at_sign - 1].to_s unless at_sign.nil?
-      host_without_port(authority) == host_without_port(host.to_s)
+      referer_host = host_without_port(authority)
+      return false if referer_host.empty?
+      port = authority[referer_host.length, authority.length - referer_host.length].to_s
+      return false unless port.empty? || (port.start_with?(":") && port.each_char.drop(1).all? { |c| c >= "0" && c <= "9" })
+      referer_host == host_without_port(host.to_s)
     end
 
     def uri_scheme?(text)
