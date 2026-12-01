@@ -103,7 +103,7 @@ module ActiveRecord
     def escape_list(vals, separator = ", ")
       out = []
       vals.each do |v|
-        v = v.id if v.is_a?(ActiveRecord::Base)
+        v = v._primary_key_value if v.is_a?(ActiveRecord::Base)
         out << ActiveRecord.adapter.escape_value(v)
       end
       out.join(separator)
