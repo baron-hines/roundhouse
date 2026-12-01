@@ -15148,7 +15148,10 @@ fn apply_spinel_int_overflow(files: &mut [(String, String)], app: &App) {
     let flag = format!("--int-overflow={mode}");
     let Some((_, makefile)) = files.iter_mut().find(|(p, _)| p == "Makefile") else { return };
     for (from, to) in [
-        ("\t$(SPIN) build\n".to_string(), format!("\t$(SPIN) build -- {flag}\n")),
+        (
+            "\t$(SPIN) build -- $(SPINEL_BUILD_FLAGS)\n".to_string(),
+            format!("\t$(SPIN) build -- {flag} $(SPINEL_BUILD_FLAGS)\n"),
+        ),
         ("\t$(SPINEL) main.rb $(RBS_FLAG) -o $@".to_string(), format!("\t$(SPINEL) main.rb $(RBS_FLAG) {flag} -o $@")),
         ("$(SPINEL_TEST_FLAGS) $< -o $@".to_string(), format!("$(SPINEL_TEST_FLAGS) {flag} $< -o $@")),
     ] {
@@ -15787,11 +15790,11 @@ fn spin_shape(files: Vec<(String, String)>) -> Result<Vec<(String, String)>, Str
         let dep_patches: [(&str, &str); 3] = [
             (
                 "SPINEL ?= spinel",
-                "SPINEL ?= spinel\nSPIN   ?= spin\n\n# Package deps for the per-test compiles, from spin itself.\n# `--strict-require` is stripped: the app binary wants an\n# unresolvable require to be fatal, a test tree requires\n# gems with no spinel surface (vips, mocha, webmock) and\n# must still compile far enough to report its type errors.\nSPIN_TEST_FLAGS = $(shell $(SPIN) flags 2>/dev/null | sed -e 's/--strict-require //' -e 's/--require-gate //')",
+                "SPINEL ?= spinel\nSPIN   ?= spin\n\n# `make build SPINEL_INCREMENTAL=1` reuses the C units of the last build that did not\n# change. Not by default: no inlining across units, so the binary is slower.\nSPINEL_BUILD_FLAGS ?= $(if $(SPINEL_INCREMENTAL),--incremental)\n\n# Package deps for the per-test compiles, from spin itself.\n# `--strict-require` is stripped: the app binary wants an\n# unresolvable require to be fatal, a test tree requires\n# gems with no spinel surface (vips, mocha, webmock) and\n# must still compile far enough to report its type errors.\nSPIN_TEST_FLAGS = $(shell $(SPIN) flags 2>/dev/null | sed -e 's/--strict-require //' -e 's/--require-gate //')",
             ),
             (
                 "\t$(SPINEL) main.rb $(RBS_FLAG) -o $@",
-                "\t$(SPIN) build\n\tcp build/bin/blog $@",
+                "\t$(SPIN) build -- $(SPINEL_BUILD_FLAGS)\n\tcp build/bin/blog $@",
             ),
             (
                 "\t$(SPINEL) $(RBS_FLAG) $(SPINEL_TEST_FLAGS) $< -o $@",
@@ -15812,7 +15815,14 @@ fn spin_shape(files: Vec<(String, String)>) -> Result<Vec<(String, String)>, Str
             // not in $(RUBY_SRC) (main.rb, runtime, app, config), and it
             // holds the call that starts the server: an edit of it alone
             // left `make build` with nothing to do.
-            makefile.1 = makefile.1.replacen("$(BUILD)/blog: $(RUBY_SRC)", "$(BUILD)/blog: bin/blog.rb $(RUBY_SRC)", 1);
+            // The flags of the last build are one too, rewritten only when they differ: a plain
+            // `make build` after `SPINEL_INCREMENTAL=1` otherwise kept the unit-built binary.
+            // Through the environment: a quoted literal broke on a flag with an apostrophe.
+            makefile.1 = makefile.1.replacen(
+                "$(BUILD)/blog: $(RUBY_SRC)",
+                "$(BUILD)/spinel-build-flags: export SPINEL_BUILD_FLAGS_NOW = $(SPINEL_BUILD_FLAGS)\n$(BUILD)/spinel-build-flags: FORCE\n\t@mkdir -p $(BUILD)\n\t@printf '%s\\n' \"$$SPINEL_BUILD_FLAGS_NOW\" | cmp -s - $@ || printf '%s\\n' \"$$SPINEL_BUILD_FLAGS_NOW\" > $@\n.PHONY: FORCE\nFORCE:\n\n$(BUILD)/blog: bin/blog.rb $(BUILD)/spinel-build-flags $(RUBY_SRC)",
+                1,
+            );
         } else if needs_bcrypt || needs_vips || needs_rqrcode || needs_nokogiri || needs_webauthn || needs_commonmarker || needs_redis || !extension_packages.is_empty() {
             return Err(
                 "spin_shape: Makefile dep-patch anchors not found (scaffold \
@@ -18353,10 +18363,14 @@ mod tests {
 
         let mk = get("Makefile");
         assert!(mk.contains("SPIN   ?= spin"), "{mk}");
-        assert!(mk.contains("\t$(SPIN) build\n\tcp build/bin/blog $@"), "{mk}");
+        assert!(mk.contains("\t$(SPIN) build -- $(SPINEL_BUILD_FLAGS)\n\tcp build/bin/blog $@"), "{mk}");
+        // A development rebuild opts in to spinel's unit cache; the default build stays whole.
+        assert!(mk.contains("SPINEL_BUILD_FLAGS ?= $(if $(SPINEL_INCREMENTAL),--incremental)\n"), "{mk}");
         assert!(!mk.contains("$(SPINEL) main.rb"), "{mk}");
         // The root `spin build` compiles is a prerequisite of the binary.
-        assert!(mk.contains("$(BUILD)/blog: bin/blog.rb $(RUBY_SRC) $(RBS_SRC)\n"), "{mk}");
+        assert!(mk.contains("$(BUILD)/blog: bin/blog.rb $(BUILD)/spinel-build-flags $(RUBY_SRC) $(RBS_SRC)\n"), "{mk}");
+        assert!(mk.contains("$(BUILD)/spinel-build-flags: FORCE\n"), "{mk}");
+        assert!(mk.contains(".PHONY: FORCE\nFORCE:\n"), "{mk}");
     }
 
     /// An app that names RQRCode (a QR code rendered as SVG) gets the
@@ -18457,7 +18471,7 @@ mod tests {
         let lock = get(&with, "spin.lock");
         assert!(lock.contains("[lock.webauthn]") && lock.contains(&format!("ref = \"{WEBAUTHN_PACKAGE_SHA}\"")), "{lock}");
         let mk = get(&with, "Makefile");
-        assert!(mk.contains("\t$(SPIN) build\n\tcp build/bin/blog $@"), "{mk}");
+        assert!(mk.contains("\t$(SPIN) build -- $(SPINEL_BUILD_FLAGS)\n\tcp build/bin/blog $@"), "{mk}");
 
         for model in [
             "class Credential\nend\n",
