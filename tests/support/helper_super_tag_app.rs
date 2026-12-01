@@ -15,8 +15,9 @@ pub fn app() -> emit_and_run::Overlay {
         .edit(
             "app/views/articles/index.html.erb",
             "<%= turbo_stream_from \"articles\" %>\n",
-            "<%= turbo_stream_from \"articles\" %>\n<p id=\"self\"><%= tag :link, href: \"/s/1\", rel: \"self\" %></p>\n<p id=\"classes\"><%= tag :hr, class: { rule: true, gone: false } %></p>\n",
+            "<%= turbo_stream_from \"articles\" %>\n<p id=\"self\"><%= tag :link, href: \"/s/1\", rel: \"self\" %></p>\n<p id=\"classes\"><%= tag :hr, class: { rule: true, gone: false } %></p>\n<p id=\"tagger\"><%= Tagger.new.tag { \"t\" } %></p>\n",
         )
+        .write("app/models/tagger.rb", "class Tagger\n  def tag\n    yield\n  end\nend\n")
         .write(
             TEST,
             r#"require "test_helper"
@@ -27,6 +28,7 @@ class HelperSuperTagsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_includes response.body, %(<p id="self"><link href="/s/1" rel="self"></p>)
     assert_includes response.body, %(<p id="classes"><hr class="rule"></p>)
+    assert_includes response.body, %(<p id="tagger">t</p>)
   end
 end
 "#,

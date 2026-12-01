@@ -5479,7 +5479,9 @@ fn is_html_safe_call(e: &Expr, index: &HashMap<Symbol, ClassId>) -> bool {
 /// slices of their own, after this one.
 fn helpers_called_with_block(lcs: &[LibraryClass], app: &App) -> crate::det::HashSet<Symbol> {
     fn walk(e: &Expr, out: &mut crate::det::HashSet<Symbol>) {
-        if let ExprNode::Send { method, block: Some(_), .. } = &*e.node {
+        if let ExprNode::Send { recv, method, block: Some(_), .. } = &*e.node
+            && recv.as_ref().is_none_or(|r| matches!(&*r.node, ExprNode::SelfRef))
+        {
             out.insert(method.clone());
         }
         e.node.for_each_child(&mut |c| walk(c, out));
