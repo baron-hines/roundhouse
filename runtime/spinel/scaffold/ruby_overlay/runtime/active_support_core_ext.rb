@@ -577,7 +577,7 @@ unless defined?(ActiveSupport::HashWithIndifferentAccess)
           (indifferent ? other : other.to_hash).each_pair do |key, value|
             value = block.call(convert_key(key), self[key], value) if block && key?(key)
             # Not converted again from another indifferent Hash: its values are already, and a copy shares them.
-            indifferent ? regular_writer(convert_key(key), value) : self[key] = value
+            regular_writer(convert_key(key), indifferent ? value : convert_value(value))
           end
         end
         self
