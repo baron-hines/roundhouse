@@ -50,6 +50,12 @@ class BacksControllerTest < ActionDispatch::IntegrationTest
     assert_equal "http://www.example.com:/empty-port", response.location
     post "/back", headers: { "Referer" => "///x" }
     assert_equal "http://www.example.com/fallback", response.location
+    ["/\t/evil.example/x", "/a%zz", "/a[b", "http://www.example.com/a<b"].each do |unparsed|
+      post "/back", headers: { "Referer" => unparsed }
+      assert_equal "http://www.example.com/fallback", response.location, unparsed.inspect
+    end
+    post "/back", headers: { "Referer" => "/a%2Fb" }
+    assert_equal "http://www.example.com/a%2Fb", response.location
     host! "www.example.com:3000"
     post "/back", headers: { "Referer" => "http://www.example.com:3000/same-port" }
     assert_equal "http://www.example.com:3000/same-port", response.location

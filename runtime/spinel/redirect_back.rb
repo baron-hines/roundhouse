@@ -27,9 +27,10 @@ module ActionController
     end
 
     # Not a prefix match on `base_url`: Rails' `_url_host_allowed?` compares the HOST alone, scheme and port aside,
-    # and allows a path with no host (`/x`); a referer `URI()` cannot parse (a backslash, a space, a port not in digits) is refused.
+    # and allows a path with no host (`/x`); a referer `URI()` cannot parse (a character outside RFC 3986, a bad
+    # escape, a port not in digits) is refused.
     def referer_host_allowed?(ref, host)
-      return false if ref.include?("\\") || ref.include?(" ")
+      return false unless uri_text?(ref)
       if ref.start_with?("//")
         rest = ref[2, ref.length - 2].to_s
       elsif ref.start_with?("/")
@@ -52,6 +53,27 @@ module ActionController
       port = authority[referer_host.length, authority.length - referer_host.length].to_s
       return false unless port.empty? || (port.start_with?(":") && port.each_char.drop(1).all? { |c| c >= "0" && c <= "9" })
       referer_host == host_without_port(host.to_s)
+    end
+
+    # Not a reject list: `URI()` refuses every character RFC 3986 leaves out (`<`, `|`, a tab, any non-ASCII), and a
+    # `%` not followed by two hex digits; brackets pass only where an IPv6 host can stand, before any path.
+    def uri_text?(text)
+      allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~:/?#@!$&'()*+,;="
+      hex = "0123456789ABCDEFabcdef"
+      path_from = text.start_with?("/") ? 0 : (text.index("/", (text.index("://") || -3) + 3) || text.length)
+      i = 0
+      while i < text.length
+        c = text[i, 1].to_s
+        if c == "%"
+          return false unless i + 2 < text.length && hex.include?(text[i + 1, 1].to_s) && hex.include?(text[i + 2, 1].to_s)
+        elsif c == "[" || c == "]"
+          return false if i >= path_from
+        elsif !allowed.include?(c)
+          return false
+        end
+        i += 1
+      end
+      true
     end
 
     def uri_scheme?(text)
