@@ -1187,6 +1187,22 @@ fn a_loop_strings_def_after_its_alias_method_replaces_it() {
     single_case(&[("alias_then_def_host", source)], "  include AliasThenDefHost\n", "label", "new");
 }
 
+/// A loop string's `def label` written before its own `alias_method :label,
+/// :seed`: the alias runs last and replaces the `def`, as Ruby runs the
+/// string top to bottom (#2410).
+#[test]
+fn a_loop_strings_alias_method_after_its_def_replaces_it() {
+    let source = "module DefThenAliasHost\n  extend ActiveSupport::Concern\n\n  def seed\n    \"seed\"\n  end\n\n  %w[x].each { |m| class_eval \"def label\\n  \\\"string\\\"\\nend\\nalias_method :label, :seed\" }\nend\n";
+    single_case(&[("def_then_alias_host", source)], "  include DefThenAliasHost\n", "label", "seed");
+}
+
+/// The same in a plain module (#2410).
+#[test]
+fn a_plain_modules_loop_string_alias_method_after_its_def_replaces_it() {
+    let source = "module DefThenAliasPlainHost\n  def seed\n    \"plain seed\"\n  end\n\n  %w[x].each { |m| class_eval \"def label\\n  \\\"string\\\"\\nend\\nalias_method :label, :seed\" }\nend\n";
+    single_case(&[("def_then_alias_plain_host", source)], "  include DefThenAliasPlainHost\n", "label", "plain seed");
+}
+
 /// A body `def label` written before the loop: the loop's `alias_method
 /// :label, :value` replaces it, as Ruby runs the alias later (#2278).
 #[test]

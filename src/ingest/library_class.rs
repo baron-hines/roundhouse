@@ -5145,6 +5145,9 @@ fn walk_decl_body_hosted<'pr>(
         // the alias in Ruby. One the body defined before the loop is replaced by the copy.
         let receiver = if mode.is_class_side() { MethodReceiver::Class } else { MethodReceiver::Instance };
         let top_level = string_top_level_starts(&wrapped);
+        // This string's copies, by method index, with their `alias_method`'s offset in it: a `def` the string
+        // writes before the alias doesn't replace the copy (#2410).
+        let mut aliased_here: Vec<(usize, u32)> = Vec::new();
         let mut unknown_calls = unknown_calls;
         unknown_calls.retain(|call| {
             if in_hook(call.span) || call.decisions & crate::expr::SINGLETON_BODY != 0 || !top_level.contains(&call.span.start) {
@@ -5186,9 +5189,11 @@ fn walk_decl_body_hosted<'pr>(
                     if !from_eval.contains(&at) {
                         from_eval.push(at);
                     }
+                    aliased_here.push((at, call.span.start));
                 }
                 None => {
                     from_eval.push(out.methods.len());
+                    aliased_here.push((out.methods.len(), call.span.start));
                     out.methods.push(copy);
                 }
             }
@@ -5201,6 +5206,8 @@ fn walk_decl_body_hosted<'pr>(
             call
         }));
         for mut method in methods {
+            // (where the string writes it, before the span moves to the loop's)
+            let written = method.name_span;
             mark_constants(&mut method.body);
             for param in &mut method.params {
                 if let Some(default) = param.default.as_mut() {
@@ -5214,6 +5221,11 @@ fn walk_decl_body_hosted<'pr>(
             // At the loop: the carrier spans (`ingest_concern_class_method_spans`) name it, as they do the body's `def`s.
             method.name_span = if in_hook(method.name_span) { at_hook } else { at_loop };
             match out.methods.iter().position(|m| m.name == method.name && m.receiver == method.receiver) {
+                // This string's `alias_method` written after the `def` ran last: its copy stands (#2410).
+                Some(at)
+                    if !in_hook(written)
+                        && !written.is_synthetic()
+                        && aliased_here.iter().any(|&(copied, alias_at)| copied == at && alias_at > written.start) => {}
                 // A later string's `def` replaces an earlier string's, as Ruby runs them in order.
                 Some(at) if from_eval.contains(&at) => out.methods[at] = method,
                 Some(_) => {}
