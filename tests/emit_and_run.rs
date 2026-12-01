@@ -411,6 +411,10 @@ mod erb_template_contract;
 mod bare_permit_contract;
 #[path = "support/data_paths.rs"]
 mod data_paths_contract;
+#[path = "support/rfc822_zone_app.rs"]
+mod rfc822_zone_app;
+#[path = "emit_and_run/rfc822_zone.rs"]
+mod rfc822_zone;
 #[path = "support/eager_load_filter.rs"]
 mod eager_load_filter_contract;
 #[path = "emit_and_run/data_paths.rs"]

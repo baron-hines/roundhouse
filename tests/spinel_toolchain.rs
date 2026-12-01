@@ -114,6 +114,10 @@ mod singleton_url_options;
 mod layout_controller_name_app;
 #[path = "spinel_toolchain/layout_controller_name.rs"]
 mod layout_controller_name;
+#[path = "support/rfc822_zone_app.rs"]
+mod rfc822_zone_app;
+#[path = "spinel_toolchain/rfc822_zone.rs"]
+mod rfc822_zone;
 #[path = "support/json_held_values_app.rs"]
 mod json_held_values_app;
 #[path = "spinel_toolchain/json_held_values.rs"]
