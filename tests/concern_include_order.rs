@@ -1386,3 +1386,19 @@ fn an_included_hooks_alias_method_gives_way_to_the_includers_later_alias() {
 fn an_included_hooks_alias_method_gives_way_to_the_includers_later_alias_method() {
     single_case(&[HOOK_ALIAS_LABELED], "  def other\n    \"own\"\n  end\n\n  include HookAliasLabeled\n\n  alias_method :label, :other\n", "label", "own");
 }
+
+const HOOK_ALIAS_SETTER: (&str, &str) = ("hook_alias_setter", "module HookAliasSetter\n  extend ActiveSupport::Concern\n\n  def discard(value)\n    \"discarded\"\n  end\n\n  included do\n    alias_method :value=, :discard\n  end\nend\n");
+
+/// The controller's `attr_accessor :value`, written after the `include`,
+/// defines `value=` over the hook's alias of it: the setter assigns
+/// `@value`, `"set"`, where the alias would leave it `"unset"` (#2349).
+#[test]
+fn an_included_hooks_setter_alias_gives_way_to_the_includers_later_accessor() {
+    single_case(&[HOOK_ALIAS_SETTER], "  include HookAliasSetter\n\n  attr_accessor :value\n\n  def written\n    @value = \"unset\"\n    self.value = \"set\"\n    @value\n  end\n", "written", "set");
+}
+
+/// The same with `attr_writer :value` (#2349).
+#[test]
+fn an_included_hooks_setter_alias_gives_way_to_the_includers_later_writer() {
+    single_case(&[HOOK_ALIAS_SETTER], "  include HookAliasSetter\n\n  attr_writer :value\n\n  def written\n    @value = \"unset\"\n    self.value = \"set\"\n    @value\n  end\n", "written", "set");
+}

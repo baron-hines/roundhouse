@@ -6724,8 +6724,8 @@ fn splice_concerns_into_controllers(app: &mut App, resolver: &crate::analyze::Co
         // the hook defines `from`: a def of the controller's own, or a module a later `include` (or a `prepend`, or
         // an argument of the same `include`, which Ruby includes first) brings. The alias is left out there, as
         // before (#2349). So it is where something besides the alias defines `to`: the controller after the
-        // `include` (a def, or its own `alias`, `delegate` or reader), or another hook's or this hook's other calls
-        // and defs, whose order lowering doesn't keep.
+        // `include` (a def, or its own `alias`, `delegate`, reader or writer), or another hook's or this hook's other
+        // calls and defs, whose order lowering doesn't keep.
         // A hook that ran on a module the controller includes (`wrapped`) aliases there: none is carried.
         let first_include = included_statements.first().map(|(at, _)| *at);
         let defines = |module: &crate::ident::ClassId, name: &Symbol| {
@@ -6745,7 +6745,12 @@ fn splice_concerns_into_controllers(app: &mut App, resolver: &crate::analyze::Co
                             if entries.iter().any(|(key, _)| sym(key).is_some_and(|k| k.as_str() == "prefix")))
                 }),
                 "alias_method" | "define_method" => args.first().and_then(sym).as_ref() == Some(name),
-                "attr_reader" | "attr_accessor" => args.iter().any(|arg| sym(arg).as_ref() == Some(name)),
+                // (a reader defines `x`, a writer `x=`, an accessor both)
+                "attr_reader" | "attr_writer" | "attr_accessor" => args.iter().filter_map(sym).any(|attr| {
+                    let reader = method.as_str() != "attr_writer" && attr == *name;
+                    let writer = method.as_str() != "attr_reader" && name.as_str().strip_suffix('=') == Some(attr.as_str());
+                    reader || writer
+                }),
                 _ => false,
             }
         };
