@@ -6724,13 +6724,14 @@ fn splice_concerns_into_controllers(app: &mut App, resolver: &crate::analyze::Co
         // the hook defines `from`: a def of the controller's own, or a module a later `include` (or a `prepend`, or
         // an argument of the same `include`, which Ruby includes first) brings. The alias is left out there, as
         // before (#2349). So it is where something besides the alias defines `to`: the controller after the
-        // `include`, or another hook's or this hook's other calls and defs, whose order lowering doesn't keep.
+        // `include` (a def, or its own `alias`, `delegate` or reader), or another hook's or this hook's other calls
+        // and defs, whose order lowering doesn't keep.
         // A hook that ran on a module the controller includes (`wrapped`) aliases there: none is carried.
         let first_include = included_statements.first().map(|(at, _)| *at);
         let defines = |module: &crate::ident::ClassId, name: &Symbol| {
             [&module_methods, &hook_methods].iter().any(|methods| methods.get(module).is_some_and(|defs| defs.iter().any(|m| m.name == *name)))
         };
-        let hook_defines = |call: &crate::expr::Expr, name: &Symbol| {
+        let call_defines = |call: &crate::expr::Expr, name: &Symbol| {
             let crate::expr::ExprNode::Send { method, args, .. } = &*call.node else { return false };
             let sym = |arg: &crate::expr::Expr| match &*arg.node {
                 crate::expr::ExprNode::Lit { value: crate::expr::Literal::Sym { value } } => Some(value.clone()),
@@ -6743,7 +6744,8 @@ fn splice_concerns_into_controllers(app: &mut App, resolver: &crate::analyze::Co
                         || matches!(&*arg.node, crate::expr::ExprNode::Hash { entries, .. }
                             if entries.iter().any(|(key, _)| sym(key).is_some_and(|k| k.as_str() == "prefix")))
                 }),
-                "alias_method" => args.first().and_then(sym).as_ref() == Some(name),
+                "alias_method" | "define_method" => args.first().and_then(sym).as_ref() == Some(name),
+                "attr_reader" | "attr_accessor" => args.iter().any(|arg| sym(arg).as_ref() == Some(name)),
                 _ => false,
             }
         };
@@ -6758,7 +6760,12 @@ fn splice_concerns_into_controllers(app: &mut App, resolver: &crate::analyze::Co
             };
             let (Some(to), Some(from)) = (name(0), name(1)) else { return false };
             let Some(at) = filter_order.iter().find(|(_, m)| m == module).map(|(at, _)| *at).or(first_include) else { return false };
-            if controller.body[at..].iter().any(|item| matches!(item, ControllerBodyItem::Action { action, .. } if action.name == from || action.name == to)) {
+            // (a def, or a call that defines one: the keyword `alias` is ingested as `alias_method`)
+            if controller.body[at..].iter().any(|item| match item {
+                ControllerBodyItem::Action { action, .. } => action.name == from || action.name == to,
+                ControllerBodyItem::Unknown { expr, .. } => call_defines(expr, &from) || call_defines(expr, &to),
+                _ => false,
+            }) {
                 return false;
             }
             let own_chain = ancestry.of_statements(&[vec![module.clone()]], &inherited);
@@ -6771,7 +6778,7 @@ fn splice_concerns_into_controllers(app: &mut App, resolver: &crate::analyze::Co
             }
             !hooks.iter().any(|other| {
                 hook_methods.get(other).is_some_and(|defs| defs.iter().any(|m| m.name == to))
-                    || module_delegates.get(other).into_iter().flatten().any(|other_call| !std::ptr::eq(other_call, call) && hook_defines(other_call, &to))
+                    || module_delegates.get(other).into_iter().flatten().any(|other_call| !std::ptr::eq(other_call, call) && call_defines(other_call, &to))
             })
         };
         for module in wrapped {

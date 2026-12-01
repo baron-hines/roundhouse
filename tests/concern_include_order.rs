@@ -1372,3 +1372,17 @@ fn an_included_hooks_alias_method_gives_way_to_its_later_delegate() {
     let source = "module HookAliasThenDelegate\n  extend ActiveSupport::Concern\n\n  def value\n    \"real\"\n  end\n\n  included do\n    alias_method :label, :value\n    delegate :label, to: :source_one\n  end\nend\n";
     single_case(&[("hook_alias_then_delegate", source)], "  include HookAliasThenDelegate\n", "label", "source one");
 }
+
+
+/// The controller's own `alias label other`, written after the `include`,
+/// replaces the hook's alias: `"own"` (#2349).
+#[test]
+fn an_included_hooks_alias_method_gives_way_to_the_includers_later_alias() {
+    single_case(&[HOOK_ALIAS_LABELED], "  def other\n    \"own\"\n  end\n\n  include HookAliasLabeled\n\n  alias label other\n", "label", "own");
+}
+
+/// The same with `alias_method :label, :other` (#2349).
+#[test]
+fn an_included_hooks_alias_method_gives_way_to_the_includers_later_alias_method() {
+    single_case(&[HOOK_ALIAS_LABELED], "  def other\n    \"own\"\n  end\n\n  include HookAliasLabeled\n\n  alias_method :label, :other\n", "label", "own");
+}
