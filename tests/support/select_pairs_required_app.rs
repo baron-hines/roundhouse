@@ -27,7 +27,7 @@ pub fn app() -> emit_and_run::Overlay {
         )
         .write(
             "app/views/select_probes/show.html.erb",
-            "<%= form_with model: @article, url: \"/select_probe\" do |f| %>\n<p id=\"pairs\"><%= f.select :title, Article::SOURCES.to_a %></p>\n<p id=\"required\"><%= f.select :body, [ [ \"None\", \"n\" ], [ \"Some\", \"s\" ] ], required: true %></p>\n<p id=\"sized\"><%= f.select :body, [ [ \"None\", \"n\" ] ], required: true, size: 3 %></p>\n<p id=\"custom\"><%= f.check_box :title, {}, \"h\", \"no\" %></p>\n<p id=\"forced\"><%= f.check_box :body, { disabled: true, checked: true }, aria: { describedby: \"hint\" } %></p>\n<p id=\"bare\"><%= f.check_box :body, { form: \"other\", include_hidden: false } %></p>\n<p id=\"unforced\"><%= f.check_box :title, { checked: false } %></p>\n<% end %>\n",
+            "<%= form_with model: @article, url: \"/select_probe\" do |f| %>\n<p id=\"pairs\"><%= f.select :title, Article::SOURCES.to_a %></p>\n<p id=\"required\"><%= f.select :body, [ [ \"None\", \"n\" ], [ \"Some\", \"s\" ] ], required: true %></p>\n<p id=\"sized\"><%= f.select :body, [ [ \"None\", \"n\" ] ], required: true, size: 3 %></p>\n<p id=\"one_row\"><%= f.select :body, [ [ \"None\", \"n\" ] ], required: true, size: \"1\" %></p>\n<p id=\"no_prompt\"><%= f.select :body, [ [ \"None\", \"n\" ] ], prompt: nil, required: true %></p>\n<p id=\"custom\"><%= f.check_box :title, {}, \"h\", \"no\" %></p>\n<p id=\"forced\"><%= f.check_box :body, { disabled: true, checked: true }, aria: { describedby: \"hint\" } %></p>\n<p id=\"bare\"><%= f.check_box :body, { form: \"other\", include_hidden: false } %></p>\n<p id=\"unforced\"><%= f.check_box :title, { checked: false } %></p>\n<% end %>\n",
         )
         .write(
             TEST,
@@ -39,6 +39,8 @@ class SelectProbesControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal %(<p id="pairs"><select name="article[title]" id="article_title"><option value="g">Gravatar</option><option selected="selected" value="h">GitHub</option></select></p>), response.body[%r{<p id="pairs">.*?</p>}]
     assert_equal %(<p id="required"><select name="article[body]" id="article_body" required="required"><option value="" label=" "></option><option value="n">None</option><option selected="selected" value="s">Some</option></select></p>), response.body[%r{<p id="required">.*?</p>}]
+    assert_equal %(<p id="one_row"><select name="article[body]" id="article_body" required="required" size="1"><option value="" label=" "></option><option value="n">None</option></select></p>), response.body[%r{<p id="one_row">.*?</p>}]
+    assert_equal %(<p id="no_prompt"><select name="article[body]" id="article_body" required="required"><option value="" label=" "></option><option value="n">None</option></select></p>), response.body[%r{<p id="no_prompt">.*?</p>}]
     assert_equal %(<p id="custom"><input name="article[title]" type="hidden" value="no" /><input type="checkbox" value="h" checked="checked" name="article[title]" id="article_title" /></p>), response.body[%r{<p id="custom">.*?</p>}]
     assert_equal %(<p id="forced"><input name="article[body]" disabled="disabled" type="hidden" value="0" /><input disabled="disabled" type="checkbox" value="aria {describedby: &quot;hint&quot;}" checked="checked" name="article[body]" id="article_body" /></p>), response.body[%r{<p id="forced">.*?</p>}]
     assert_equal %(<p id="bare"><input form="other" type="checkbox" value="1" name="article[body]" id="article_body" /></p>), response.body[%r{<p id="bare">.*?</p>}]

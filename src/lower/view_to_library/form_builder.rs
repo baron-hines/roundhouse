@@ -545,10 +545,13 @@ fn emit_select(
             // Unclassified choices shape — keep the runtime seam (the
             // CRuby overlay's select_options_for). Honest residue: the
             // strict trees will refuse it, naming the site.
-            None => (
-                Vec::new(),
-                view_helpers_call("select_options_for", vec![choices.clone(), value_read]),
-            ),
+            None => {
+                let mut options = blank_option_prefix(include_blank);
+                options.push(InterpPart::Expr {
+                    expr: view_helpers_call("select_options_for", vec![choices.clone(), value_read]),
+                });
+                (Vec::new(), string_interp(options))
+            }
         };
     parts.push(InterpPart::Expr { expr: options_expr });
     parts.push(InterpPart::Text { value: "</select>".to_string() });
@@ -566,12 +569,28 @@ fn placeholder_required(opts: &[(Expr, Expr)]) -> bool {
             _ => None,
         })
     };
-    let is_true = |v: &Expr| matches!(&*v.node, ExprNode::Lit { value: Literal::Bool { value: true } });
-    value_of("required").is_some_and(is_true)
-        && value_of("multiple").is_none_or(|v| matches!(&*v.node, ExprNode::Lit { value: Literal::Bool { value: false } }))
-        && value_of("size").is_none_or(|v| matches!(&*v.node, ExprNode::Lit { value: Literal::Int { value: 1 } }))
-        && value_of("prompt").is_none()
-        && value_of("include_blank").is_none()
+    // Literal truthiness only: a value known at render alone is left to the select as written.
+    let truthy = |v: &Expr| match &*v.node {
+        ExprNode::Lit { value: Literal::Bool { value } } => Some(*value),
+        ExprNode::Lit { value: Literal::Nil } => Some(false),
+        ExprNode::Lit { value: Literal::Str { .. } | Literal::Int { .. } | Literal::Sym { .. } } => Some(true),
+        _ => None,
+    };
+    let inactive = |name: &str| value_of(name).is_none_or(|v| truthy(v) == Some(false));
+    // `html_options.fetch("size", 1).to_i == 1`.
+    let one_row = value_of("size").is_none_or(|v| match &*v.node {
+        ExprNode::Lit { value: Literal::Int { value } } => *value == 1,
+        ExprNode::Lit { value: Literal::Str { value } } => {
+            value.trim_start().chars().take_while(|c| c.is_ascii_digit()).collect::<String>() == "1"
+        }
+        _ => false,
+    });
+    // `include_blank: false` on a required select raises in Rails; it stays without the blank here.
+    value_of("required").is_some_and(|v| truthy(v) == Some(true))
+        && inactive("multiple")
+        && one_row
+        && inactive("prompt")
+        && value_of("include_blank").is_none_or(|v| matches!(&*v.node, ExprNode::Lit { value: Literal::Nil }))
 }
 
 /// Compile-time select-option rendering — replaces the runtime
