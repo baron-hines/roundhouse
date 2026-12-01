@@ -113,7 +113,7 @@ raise "cache-control" unless res.headers["Cache-Control"] == "must-revalidate, p
 req = mp_request("GET", "/csp", "", "")
 res = Tep::Response.new
 RequestHooks.request_begin(req, res)
-res.headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self' 'nonce-Q3s+/9w=='"
+res.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'nonce-c3R5bGU='; script-src 'self' 'nonce-Q3s+/9w=='"
 res.body = "<html><body><p>hi</p></body></html>"
 RequestHooks.request_end(req, res)
 raise "no nonce: #{res.body}" unless res.body.include?("<script async nonce=\"Q3s+/9w==\" type=\"text/javascript\" id=\"mini-profiler\"")

@@ -285,9 +285,19 @@ module Rack
       def csp_nonce(res)
         policy = header(res, "content-security-policy")
         return "" if policy.nil?
-        start = policy.index("'nonce-")
+        # The directive a `<script>` is checked against, as CSP falls back: not another directive's nonce.
+        directives = policy.split(";").map { |d| d.strip }
+        ["script-src-elem", "script-src", "default-src"].each do |name|
+          found = directives.find { |d| d == name || d.start_with?(name + " ") }
+          return directive_nonce(found) unless found.nil?
+        end
+        ""
+      end
+
+      def directive_nonce(directive)
+        start = directive.index("'nonce-")
         return "" if start.nil?
-        rest = policy[start + 7, policy.length - start - 7].to_s
+        rest = directive[start + 7, directive.length - start - 7].to_s
         stop = rest.index("'")
         stop.nil? ? "" : rest[0, stop].to_s
       end
