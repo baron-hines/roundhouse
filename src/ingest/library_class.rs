@@ -5284,7 +5284,9 @@ fn string_top_level_starts(wrapped: &str) -> Vec<u32> {
 /// `alias_method` or `alias`, a `define_method` of a literal name. A string can define one name more than once;
 /// the walk keeps only one of them, so these say which ran last (#2410).
 /// Where a string's top-level statements define names, by name: `None` where the statement may define any
-/// name (a splat or a constant this can't read).
+/// name. Only the forms read here count as defining nothing else: a `def`, `alias`, accessor, `alias_method`
+/// or `define_method` with names it can read, a constant write, and a visibility call on symbols. Any other
+/// statement (`mattr_reader`, `delegate`, a block, a splat) is `None`, so a copy gives way to it, as on main.
 fn string_top_level_definers(wrapped: &str) -> Vec<(Option<String>, u32)> {
     super::prism::scope(|| {
         let parsed = super::prism::parse_silent(wrapped.as_bytes());
@@ -5302,9 +5304,7 @@ fn string_top_level_definers(wrapped: &str) -> Vec<(Option<String>, u32)> {
                     out.push((Some(constant_id_str(&def.name()).to_string()), at));
                 }
             } else if let Some(alias) = stmt.as_alias_method_node() {
-                if let Some(name) = alias_keyword_name(&alias.new_name()) {
-                    out.push((Some(name), at));
-                }
+                out.push((alias_keyword_name(&alias.new_name()), at));
             } else if let Some(call) = stmt.as_call_node()
                 && call.receiver().is_none_or(|r| r.as_self_node().is_some())
             {
@@ -5330,13 +5330,12 @@ fn string_top_level_definers(wrapped: &str) -> Vec<(Option<String>, u32)> {
                             }
                         }
                     }
-                    b"alias_method" | b"define_method" => {
-                        if let Some(name) = args.first().and_then(symbol_value) {
-                            out.push((Some(name), at));
-                        }
-                    }
-                    _ => {}
+                    b"alias_method" | b"define_method" => out.push((args.first().and_then(symbol_value), at)),
+                    b"private" | b"public" | b"protected" if args.iter().all(|arg| arg.as_symbol_node().is_some()) => {}
+                    _ => out.push((None, at)),
                 }
+            } else if stmt.as_constant_write_node().is_none() {
+                out.push((None, at));
             }
         }
         out

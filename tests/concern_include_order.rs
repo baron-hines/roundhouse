@@ -1266,6 +1266,21 @@ fn a_loop_strings_star_operator_def_after_its_alias_method_keeps_the_copy() {
     single_case(&[("star_def_after_alias_host", source)], "  include StarDefAfterAliasHost\n", "label", "seed");
 }
 
+/// A loop string's `mattr_reader :label` after its `alias_method :label,
+/// :seed` may define `label`: the copy doesn't stand over it. (Main refuses
+/// the string's `label`; that refusal is accepted here too.) (#2410)
+#[test]
+fn a_loop_strings_mattr_reader_after_its_alias_method_keeps_no_copy() {
+    let source = "module MattrAfterAliasHost\n  extend ActiveSupport::Concern\n\n  def seed\n    \"seed\"\n  end\n\n  %w[x].each { |m| class_eval \"mattr_reader :label\\nalias_method :label, :seed\\nmattr_reader :label\" }\nend\n";
+    let (emitted, errors) = single_app(&[("mattr_after_alias_host", source)], "  include MattrAfterAliasHost\n", "label").emit(BuildTarget::Ruby);
+    if !errors.is_empty() {
+        return;
+    }
+    let controller = std::fs::read_to_string(emitted.join("app/controllers/single_controller.rb")).expect("the controller");
+    let copies_seed = controller.split("def label").skip(1).any(|rest| rest.split("\n  end").next().is_some_and(|body| body.contains("\"seed\"")));
+    assert!(!copies_seed, "{controller}");
+}
+
 /// A loop string that defines `seed` itself before its `alias_method
 /// :label, :seed`: the alias copies the string's `seed`, not the body's
 /// (#2410).
