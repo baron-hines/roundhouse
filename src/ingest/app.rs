@@ -6352,7 +6352,9 @@ fn splice_concerns_into_controllers(app: &mut App, resolver: &crate::analyze::Co
     let mut module_includes: HashMap<crate::ident::ClassId, Vec<crate::ident::ClassId>> =
         HashMap::default();
     // An `included do … delegate … end` runs in the includer: its forwarders are the controller's (`controller_delegates`).
-    let module_delegates: HashMap<crate::ident::ClassId, Vec<crate::expr::Expr>> = app
+    // So does its `alias_method :to, :from` of two literal symbols (#2349): lowering copies the controller's `from`.
+    // One block's calls keep their source order.
+    let mut module_delegates: HashMap<crate::ident::ClassId, Vec<crate::expr::Expr>> = app
         .concern_model_items
         .iter()
         .map(|(module, items)| {
@@ -6371,6 +6373,11 @@ fn splice_concerns_into_controllers(app: &mut App, resolver: &crate::analyze::Co
         })
         .filter(|(_, calls)| !calls.is_empty())
         .collect();
+    for (module, aliases) in &app.concern_hook_aliases {
+        let calls = module_delegates.entry(module.clone()).or_default();
+        calls.extend(aliases.iter().cloned());
+        calls.sort_by_key(|call| (call.span.file.0, call.span.start));
+    }
     // A module opened more than once (a source gem's, reopened by the
     // app in `lib/` or an initializer) has every opening's methods, read
     // in load order: Bundler loads the gem before the app's code runs, so
@@ -6707,14 +6714,29 @@ fn splice_concerns_into_controllers(app: &mut App, resolver: &crate::analyze::Co
             }
             wrapped.extend(carried.get(module).into_iter().flatten().copied());
         }
+        // A hook's `alias_method :to, :from` reads `from` as it stands at the `include` that ran it. One the
+        // controller defines itself after that `include` is not it yet, but lowering would copy that one: the
+        // alias is left out there, as before (#2349). The first `include`'s place when the module's isn't known.
+        let first_include = included_statements.first().map(|(at, _)| *at);
+        let runs_here = |module: &crate::ident::ClassId, call: &crate::expr::Expr| {
+            let crate::expr::ExprNode::Send { method, args, .. } = &*call.node else { return true };
+            if method.as_str() != "alias_method" {
+                return true;
+            }
+            let Some(crate::expr::ExprNode::Lit { value: crate::expr::Literal::Sym { value: from } }) = args.get(1).map(|arg| &*arg.node) else {
+                return true;
+            };
+            let Some(at) = filter_order.iter().find(|(_, m)| m == module).map(|(at, _)| *at).or(first_include) else { return true };
+            !controller.body[at..].iter().any(|item| matches!(item, ControllerBodyItem::Action { action, .. } if action.name == *from))
+        };
         for module in wrapped {
-            for call in module_delegates.get(module).into_iter().flatten() {
+            for call in module_delegates.get(module).into_iter().flatten().filter(|call| runs_here(module, call)) {
                 methods.push(ControllerBodyItem::Unknown { expr: call.clone(), leading_comments: Vec::new(), leading_blank_line: false });
             }
         }
         // Then the hooks that ran here, in the order they ran.
         for module in &hooks {
-            for call in module_delegates.get(module).into_iter().flatten() {
+            for call in module_delegates.get(module).into_iter().flatten().filter(|call| runs_here(module, call)) {
                 methods.push(ControllerBodyItem::Unknown { expr: call.clone(), leading_comments: Vec::new(), leading_blank_line: false });
             }
         }
@@ -11585,7 +11607,7 @@ pub(super) fn append_concern_items(
     keep: impl Fn(&crate::ident::ClassId) -> bool,
 ) -> Vec<(crate::ident::ClassId, Vec<super::library_class::ConcernEnumDecl>)> {
     use super::library_class::ConcernModelScan;
-    let ConcernModelScan { items, enums, guarded, class_attrs, prepended } = scan;
+    let ConcernModelScan { items, enums, guarded, class_attrs, prepended, hook_aliases } = scan;
     // A guarded item's `at` counts the unconditional items before it in
     // its own file; offset it by what earlier files already hold.
     for (id, items) in guarded.into_iter().filter(|(id, _)| keep(id)) {
@@ -11599,6 +11621,9 @@ pub(super) fn append_concern_items(
     }
     for (id, items) in prepended.into_iter().filter(|(id, _)| keep(id)) {
         app.concern_prepended_items.entry(id).or_default().extend(items);
+    }
+    for (id, calls) in hook_aliases.into_iter().filter(|(id, _)| keep(id)) {
+        app.concern_hook_aliases.entry(id).or_default().extend(calls);
     }
     // A reopened module's second `cattr_accessor` seed for a name the
     // first already holds is the same declaration; the first stands.

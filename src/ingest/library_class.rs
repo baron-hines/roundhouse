@@ -8476,6 +8476,10 @@ pub(in crate::ingest) struct ConcernModelScan {
     /// `prepended do` items, keyed by module: the same model DSL, run on
     /// the classes that `prepend` the module instead of including it.
     pub prepended: Vec<(ClassId, Vec<crate::dialect::ModelBodyItem>)>,
+    /// A concern's `included do` `alias_method :to, :from` of two literal
+    /// symbols, keyed by module: the block runs it on the includer, which the
+    /// controller splice gives it to (#2349). Still unclaimed for models.
+    pub hook_aliases: Vec<(ClassId, Vec<Expr>)>,
 }
 
 /// Same as [`ingest_concern_model_items`], with the app-wide constant
@@ -8500,6 +8504,7 @@ pub(in crate::ingest) fn ingest_concern_model_items_with_constants(
     let mut guarded_out: ConcernGuardedItems = Vec::new();
     let mut class_attr_out: ConcernClassAttrDefaults = Vec::new();
     let mut prepended_out: Vec<(ClassId, Vec<ModelBodyItem>)> = Vec::new();
+    let mut hook_aliases_out: Vec<(ClassId, Vec<Expr>)> = Vec::new();
     for (scope, module) in find_all_modules_with_scope(&root) {
         let Some(name_path) = module_name_path(&module) else { continue };
         let mut full_path: Vec<String> = scope.clone();
@@ -8542,6 +8547,7 @@ pub(in crate::ingest) fn ingest_concern_model_items_with_constants(
         // includer, in declaration order.
         let mut class_attr_defaults: IndexMap<Symbol, Expr> = IndexMap::new();
         let mut prepended_items: Vec<ModelBodyItem> = Vec::new();
+        let mut hook_aliases: Vec<Expr> = Vec::new();
         for stmt in flatten_statements(body) {
             let Some(call) = stmt.as_call_node() else { continue };
             if call.receiver().is_some() {
@@ -8770,6 +8776,12 @@ pub(in crate::ingest) fn ingest_concern_model_items_with_constants(
                                         unclaimed |= !writes_a_framework_class_setting(&item);
                                         items.push(item);
                                     } else {
+                                        if is_concern && is_direct && !prepended
+                                            && let ModelBodyItem::Unknown { expr, .. } = &item
+                                            && is_literal_alias_method(expr)
+                                        {
+                                            hook_aliases.push(expr.clone());
+                                        }
                                         unclaimed = true;
                                     }
                                 }
@@ -8823,6 +8835,9 @@ pub(in crate::ingest) fn ingest_concern_model_items_with_constants(
         if !prepended_items.is_empty() {
             prepended_out.push((id.clone(), prepended_items));
         }
+        if !hook_aliases.is_empty() {
+            hook_aliases_out.push((id.clone(), hook_aliases));
+        }
         if !items.is_empty() {
             out.push((id, items));
         }
@@ -8833,7 +8848,17 @@ pub(in crate::ingest) fn ingest_concern_model_items_with_constants(
         guarded: guarded_out,
         class_attrs: class_attr_out,
         prepended: prepended_out,
+        hook_aliases: hook_aliases_out,
     }
+}
+
+/// `alias_method :to, :from` with two literal symbols and no block.
+fn is_literal_alias_method(expr: &Expr) -> bool {
+    use crate::expr::{ExprNode, Literal};
+    matches!(&*expr.node, ExprNode::Send { recv: None, method, args, block: None, .. }
+        if method.as_str() == "alias_method"
+            && args.len() == 2
+            && args.iter().all(|arg| matches!(&*arg.node, ExprNode::Lit { value: Literal::Sym { .. } })))
 }
 
 /// Does this class's ancestry, as a `sig/**/*.rbs` sidecar states it,
