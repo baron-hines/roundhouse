@@ -5227,7 +5227,7 @@ fn walk_decl_body_hosted<'pr>(
                 Some(at)
                     if !in_hook(written)
                         && aliased_here.iter().any(|&(copied, alias_at)| {
-                            copied == at && !definers.iter().any(|(name, def_at)| (name.as_str() == method.name.as_str() || name.as_str() == ANY_DEFINED) && *def_at > alias_at)
+                            copied == at && !definers.iter().any(|(name, def_at)| name.as_deref().is_none_or(|name| name == method.name.as_str()) && *def_at > alias_at)
                         }) => {}
                 // A later string's `def` replaces an earlier string's, as Ruby runs them in order.
                 Some(at) if from_eval.contains(&at) => out.methods[at] = method,
@@ -5283,27 +5283,27 @@ fn string_top_level_starts(wrapped: &str) -> Vec<u32> {
 /// statement's offset in the wrapped text: a `def`, an `attr_reader`/`attr_accessor`/`attr_writer`, an
 /// `alias_method` or `alias`, a `define_method` of a literal name. A string can define one name more than once;
 /// the walk keeps only one of them, so these say which ran last (#2410).
-/// A definer entry whose names `string_top_level_definers` can't read.
-const ANY_DEFINED: &str = "*";
-
-fn string_top_level_definers(wrapped: &str) -> Vec<(String, u32)> {
+/// Where a string's top-level statements define names, by name: `None` where the statement may define any
+/// name (a splat or a constant this can't read).
+fn string_top_level_definers(wrapped: &str) -> Vec<(Option<String>, u32)> {
     super::prism::scope(|| {
         let parsed = super::prism::parse_silent(wrapped.as_bytes());
         let root = parsed.node();
         let Some(class) = root.as_program_node().and_then(|p| p.statements().body().iter().find_map(|s| s.as_class_node())) else {
             return Vec::new();
         };
-        let Some(body) = class.body().and_then(|b| b.as_statements_node()) else { return Vec::new() };
+        let Some(body) = class.body() else { return Vec::new() };
         let mut out = Vec::new();
-        for stmt in body.body().iter() {
+        // As the walk reads them: a met `with_minimum_ruby` gate's `def`s are the string's own.
+        for stmt in inline_version_gates(inline_load_time_definers(flatten_statements(body))) {
             let at = stmt.location().start_offset() as u32;
             if let Some(def) = visibility::definition(&stmt) {
                 if def.receiver().is_none() {
-                    out.push((constant_id_str(&def.name()).to_string(), at));
+                    out.push((Some(constant_id_str(&def.name()).to_string()), at));
                 }
             } else if let Some(alias) = stmt.as_alias_method_node() {
                 if let Some(name) = alias_keyword_name(&alias.new_name()) {
-                    out.push((name, at));
+                    out.push((Some(name), at));
                 }
             } else if let Some(call) = stmt.as_call_node()
                 && call.receiver().is_none_or(|r| r.as_self_node().is_some())
@@ -5319,20 +5319,20 @@ fn string_top_level_definers(wrapped: &str) -> Vec<(String, u32)> {
                         // A name this can't read (`attr_reader *READERS`) may be any of them: the walk's
                         // method replaces the copy, as on main.
                         if args.iter().any(|arg| symbol_value(arg).is_none()) {
-                            out.push((ANY_DEFINED.to_string(), at));
+                            out.push((None, at));
                         }
                         for name in args.iter().filter_map(symbol_value) {
                             if reader {
-                                out.push((name.clone(), at));
+                                out.push((Some(name.clone()), at));
                             }
                             if writer {
-                                out.push((format!("{name}="), at));
+                                out.push((Some(format!("{name}=")), at));
                             }
                         }
                     }
                     b"alias_method" | b"define_method" => {
                         if let Some(name) = args.first().and_then(symbol_value) {
-                            out.push((name, at));
+                            out.push((Some(name), at));
                         }
                     }
                     _ => {}

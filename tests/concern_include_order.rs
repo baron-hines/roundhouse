@@ -1249,6 +1249,23 @@ fn a_loop_strings_splat_reader_after_its_alias_method_replaces_it() {
     assert!(label_reads_the_ivar(&controller), "{controller}");
 }
 
+/// A loop string's `def label` inside a met `with_minimum_ruby` gate
+/// after its `alias_method :label, :seed` replaces the copy, as the walk
+/// unwraps the gate (#2410).
+#[test]
+fn a_loop_strings_version_gated_def_after_its_alias_method_replaces_it() {
+    let source = "module GatedDefAfterAliasHost\n  extend ActiveSupport::Concern\n\n  def seed\n    \"seed\"\n  end\n\n  %w[x].each { |m| class_eval \"def label\\n  \\\"before\\\"\\nend\\nalias_method :label, :seed\\nwith_minimum_ruby(\\\"2.6\\\") do\\n  def label\\n    \\\"after\\\"\\n  end\\nend\" }\nend\n";
+    single_case(&[("gated_def_after_alias_host", source)], "  include GatedDefAfterAliasHost\n", "label", "after");
+}
+
+/// A loop string's `def *(other)` after its `alias_method :label, :seed`
+/// defines `*`, not `label`: the copy stands (#2410).
+#[test]
+fn a_loop_strings_star_operator_def_after_its_alias_method_keeps_the_copy() {
+    let source = "module StarDefAfterAliasHost\n  extend ActiveSupport::Concern\n\n  def seed\n    \"seed\"\n  end\n\n  %w[x].each { |m| class_eval \"def label\\n  \\\"before\\\"\\nend\\nalias_method :label, :seed\\ndef *(other)\\n  other\\nend\" }\nend\n";
+    single_case(&[("star_def_after_alias_host", source)], "  include StarDefAfterAliasHost\n", "label", "seed");
+}
+
 /// A loop string that defines `seed` itself before its `alias_method
 /// :label, :seed`: the alias copies the string's `seed`, not the body's
 /// (#2410).
