@@ -2624,10 +2624,10 @@ fn report_array_columns(app: &App, target: BuildTarget) {
 /// verifies the token (`runtime/ruby/action_controller/authenticity_token.rb`).
 /// Elsewhere the check passes every request, so the gap is named once.
 /// `store :col, coder: JSON` reads its Hash by a Symbol as well, through the ruby overlay's
-/// HashWithIndifferentAccess; the other runtimes have none, so a Symbol key would read nothing.
+/// HashWithIndifferentAccess or Spinel's `runtime/json_store.rb`; the other runtimes have none.
 fn report_json_store(app: &App, target: BuildTarget) {
     // Not Blog's: it writes the app's own Rails source, whose store is Rails'.
-    if matches!(target, BuildTarget::Ruby | BuildTarget::Jruby | BuildTarget::Blog) {
+    if matches!(target, BuildTarget::Ruby | BuildTarget::Jruby | BuildTarget::Spinel | BuildTarget::Blog) {
         return;
     }
     for model in &app.models {
@@ -6238,6 +6238,8 @@ fn ruby_family_runtime_files(
         inject_cruby_date_calendar_boot_requires(&mut files)?;
     }
     inject_array_column_require(&mut files, app)?;
+    // The overlay's json_column carries the store codec over ActiveSupport's own indifferent Hash.
+    files.retain(|(p, _)| p != "runtime/json_store.rb");
     // Re-apply after the gem_facades rewrite above: the CRuby/JRuby
     // content replaces the spinel-tree file that `apply_pay_demand`
     // already annotated in `spinel_files`.
@@ -11894,6 +11896,21 @@ fn spinel_files(app: &App, fixture: &Path, param_binds: bool) -> Result<(Vec<(St
     // ships it under its own name.
     files.retain(|(p, _)| p != "runtime/array_column_pg.rb");
     inject_array_column_require(&mut files, app)?;
+
+    // `store :col, coder: JSON`'s indifferent Hash and codec, only for an app that declares one.
+    if app.models.iter().any(|m| !crate::lower::serialize::json_store_columns(m).is_empty()) {
+        let rbs = crate::runtime_files::read_to_string("runtime/spinel/json_store.rbs")
+            .map_err(|e| format!("read runtime/spinel/json_store.rbs: {e}"))?;
+        files.push(("sig/runtime/json_store.rbs".to_string(), rbs));
+        let anchor = "require_relative \"runtime/json_column\"\n";
+        let boot = files.iter_mut().find(|(p, _)| p == "boot.rb").ok_or("boot.rb missing for the json_store require")?;
+        let at = boot.1.find(anchor).ok_or("boot.rb missing the json_column require (json_store anchor)")?;
+        boot.1.insert_str(at + anchor.len(), "require_relative \"runtime/json_store\"\n");
+    }
+    files.retain(|(p, _)| p != "runtime/json_store.rbs");
+    if !files.iter().any(|(p, text)| p == "boot.rb" && text.contains("require_relative \"runtime/json_store\"")) {
+        files.retain(|(p, _)| p != "runtime/json_store.rb");
+    }
 
     // ActiveJob payload codecs. Same reason as the JSON-column sidecar:
     // the readers take parsed JSON, which only the sidecar can type.
