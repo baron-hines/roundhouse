@@ -1213,6 +1213,42 @@ fn a_loop_strings_reader_after_its_alias_method_replaces_it() {
     assert!(reader || def_reads_ivar, "{controller}");
 }
 
+/// A loop string's `public def label` after its `alias_method :label,
+/// :seed` replaces the copy, as a bare `def` does (#2410).
+#[test]
+fn a_loop_strings_visibility_wrapped_def_after_its_alias_method_replaces_it() {
+    let source = "module WrappedDefAfterAliasHost\n  extend ActiveSupport::Concern\n\n  def seed\n    \"seed\"\n  end\n\n  %w[x].each { |m| class_eval \"def label\\n  \\\"before\\\"\\nend\\nalias_method :label, :seed\\npublic def label\\n  \\\"after\\\"\\nend\" }\nend\n";
+    single_case(&[("wrapped_def_after_alias_host", source)], "  include WrappedDefAfterAliasHost\n", "label", "after");
+}
+
+/// `label` reads the ivar: an `attr_reader`, or a `def label` whose body is `@label`, not a copy of `seed`.
+fn label_reads_the_ivar(controller: &str) -> bool {
+    let reader = controller.lines().any(|line| line.trim_start().starts_with("attr_reader") && line.contains(":label"));
+    let def_reads_ivar = controller
+        .split("def label")
+        .skip(1)
+        .any(|rest| rest.split("\n  end").next().is_some_and(|body| body.contains("@label") && !body.contains("\"seed\"")));
+    reader || def_reads_ivar
+}
+
+/// A loop string's `self.attr_reader :label` after its `alias_method`
+/// replaces the copy, as a bare `attr_reader` does (#2410).
+#[test]
+fn a_loop_strings_self_reader_after_its_alias_method_replaces_it() {
+    let source = "module SelfReaderAfterAliasHost\n  extend ActiveSupport::Concern\n\n  def seed\n    \"seed\"\n  end\n\n  def remember_label\n    @label = \"ivar\"\n  end\n\n  %w[x].each { |m| class_eval \"attr_reader :label\\nalias_method :label, :seed\\nself.attr_reader :label\" }\nend\n";
+    let controller = emitted_controller(&[("self_reader_after_alias_host", source)], "  include SelfReaderAfterAliasHost\n", BuildTarget::Ruby);
+    assert!(label_reads_the_ivar(&controller), "{controller}");
+}
+
+/// A loop string's `attr_reader *READERS` after its `alias_method` may
+/// define `label`: the copy doesn't stand over it (#2410).
+#[test]
+fn a_loop_strings_splat_reader_after_its_alias_method_replaces_it() {
+    let source = "module SplatReaderAfterAliasHost\n  extend ActiveSupport::Concern\n\n  def seed\n    \"seed\"\n  end\n\n  def remember_label\n    @label = \"ivar\"\n  end\n\n  %w[x].each { |m| class_eval \"READERS = [:label]\\nattr_reader :label\\nalias_method :label, :seed\\nattr_reader *READERS\" }\nend\n";
+    let controller = emitted_controller(&[("splat_reader_after_alias_host", source)], "  include SplatReaderAfterAliasHost\n", BuildTarget::Ruby);
+    assert!(label_reads_the_ivar(&controller), "{controller}");
+}
+
 /// A loop string that defines `seed` itself before its `alias_method
 /// :label, :seed`: the alias copies the string's `seed`, not the body's
 /// (#2410).
