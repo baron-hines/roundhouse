@@ -1387,3 +1387,141 @@ fn a_nested_class_eval_loops_include_of_two_modules_stays_one_statement() {
     let b = labelled("nest_comma_b", "NestCommaB", "comma b");
     single_case(&[(a.0.as_str(), a.1.as_str()), (b.0.as_str(), b.1.as_str()), host], "  include NestCommaHost\n", "label", "comma a");
 }
+
+/// A concern's `included do` that aliases the concern's own method: the hook
+/// runs `alias_method` on the includer, which has `value` from the concern
+/// already, so `label` is `"real"` (#2349).
+#[test]
+fn an_included_hooks_alias_method_copies_the_concerns_def() {
+    let source = "module HookAliasHost\n  extend ActiveSupport::Concern\n\n  def value\n    \"real\"\n  end\n\n  included do\n    alias_method :label, :value\n  end\nend\n";
+    single_case(&[("hook_alias_host", source)], "  include HookAliasHost\n", "label", "real");
+}
+
+/// The same `included do` written by a `class_eval` loop's string: Ruby's
+/// `label` is `"loop real"`. The string's hook calls are not read as the
+/// hook's here, so the includer has no `label`, as before (#2349).
+#[test]
+fn a_loop_strings_included_alias_method_gives_the_includer_nothing() {
+    let source = "module HookAliasLoopHost\n  extend ActiveSupport::Concern\n\n  def value\n    \"loop real\"\n  end\n\n  %w[x].each { |m| class_eval \"included do\\n  alias_method :label, :value\\nend\" }\nend\n";
+    let controller = emitted_controller(&[("hook_alias_loop_host", source)], "  include HookAliasLoopHost\n", BuildTarget::Ruby);
+    assert!(!controller.contains("def label"), "{controller}");
+}
+
+/// A hook's `alias_method` of a method nobody defines: Ruby raises
+/// NameError when the module is included. The includer has no `label`,
+/// as before (#2349).
+#[test]
+fn an_included_hooks_alias_method_of_a_missing_method_gives_nothing() {
+    let source = "module HookAliasMissingHost\n  extend ActiveSupport::Concern\n\n  def value\n    \"real\"\n  end\n\n  included do\n    alias_method :label, :missing\n  end\nend\n";
+    let controller = emitted_controller(&[("hook_alias_missing_host", source)], "  include HookAliasMissingHost\n", BuildTarget::Ruby);
+    assert!(!controller.contains("def label"), "{controller}");
+}
+
+/// The includer's own `value`, written before the `include`, is the one
+/// the hook aliases: `label` is `"own"` (#2349).
+#[test]
+fn an_included_hooks_alias_method_copies_the_includers_earlier_def() {
+    let source = "module HookAliasOwnHost\n  extend ActiveSupport::Concern\n\n  def value\n    \"real\"\n  end\n\n  included do\n    alias_method :label, :value\n  end\nend\n";
+    single_case(&[("hook_alias_own_host", source)], "  def value\n    \"own\"\n  end\n\n  include HookAliasOwnHost\n", "label", "own");
+}
+
+/// The includer's own `value`, written after the `include`, comes after the
+/// hook's alias: Ruby's `label` is the concern's `"real"`. The controller
+/// would copy its own `value`, so the alias is left out and the includer
+/// has no `label`, as before (#2349).
+#[test]
+fn an_included_hooks_alias_method_of_a_def_the_includer_writes_later_gives_nothing() {
+    let source = "module HookAliasLaterHost\n  extend ActiveSupport::Concern\n\n  def value\n    \"real\"\n  end\n\n  included do\n    alias_method :label, :value\n  end\nend\n";
+    let controller = emitted_controller(&[("hook_alias_later_host", source)], "  include HookAliasLaterHost\n\n  def value\n    \"own\"\n  end\n", BuildTarget::Ruby);
+    assert!(!controller.contains("def label"), "{controller}");
+}
+
+
+const HOOK_ALIAS_LABELED: (&str, &str) = ("hook_alias_labeled", "module HookAliasLabeled\n  extend ActiveSupport::Concern\n\n  def value\n    \"real\"\n  end\n\n  included do\n    alias_method :label, :value\n  end\nend\n");
+const HOOK_ALIAS_OTHER: (&str, &str) = ("hook_alias_other", "module HookAliasOther\n  def value\n    \"other\"\n  end\nend\n");
+
+/// A module included before the concern defines `value` too: the concern's
+/// is nearer when its hook runs, so `label` is `"real"` (#2349).
+#[test]
+fn an_included_hooks_alias_method_copies_its_def_over_an_earlier_includes() {
+    single_case(&[HOOK_ALIAS_LABELED, HOOK_ALIAS_OTHER], "  include HookAliasOther\n  include HookAliasLabeled\n", "label", "real");
+}
+
+/// A module included after the concern defines `value`: Ruby's `label` is
+/// the concern's `"real"`, but the controller would copy the later
+/// module's, so the alias is left out and the includer has no `label`, as
+/// before (#2349).
+#[test]
+fn an_included_hooks_alias_method_of_a_def_a_later_include_brings_gives_nothing() {
+    let controller = emitted_controller(&[HOOK_ALIAS_LABELED, HOOK_ALIAS_OTHER], "  include HookAliasLabeled\n  include HookAliasOther\n", BuildTarget::Ruby);
+    assert!(!controller.contains("def label"), "{controller}");
+}
+
+/// A plain module that includes the concern runs its hook: Ruby's `label`
+/// is aliased there, `"real"`, whatever `value` the controller defines.
+/// The controller gets no alias from a hook that ran on another module, so
+/// it has no `label`, as before (#2349).
+#[test]
+fn an_included_hooks_alias_method_on_a_wrapper_gives_the_controller_nothing() {
+    let wrapper = ("hook_alias_wrapper", "module HookAliasWrapper\n  include HookAliasLabeled\nend\n");
+    let controller = emitted_controller(&[HOOK_ALIAS_LABELED, wrapper], "  def value\n    \"own\"\n  end\n\n  include HookAliasWrapper\n", BuildTarget::Ruby);
+    assert!(!controller.contains("def label"), "{controller}");
+}
+
+/// The controller's own `label`, written after the `include`, replaces the
+/// hook's alias: `"own"` (#2349).
+#[test]
+fn an_included_hooks_alias_method_gives_way_to_the_includers_later_def() {
+    single_case(&[HOOK_ALIAS_LABELED], "  include HookAliasLabeled\n\n  def label\n    \"own\"\n  end\n", "label", "own");
+}
+
+/// The hook's `delegate :label`, after its `alias_method :label`, replaces
+/// the alias: `"source one"` (#2349).
+#[test]
+fn an_included_hooks_alias_method_gives_way_to_its_later_delegate() {
+    let source = "module HookAliasThenDelegate\n  extend ActiveSupport::Concern\n\n  def value\n    \"real\"\n  end\n\n  included do\n    alias_method :label, :value\n    delegate :label, to: :source_one\n  end\nend\n";
+    single_case(&[("hook_alias_then_delegate", source)], "  include HookAliasThenDelegate\n", "label", "source one");
+}
+
+
+/// The controller's own `alias label other`, written after the `include`,
+/// replaces the hook's alias: `"own"` (#2349).
+#[test]
+fn an_included_hooks_alias_method_gives_way_to_the_includers_later_alias() {
+    single_case(&[HOOK_ALIAS_LABELED], "  def other\n    \"own\"\n  end\n\n  include HookAliasLabeled\n\n  alias label other\n", "label", "own");
+}
+
+/// The same with `alias_method :label, :other` (#2349).
+#[test]
+fn an_included_hooks_alias_method_gives_way_to_the_includers_later_alias_method() {
+    single_case(&[HOOK_ALIAS_LABELED], "  def other\n    \"own\"\n  end\n\n  include HookAliasLabeled\n\n  alias_method :label, :other\n", "label", "own");
+}
+
+const HOOK_ALIAS_SETTER: (&str, &str) = ("hook_alias_setter", "module HookAliasSetter\n  extend ActiveSupport::Concern\n\n  def discard(value)\n    \"discarded\"\n  end\n\n  included do\n    alias_method :value=, :discard\n  end\nend\n");
+
+/// The controller's `attr_accessor :value`, written after the `include`,
+/// defines `value=` over the hook's alias of it: the setter assigns
+/// `@value`, `"set"`, where the alias would leave it `"unset"` (#2349).
+#[test]
+fn an_included_hooks_setter_alias_gives_way_to_the_includers_later_accessor() {
+    single_case(&[HOOK_ALIAS_SETTER], "  include HookAliasSetter\n\n  attr_accessor :value\n\n  def written\n    @value = \"unset\"\n    self.value = \"set\"\n    @value\n  end\n", "written", "set");
+}
+
+/// The same with `attr_writer :value` (#2349).
+#[test]
+fn an_included_hooks_setter_alias_gives_way_to_the_includers_later_writer() {
+    single_case(&[HOOK_ALIAS_SETTER], "  include HookAliasSetter\n\n  attr_writer :value\n\n  def written\n    @value = \"unset\"\n    self.value = \"set\"\n    @value\n  end\n", "written", "set");
+}
+
+/// A second concern's `included do define_method(:value=) { ... }`,
+/// included after the alias's, defines `value=` over it. Ruby gives
+/// `"set"`; the controller gets no `value=` from either hook, as on main,
+/// rather than the alias's copy. (The same with `attr_writer :value` is
+/// refused at ingest, on main as here: a concern's accessor reaches only a
+/// model or class.) (#2349)
+#[test]
+fn an_included_hooks_setter_alias_gives_way_to_another_hooks_define_method() {
+    let writer = ("hook_define_writer_other", "module HookDefineWriterOther\n  extend ActiveSupport::Concern\n\n  included do\n    define_method(:value=) { |value| @value = value }\n  end\nend\n");
+    let controller = emitted_controller(&[HOOK_ALIAS_SETTER, writer], "  include HookAliasSetter\n  include HookDefineWriterOther\n", BuildTarget::Ruby);
+    assert!(!controller.contains("def value="), "{controller}");
+}
