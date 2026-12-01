@@ -4438,12 +4438,12 @@ pub(crate) fn apply_helper_lowering(lcs: &mut [LibraryClass], app: &App) {
     PLAIN_HELPERS.with(|p| *p.borrow_mut() = plain_text_helpers(&app.library_classes, &helper_modules, &app.html_safe_method_owners));
     ELEMENT_HELPERS.with(|p| *p.borrow_mut() = element_helpers(&app.library_classes, &helper_modules, &app.html_safe_whole_defs, &app.helper_method_index));
     HELPER_METHODS.with(|p| {
-        *p.borrow_mut() = app
-            .library_classes
-            .iter()
-            .filter(|lc| helper_modules.contains(&lc.name))
-            .map(|lc| (lc.name.0.as_str().to_string(), lc.methods.iter().map(|m| m.name.as_str().to_string()).collect()))
-            .collect()
+        // Every opening of a module, not the last one's alone.
+        let mut methods: HashMap<String, std::collections::HashSet<String>> = HashMap::default();
+        for lc in app.library_classes.iter().filter(|lc| helper_modules.contains(&lc.name)) {
+            methods.entry(lc.name.0.as_str().to_string()).or_default().extend(lc.methods.iter().map(|m| m.name.as_str().to_string()));
+        }
+        *p.borrow_mut() = methods;
     });
     // Generated route-helper names (`active_path`, `story_path`, …) —
     // bare calls to these in layout/helper bodies resolve to the
@@ -5356,6 +5356,8 @@ fn element_helpers(
         .iter()
         .filter(|(m, _, _)| helper_names.contains(m.as_str()))
         .filter(|(m, n, _)| methods.iter().filter(|(md, o)| md == m && o.name.as_str() == n).count() == 1)
+        // A `break` in the body (`content_tag(:span) { break text }`) answers the tag's call with its own value.
+        .filter(|(m, n, _)| methods.iter().all(|(md, o)| !(md == m && o.name.as_str() == n) || !block_breaks(&Some(o.body.clone()))))
         .map(|(m, n, _)| (m.clone(), n.clone()))
         .collect();
     loop {
