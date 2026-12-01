@@ -5343,6 +5343,23 @@ fn string_top_level_definers(wrapped: &str) -> Vec<(Option<String>, u32)> {
     .0
 }
 
+/// Whether a `class_eval` string writes an `included do` at its own top level: a receiverless `included` call with a
+/// block, as the decl walk reads the string's hook. A `def included_items`, `def self.included(base)` or the word in
+/// a string is not one.
+fn string_writes_included_hook(source: &str) -> bool {
+    super::prism::scope(|| {
+        let parsed = super::prism::parse_silent(source.as_bytes());
+        let root = parsed.node();
+        let Some(program) = root.as_program_node() else { return false };
+        program.statements().body().iter().any(|stmt| {
+            stmt.as_call_node().is_some_and(|call| {
+                call.receiver().is_none() && constant_id_str(&call.name()) == "included" && call.block().is_some_and(|b| b.as_block_node().is_some())
+            })
+        })
+    })
+    .0
+}
+
 /// Whether a module body extends ActiveSupport::Concern and runs a `class_eval` loop `unroll_class_eval_loops`
 /// evaluates: the loop's string runs in the concern, and an `included do` it writes is the concern's hook (#2278),
 /// so the module is kept although it writes no `def` of its own.
@@ -7246,6 +7263,7 @@ pub fn ingest_concern_class_method_spans(
         let Some(body) = module.body() else { continue };
         let _constants = super::define_method_loop::Scope::enter(super::define_method_loop::ConstTable::of(&id, &flatten_statements(module.body().unwrap())));
         let mut spans: Vec<Span> = Vec::new();
+        let lists = class_attribute_lists(&flatten_statements(module.body().unwrap()));
         let mut bridges: Vec<Span> = Vec::new();
         let mut has_nested_carrier = false;
         let mut concern_extensions = Vec::new();
@@ -7310,6 +7328,13 @@ pub fn ingest_concern_class_method_spans(
                             spans.push(super::util::def_name_span(&def, file));
                         }
                     }
+                }
+                // A `class_eval` loop string's `included do`: the decl walk gives the `def self.x` it writes the
+                // span one past the loop's start (`walk_decl_body_hosted`'s hook span), and it is the includer's
+                // (#2278).
+                if class_eval_loop_sources(&stmt, &lists).is_some_and(|sources| sources.iter().any(|source| string_writes_included_hook(source))) {
+                    let at = stmt.location();
+                    spans.push(Span { file: super::sources::file_id(file), start: at.start_offset() as u32 + 1, end: at.end_offset() as u32 });
                 }
             }
             // `def self.included(klass); class << klass ... end; end` —
