@@ -4863,6 +4863,16 @@ fn baked_propshaft_name(app: &App, rel: &str) -> Option<String> {
     })
 }
 
+fn propshaft_logical_name(app: &App, rel: &str) -> Option<String> {
+    if !app.binary_assets.iter().any(|(path, _)| path.strip_prefix("static/assets/") == Some(rel)) {
+        return None;
+    }
+    let dot = rel.rfind('.').filter(|&dot| !rel[dot..].contains('/'))?;
+    let (stem, ext) = rel.split_at(dot);
+    let (name, digest) = stem.rsplit_once('-')?;
+    (digest.len() == 8 && digest.bytes().all(|b| b.is_ascii_hexdigit())).then(|| format!("{name}{ext}"))
+}
+
 fn ensure_static_assets(
     mut files: Vec<(String, String)>,
     target: BuildTarget,
@@ -4905,6 +4915,19 @@ fn ensure_static_assets(
         // hashed at ingest, or the archive serves CSS that does not match
         // its fingerprint.
         place_baked_stylesheet(&mut files, app, &rel, &content);
+    }
+    // The baked graph holds the importmap's JS under its logical names, and the pins ask for Propshaft's fingerprints.
+    for pin in app.importmap.iter().flat_map(|m| &m.pins) {
+        let Some(rel) = pin.path.strip_prefix("/assets/") else { continue };
+        let path = format!("static/assets/{rel}");
+        if files.iter().any(|(p, _)| p == &path) {
+            continue;
+        }
+        let Some(logical) = propshaft_logical_name(app, rel) else { continue };
+        let logical = format!("static/assets/{logical}");
+        if let Some(content) = files.iter().find(|(p, _)| p == &logical).map(|(_, c)| c.clone()) {
+            files.push((path, content));
+        }
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
     files
@@ -13907,9 +13930,17 @@ fn apply_makefile_asset_list(files: &mut [(String, String)], app: &App) {
     let mut targets: Vec<String> = Vec::new();
     let mut gems: Vec<(String, String, String)> = Vec::new();
     let mut unsourced: Vec<String> = Vec::new();
+    let mut digested: Vec<(String, String)> = Vec::new();
     for rel in &rels {
         if has(&format!("app/javascript/{rel}")) || has(&format!("vendor/javascript/{rel}")) {
             targets.push(rel.clone());
+        } else if let Some(source) = propshaft_logical_name(app, rel)
+            .into_iter()
+            .flat_map(|logical| [format!("app/javascript/{logical}"), format!("vendor/javascript/{logical}")])
+            .find(|source| has(source))
+        {
+            targets.push(rel.clone());
+            digested.push((rel.clone(), source));
         } else if let Some((_, gem, gem_dir)) = GEM_JS_BUNDLES.iter().find(|(file, _, _)| file == rel) {
             targets.push(rel.clone());
             gems.push((rel.clone(), (*gem).to_string(), (*gem_dir).to_string()));
@@ -13941,15 +13972,16 @@ fn apply_makefile_asset_list(files: &mut [(String, String)], app: &App) {
         list.push_str(&joined);
     }
 
-    let mut rules = gems
+    let mut rules = digested
         .iter()
-        .map(|(file, gem, gem_dir)| {
+        .map(|(file, source)| format!("$(ASSETS)/{file}: {source}\n\t@mkdir -p $(dir $@)\n\tcp $< $@"))
+        .chain(gems.iter().map(|(file, gem, gem_dir)| {
             format!(
                 "$(ASSETS)/{file}:\n\
                  \t@mkdir -p $(dir $@)\n\
                  \tcp \"$$(bundle exec ruby -e 'puts Gem::Specification.find_by_name(%q({gem})).gem_dir')/{gem_dir}/{file}\" $@"
             )
-        })
+        }))
         .collect::<Vec<_>>()
         .join("\n\n");
 
@@ -17468,6 +17500,37 @@ mod tests {
         // (make would stop on it) or dropped silently.
         assert!(!mk.contains("$(ASSETS)/nowhere.js"), "unsourceable pin was listed");
         assert!(mk.contains("NOT BUILT — `nowhere.js`"), "unsourceable pin went unnamed:\n{mk}");
+    }
+
+    /// A pin Propshaft fingerprinted is built from its logical source, as the stylesheets are.
+    #[test]
+    fn a_digested_pin_is_built_from_its_logical_source() {
+        let makefile = crate::runtime_files::read_to_string("runtime/spinel/scaffold/Makefile").unwrap();
+        let gemfile = crate::runtime_files::read_to_string("runtime/spinel/scaffold/Gemfile").unwrap();
+        let mut app = App::new();
+        app.importmap = Some(crate::app::Importmap {
+            pins: ["/assets/application-bfcdf840.js", "/assets/controllers/index-ee64e1f1.js", "/assets/stray-0123abcd.js"]
+                .iter()
+                .map(|p| crate::app::ImportmapPin { name: p.to_string(), path: p.to_string() })
+                .collect(),
+        });
+        app.binary_assets = ["static/assets/application-bfcdf840.js", "static/assets/controllers/index-ee64e1f1.js"]
+            .iter()
+            .map(|p| (p.to_string(), Vec::new()))
+            .collect();
+        let mut files = vec![
+            ("Makefile".to_string(), makefile),
+            ("Gemfile".to_string(), gemfile),
+            ("app/javascript/application.js".to_string(), String::new()),
+            ("app/javascript/controllers/index.js".to_string(), String::new()),
+            ("app/javascript/stray.js".to_string(), String::new()),
+        ];
+        apply_makefile_asset_list(&mut files, &app);
+        let mk = &files.iter().find(|(p, _)| p == "Makefile").unwrap().1;
+        assert!(mk.contains("$(ASSETS)/application-bfcdf840.js: app/javascript/application.js\n"), "{mk}");
+        assert!(mk.contains("$(ASSETS)/controllers/index-ee64e1f1.js: app/javascript/controllers/index.js\n"), "{mk}");
+        // Not an asset ingest compiled: a name that only looks fingerprinted stays unbuilt.
+        assert!(mk.contains("NOT BUILT — `stray-0123abcd.js`"), "{mk}");
     }
 
     /// An app with no Tailwind gets neither the build rule nor the npm
