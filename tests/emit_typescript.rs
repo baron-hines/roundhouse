@@ -678,6 +678,7 @@ fn custom_action_with_respond_to_flattens_to_html_branch() {
             ExprNode::Lambda {
                 params: vec![],
                 block_param: None,
+                block_locals: Vec::new(),
                 body,
                 block_style: roundhouse::expr::BlockStyle::Do,
             },

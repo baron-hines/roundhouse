@@ -815,6 +815,7 @@ fn collection_text_named(value: &Expr, id: &ClassId, name: &str) -> Expr {
             rest_param: None,
             params: vec![item],
             block_param: None,
+            block_locals: Vec::new(),
             body: writer_call_named(item_ref, name),
             block_style: crate::expr::BlockStyle::Brace,
         },

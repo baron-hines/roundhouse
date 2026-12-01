@@ -1387,6 +1387,7 @@ fn block1(param: &str, body: Expr) -> Expr {
         ExprNode::Lambda { extra_params: Vec::new(), rest_param: None,
             params: vec![Symbol::from(param)],
             block_param: None,
+            block_locals: Vec::new(),
             body,
             block_style: BlockStyle::Brace,
         },

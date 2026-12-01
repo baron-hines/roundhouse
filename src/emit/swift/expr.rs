@@ -3569,6 +3569,7 @@ mod nil_or_narrowing_tests {
                 rest_param: None,
                 extra_params: vec![],
                 block_param: None,
+                block_locals: Vec::new(),
                 body: call(optional_str("vary"), "empty?"),
                 block_style: Default::default(),
             },

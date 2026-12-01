@@ -677,6 +677,7 @@ fn rewrite_renders_in(expr: &mut Expr, scope_of: &dyn Fn(&str) -> Option<Option<
                 rest_param: None,
                 extra_params: Vec::new(),
                 block_param: None,
+                block_locals: Vec::new(),
                 body: hashed(read),
                 block_style: crate::expr::BlockStyle::Brace,
             },

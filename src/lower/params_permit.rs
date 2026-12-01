@@ -640,6 +640,7 @@ fn symbolize_key(arg: &mut Expr) {
             params: vec![x],
             rest_param: None,
             block_param: None,
+            block_locals: Vec::new(),
             body,
             block_style: crate::expr::BlockStyle::Brace,
         });

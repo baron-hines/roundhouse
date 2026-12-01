@@ -13034,6 +13034,7 @@ mod yield_only_local_tests {
                 rest_param: None,
                 params: vec![],
                 block_param: None,
+                block_locals: Vec::new(),
                 body: assign(replacement),
                 block_style: Default::default(),
             },

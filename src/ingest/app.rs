@@ -10000,7 +10000,7 @@ fn block_filter_from_macro_stmt(stmt: &crate::expr::Expr) -> Option<crate::expr:
     if !super::controller::is_lambda_filter_macro(method.as_str()) {
         return None;
     }
-    let ExprNode::Lambda { params, rest_param, block_param, extra_params, body, block_style } = &*blk.node
+    let ExprNode::Lambda { params, rest_param, block_param, extra_params, block_locals, body, block_style } = &*blk.node
     else {
         return None;
     };
@@ -10103,6 +10103,7 @@ fn block_filter_from_macro_stmt(stmt: &crate::expr::Expr) -> Option<crate::expr:
                     rest_param: None,
                     block_param: None,
                     extra_params: Vec::new(),
+                    block_locals: block_locals.clone(),
                     body,
                     block_style: block_style.clone(),
                 },
