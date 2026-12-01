@@ -80,6 +80,7 @@ pub fn apply_html_safe_lowering(app: &mut App) {
     apply_filter_chain_h_exemption(app);
     // Collect before rewriting: the marks are what is about to be erased.
     let mut safe: Vec<(String, Symbol, bool)> = Vec::new();
+    let mut whole: Vec<(String, Symbol, bool)> = Vec::new();
     let singleton = |m: &crate::dialect::MethodDef| m.receiver == crate::dialect::MethodReceiver::Class;
     for model in &app.models {
         for item in &model.body {
@@ -95,7 +96,13 @@ pub fn apply_html_safe_lowering(app: &mut App) {
             if returns_html_safe(&m.body) {
                 safe.push((lc.name.0.as_str().to_string(), m.name.clone(), singleton(m)));
             }
+            if wholly_html_safe(&m.body) {
+                whole.push((lc.name.0.as_str().to_string(), m.name.clone(), singleton(m)));
+            }
         }
+    }
+    for (owner, name, singleton) in whole {
+        app.html_safe_whole_defs.insert((owner, name.as_str().to_string(), singleton));
     }
     for (owner, name, singleton) in safe {
         app.html_safe_method_defs.insert((owner.clone(), name.as_str().to_string(), singleton));
@@ -212,6 +219,29 @@ fn returns_html_safe(body: &Expr) -> bool {
         ExprNode::Case { arms, .. } => arms.iter().any(|a| returns_html_safe(&a.body)),
         _ => false,
     }
+}
+
+/// Every return marked, each branch's tail and each explicit `return` (unlike `returns_html_safe`, where one is enough).
+fn wholly_html_safe(body: &Expr) -> bool {
+    fn tail(e: &Expr) -> bool {
+        match &*e.node {
+            ExprNode::Send { method, args, block: None, recv: Some(_), .. } => method.as_str() == "html_safe" && args.is_empty(),
+            ExprNode::Seq { exprs } => exprs.last().is_some_and(tail),
+            ExprNode::Let { body, .. } => tail(body),
+            ExprNode::If { then_branch, else_branch, .. } => tail(then_branch) && tail(else_branch),
+            ExprNode::Return { value } => tail(value),
+            _ => false,
+        }
+    }
+    fn returns(e: &Expr) -> bool {
+        let mut ok = match &*e.node {
+            ExprNode::Return { value } => tail(value),
+            _ => true,
+        };
+        e.node.for_each_child(&mut |c| ok &= returns(c));
+        ok
+    }
+    tail(body) && returns(body)
 }
 
 fn rewrite(expr: &mut Expr) {
