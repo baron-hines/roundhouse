@@ -6334,6 +6334,11 @@ impl Ancestry<'_> {
     }
 }
 
+/// `alias_method …`, which the controller splice carries only from a hook that ran on the controller (#2349).
+fn is_alias_method(call: &crate::expr::Expr) -> bool {
+    matches!(&*call.node, crate::expr::ExprNode::Send { recv: None, method, .. } if method.as_str() == "alias_method")
+}
+
 fn splice_concerns_into_controllers(app: &mut App, resolver: &crate::analyze::ConstResolver) {
     use crate::dialect::{Action, ControllerBodyItem, MethodReceiver, RenderTarget};
     use crate::ty::{Row, Ty};
@@ -6714,29 +6719,69 @@ fn splice_concerns_into_controllers(app: &mut App, resolver: &crate::analyze::Co
             }
             wrapped.extend(carried.get(module).into_iter().flatten().copied());
         }
-        // A hook's `alias_method :to, :from` reads `from` as it stands at the `include` that ran it. One the
-        // controller defines itself after that `include` is not it yet, but lowering would copy that one: the
-        // alias is left out there, as before (#2349). The first `include`'s place when the module's isn't known.
+        // A hook's `alias_method :to, :from` copies `from` as Ruby finds it when the hook runs on the controller, and
+        // lowering copies the controller's final `from`. They differ where anything after the `include` that ran
+        // the hook defines `from`: a def of the controller's own, or a module a later `include` (or a `prepend`, or
+        // an argument of the same `include`, which Ruby includes first) brings. The alias is left out there, as
+        // before (#2349). So it is where something besides the alias defines `to`: the controller after the
+        // `include`, or another hook's or this hook's other calls and defs, whose order lowering doesn't keep.
+        // A hook that ran on a module the controller includes (`wrapped`) aliases there: none is carried.
         let first_include = included_statements.first().map(|(at, _)| *at);
-        let runs_here = |module: &crate::ident::ClassId, call: &crate::expr::Expr| {
+        let defines = |module: &crate::ident::ClassId, name: &Symbol| {
+            [&module_methods, &hook_methods].iter().any(|methods| methods.get(module).is_some_and(|defs| defs.iter().any(|m| m.name == *name)))
+        };
+        let hook_defines = |call: &crate::expr::Expr, name: &Symbol| {
+            let crate::expr::ExprNode::Send { method, args, .. } = &*call.node else { return false };
+            let sym = |arg: &crate::expr::Expr| match &*arg.node {
+                crate::expr::ExprNode::Lit { value: crate::expr::Literal::Sym { value } } => Some(value.clone()),
+                _ => None,
+            };
+            match method.as_str() {
+                // (a `prefix:` names other methods: taken as naming any)
+                "delegate" => args.iter().any(|arg| {
+                    sym(arg).as_ref() == Some(name)
+                        || matches!(&*arg.node, crate::expr::ExprNode::Hash { entries, .. }
+                            if entries.iter().any(|(key, _)| sym(key).is_some_and(|k| k.as_str() == "prefix")))
+                }),
+                "alias_method" => args.first().and_then(sym).as_ref() == Some(name),
+                _ => false,
+            }
+        };
+        let alias_runs_here = |module: &crate::ident::ClassId, call: &crate::expr::Expr| {
             let crate::expr::ExprNode::Send { method, args, .. } = &*call.node else { return true };
             if method.as_str() != "alias_method" {
                 return true;
             }
-            let Some(crate::expr::ExprNode::Lit { value: crate::expr::Literal::Sym { value: from } }) = args.get(1).map(|arg| &*arg.node) else {
-                return true;
+            let name = |at: usize| match args.get(at).map(|arg| &*arg.node) {
+                Some(crate::expr::ExprNode::Lit { value: crate::expr::Literal::Sym { value } }) => Some(value.clone()),
+                _ => None,
             };
-            let Some(at) = filter_order.iter().find(|(_, m)| m == module).map(|(at, _)| *at).or(first_include) else { return true };
-            !controller.body[at..].iter().any(|item| matches!(item, ControllerBodyItem::Action { action, .. } if action.name == *from))
+            let (Some(to), Some(from)) = (name(0), name(1)) else { return false };
+            let Some(at) = filter_order.iter().find(|(_, m)| m == module).map(|(at, _)| *at).or(first_include) else { return false };
+            if controller.body[at..].iter().any(|item| matches!(item, ControllerBodyItem::Action { action, .. } if action.name == from || action.name == to)) {
+                return false;
+            }
+            let own_chain = ancestry.of_statements(&[vec![module.clone()]], &inherited);
+            let later = statements.iter().filter(|(stmt_at, _)| *stmt_at > at || is_prepend(&controller.body[*stmt_at]));
+            let same = statements.iter().filter(|(stmt_at, group)| *stmt_at == at && group.contains(module));
+            if later.chain(same).any(|(_, group)| {
+                ancestry.of_statements(&[group.clone()], &inherited).iter().any(|m| !own_chain.contains(m) && defines(m, &from))
+            }) {
+                return false;
+            }
+            !hooks.iter().any(|other| {
+                hook_methods.get(other).is_some_and(|defs| defs.iter().any(|m| m.name == to))
+                    || module_delegates.get(other).into_iter().flatten().any(|other_call| !std::ptr::eq(other_call, call) && hook_defines(other_call, &to))
+            })
         };
         for module in wrapped {
-            for call in module_delegates.get(module).into_iter().flatten().filter(|call| runs_here(module, call)) {
+            for call in module_delegates.get(module).into_iter().flatten().filter(|call| !is_alias_method(call)) {
                 methods.push(ControllerBodyItem::Unknown { expr: call.clone(), leading_comments: Vec::new(), leading_blank_line: false });
             }
         }
         // Then the hooks that ran here, in the order they ran.
         for module in &hooks {
-            for call in module_delegates.get(module).into_iter().flatten().filter(|call| runs_here(module, call)) {
+            for call in module_delegates.get(module).into_iter().flatten().filter(|call| alias_runs_here(module, call)) {
                 methods.push(ControllerBodyItem::Unknown { expr: call.clone(), leading_comments: Vec::new(), leading_blank_line: false });
             }
         }

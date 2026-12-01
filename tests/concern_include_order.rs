@@ -1325,3 +1325,50 @@ fn an_included_hooks_alias_method_of_a_def_the_includer_writes_later_gives_nothi
     let controller = emitted_controller(&[("hook_alias_later_host", source)], "  include HookAliasLaterHost\n\n  def value\n    \"own\"\n  end\n", BuildTarget::Ruby);
     assert!(!controller.contains("def label"), "{controller}");
 }
+
+
+const HOOK_ALIAS_LABELED: (&str, &str) = ("hook_alias_labeled", "module HookAliasLabeled\n  extend ActiveSupport::Concern\n\n  def value\n    \"real\"\n  end\n\n  included do\n    alias_method :label, :value\n  end\nend\n");
+const HOOK_ALIAS_OTHER: (&str, &str) = ("hook_alias_other", "module HookAliasOther\n  def value\n    \"other\"\n  end\nend\n");
+
+/// A module included before the concern defines `value` too: the concern's
+/// is nearer when its hook runs, so `label` is `"real"` (#2349).
+#[test]
+fn an_included_hooks_alias_method_copies_its_def_over_an_earlier_includes() {
+    single_case(&[HOOK_ALIAS_LABELED, HOOK_ALIAS_OTHER], "  include HookAliasOther\n  include HookAliasLabeled\n", "label", "real");
+}
+
+/// A module included after the concern defines `value`: Ruby's `label` is
+/// the concern's `"real"`, but the controller would copy the later
+/// module's, so the alias is left out and the includer has no `label`, as
+/// before (#2349).
+#[test]
+fn an_included_hooks_alias_method_of_a_def_a_later_include_brings_gives_nothing() {
+    let controller = emitted_controller(&[HOOK_ALIAS_LABELED, HOOK_ALIAS_OTHER], "  include HookAliasLabeled\n  include HookAliasOther\n", BuildTarget::Ruby);
+    assert!(!controller.contains("def label"), "{controller}");
+}
+
+/// A plain module that includes the concern runs its hook: Ruby's `label`
+/// is aliased there, `"real"`, whatever `value` the controller defines.
+/// The controller gets no alias from a hook that ran on another module, so
+/// it has no `label`, as before (#2349).
+#[test]
+fn an_included_hooks_alias_method_on_a_wrapper_gives_the_controller_nothing() {
+    let wrapper = ("hook_alias_wrapper", "module HookAliasWrapper\n  include HookAliasLabeled\nend\n");
+    let controller = emitted_controller(&[HOOK_ALIAS_LABELED, wrapper], "  def value\n    \"own\"\n  end\n\n  include HookAliasWrapper\n", BuildTarget::Ruby);
+    assert!(!controller.contains("def label"), "{controller}");
+}
+
+/// The controller's own `label`, written after the `include`, replaces the
+/// hook's alias: `"own"` (#2349).
+#[test]
+fn an_included_hooks_alias_method_gives_way_to_the_includers_later_def() {
+    single_case(&[HOOK_ALIAS_LABELED], "  include HookAliasLabeled\n\n  def label\n    \"own\"\n  end\n", "label", "own");
+}
+
+/// The hook's `delegate :label`, after its `alias_method :label`, replaces
+/// the alias: `"source one"` (#2349).
+#[test]
+fn an_included_hooks_alias_method_gives_way_to_its_later_delegate() {
+    let source = "module HookAliasThenDelegate\n  extend ActiveSupport::Concern\n\n  def value\n    \"real\"\n  end\n\n  included do\n    alias_method :label, :value\n    delegate :label, to: :source_one\n  end\nend\n";
+    single_case(&[("hook_alias_then_delegate", source)], "  include HookAliasThenDelegate\n", "label", "source one");
+}
