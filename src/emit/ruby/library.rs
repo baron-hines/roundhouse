@@ -4494,7 +4494,7 @@ pub(crate) fn apply_helper_lowering(lcs: &mut [LibraryClass], app: &App) {
     let controller_names: crate::det::HashSet<&ClassId> = app.controllers.iter().map(|c| &c.name).collect();
     let view_helper_methods = runtime_view_helper_methods();
     // A helper whose `super` would carry a caller's block: the grounded call can't take it, so such a helper is left out.
-    let called_with_block = helpers_called_with_block(lcs);
+    let called_with_block = helpers_called_with_block(lcs, app);
     for lc in lcs.iter_mut() {
         // CONTROLLERS in the index provide `helper_method`s to views:
         // only the call-site rewrite applies to them — their methods
@@ -5475,8 +5475,9 @@ fn is_html_safe_call(e: &Expr, index: &HashMap<Symbol, ClassId>) -> bool {
 }
 
 /// The class methods the runtime's `ActionView::ViewHelpers` declares, read from its RBS as the analyzer reads them.
-/// Every method name some call in these classes sends with a block.
-fn helpers_called_with_block(lcs: &[LibraryClass]) -> crate::det::HashSet<Symbol> {
+/// Every method name some call sends with a block, in these classes or in a template: the templates are lowered in
+/// slices of their own, after this one.
+fn helpers_called_with_block(lcs: &[LibraryClass], app: &App) -> crate::det::HashSet<Symbol> {
     fn walk(e: &Expr, out: &mut crate::det::HashSet<Symbol>) {
         if let ExprNode::Send { method, block: Some(_), .. } = &*e.node {
             out.insert(method.clone());
@@ -5488,6 +5489,9 @@ fn helpers_called_with_block(lcs: &[LibraryClass]) -> crate::det::HashSet<Symbol
         for m in &lc.methods {
             walk(&m.body, &mut out);
         }
+    }
+    for view in &app.views {
+        walk(&view.body, &mut out);
     }
     out
 }
