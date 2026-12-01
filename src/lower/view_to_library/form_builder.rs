@@ -556,14 +556,32 @@ fn emit_select(
         .iter()
         .filter(|(k, _)| {
             !matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { value } }
-                if value.as_str() == "include_blank" || value.as_str() == "multiple")
+                if matches!(value.as_str(), "include_blank" | "multiple" | "include_hidden"))
         })
         .cloned()
         .collect();
+    let mut name_id = name_id_attrs_for(binding, field_str, opts);
+    // Rails' `Tags::Select` names a `multiple` select `field[]` and writes a hidden empty value of that name ahead of it,
+    // so a submit with nothing chosen still sends the field (`include_hidden: false` drops it).
+    let mut multiple_hidden = None;
+    if multiple && let Some(start) = name_id.find(" name=\"") {
+        let end = name_id[start + 7..].find('"').map(|i| start + 7 + i).unwrap_or(name_id.len());
+        let name = format!("{}[]", &name_id[start + 7..end]);
+        name_id = format!("{} name=\"{name}\"{}", &name_id[..start], &name_id[end + 1..]);
+        let keep_hidden = !opts.iter().any(|(k, v)| {
+            matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { value } } if value.as_str() == "include_hidden")
+                && matches!(&*v.node, ExprNode::Lit { value: Literal::Bool { value: false } | Literal::Nil })
+        });
+        if keep_hidden {
+            let autocomplete = if ctx.hidden_autocomplete { " autocomplete=\"off\"" } else { "" };
+            multiple_hidden = Some(format!("<input name=\"{name}\" type=\"hidden\" value=\"\"{autocomplete} />"));
+        }
+    }
     let mut parts: Vec<InterpPart> = Vec::new();
-    parts.push(InterpPart::Text {
-        value: format!("<select{}", name_id_attrs_for(binding, field_str, opts)),
-    });
+    if let Some(hidden) = multiple_hidden {
+        parts.push(InterpPart::Text { value: hidden });
+    }
+    parts.push(InterpPart::Text { value: format!("<select{name_id}") });
     if multiple {
         parts.push(InterpPart::Text { value: " multiple=\"multiple\"".to_string() });
     }
@@ -847,6 +865,9 @@ fn push_dynamic_option(
         // `"data-title" => raw(html)`) — splice unescaped.
         if let Some(inner) = raw_call_arg(v) {
             parts.push(InterpPart::Expr { expr: to_s(inner.clone()) });
+        } else if is_escape_call(v) {
+            // `ERB::Util.html_escape(html)` / `h(html)` answers a safe buffer, which Rails' `tag_option` writes as is.
+            parts.push(InterpPart::Expr { expr: to_s(v.clone()) });
         } else {
             parts.push(InterpPart::Expr {
                 expr: view_helpers_call("html_escape", vec![lit_str_coerce(v.clone())]),
@@ -857,6 +878,21 @@ fn push_dynamic_option(
     parts.push(InterpPart::Text { value: ">".to_string() });
     parts.push(InterpPart::Expr { expr: view_helpers_call("html_escape", vec![text]) });
     parts.push(InterpPart::Text { value: "</option>".to_string() });
+}
+
+fn is_escape_call(e: &Expr) -> bool {
+    match &*e.node {
+        ExprNode::Send { recv: None, method, args, block: None, .. } => {
+            matches!(method.as_str(), "h" | "html_escape") && args.len() == 1
+        }
+        ExprNode::Send { recv: Some(r), method, args, block: None, .. } => {
+            matches!(method.as_str(), "h" | "html_escape")
+                && args.len() == 1
+                && matches!(&*r.node, ExprNode::Const { path }
+                    if path.last().is_some_and(|l| matches!(l.as_str(), "Util" | "ViewHelpers")))
+        }
+        _ => false,
+    }
 }
 
 /// ` selected="selected"` when `sel.to_s == value.to_s` — or, for a
