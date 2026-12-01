@@ -1845,7 +1845,7 @@ fn ingest_expr_node(node: &Node<'_>, file: &str) -> IngestResult<Expr> {
             // opening_loc is `{`); `->(x) do body end` exists but isn't
             // idiomatic and doesn't appear in any fixture yet.
             let block_style = block_style_from_opening(l.opening_loc().as_slice());
-            ExprNode::Lambda { extra_params, rest_param, params, block_param, body, block_style }
+            ExprNode::Lambda { extra_params, rest_param, params, block_param, block_locals: Vec::new(), body, block_style }
         }
         n if n.as_yield_node().is_some() => {
             let y = n.as_yield_node().unwrap();
@@ -3789,6 +3789,7 @@ fn ingest_call_block(
                     ExprNode::Lambda { extra_params: Vec::new(), rest_param: None,
                         params,
                         block_param: None,
+                        block_locals: Vec::new(),
                         body,
                         block_style: crate::expr::BlockStyle::Brace,
                     },
@@ -3856,7 +3857,7 @@ fn ingest_call_block(
                 let block_style = block_style_from_opening(lam.opening_loc().as_slice());
                 return Ok(Some(Expr::new(
                     Span::synthetic(),
-                    ExprNode::Lambda { extra_params, rest_param, params, block_param: None, body, block_style },
+                    ExprNode::Lambda { extra_params, rest_param, params, block_param: None, block_locals: Vec::new(), body, block_style },
                 )));
             }
             // Any other proc-valued expression is evaluated once and passed as the block.
@@ -3925,7 +3926,7 @@ fn ingest_block_node_as_lambda(b: &ruby_prism::BlockNode<'_>, file: &str, keeps_
     let block_style = block_style_from_opening(b.opening_loc().as_slice());
     Ok(Expr::new(
         Span::synthetic(),
-        ExprNode::Lambda { extra_params, rest_param, params, block_param, body, block_style },
+        ExprNode::Lambda { extra_params, rest_param, params, block_param, block_locals: Vec::new(), body, block_style },
     ))
 }
 
@@ -4052,6 +4053,7 @@ fn ingest_for(f: &ruby_prism::ForNode<'_>, span: Span, file: &str) -> IngestResu
             rest_param: None,
             params: vec![element],
             block_param: None,
+            block_locals: Vec::new(),
             body: Expr::new(span, ExprNode::Seq { exprs: step }),
             block_style: crate::expr::BlockStyle::Do,
         },

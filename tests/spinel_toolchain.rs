@@ -98,6 +98,10 @@ mod nested_record_form;
 mod scopeless_form_fields_app;
 #[path = "spinel_toolchain/scopeless_form_fields.rs"]
 mod scopeless_form_fields;
+#[path = "support/importmap_nonce_app.rs"]
+mod importmap_nonce_app;
+#[path = "spinel_toolchain/importmap_nonce.rs"]
+mod importmap_nonce;
 #[path = "support/command_argument_parens_app.rs"]
 mod command_argument_parens_app;
 #[path = "spinel_toolchain/command_argument_parens.rs"]
@@ -114,6 +118,10 @@ mod singleton_url_options;
 mod layout_controller_name_app;
 #[path = "spinel_toolchain/layout_controller_name.rs"]
 mod layout_controller_name;
+#[path = "support/rfc822_zone_app.rs"]
+mod rfc822_zone_app;
+#[path = "spinel_toolchain/rfc822_zone.rs"]
+mod rfc822_zone;
 #[path = "support/json_held_values_app.rs"]
 mod json_held_values_app;
 #[path = "spinel_toolchain/json_held_values.rs"]
@@ -204,6 +212,10 @@ mod cable_broadcast_json;
 mod encrypted_session_cookie_contract;
 #[path = "spinel_toolchain/encrypted_session_cookie.rs"]
 mod encrypted_session_cookie;
+#[path = "support/each_with_index.rs"]
+mod each_with_index_contract;
+#[path = "spinel_toolchain/each_with_index.rs"]
+mod each_with_index;
 #[path = "support/index_with.rs"]
 mod index_with_contract;
 #[path = "spinel_toolchain/index_with.rs"]

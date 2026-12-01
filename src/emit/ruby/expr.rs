@@ -356,13 +356,13 @@ fn emit_node(n: &ExprNode) -> String {
         ExprNode::Let { name, value, body, .. } => {
             format!("{name} = {}\n{}", emit_arg(value), emit_expr(body))
         }
-        ExprNode::Lambda { params, rest_param, extra_params, block_param, body, .. } => {
+        ExprNode::Lambda { params, rest_param, extra_params, block_param, block_locals, body, .. } => {
             let mut ps = lambda_params(params, extra_params, rest_param.as_ref());
             if let Some(b) = block_param { ps.push(format!("&{b}")); }
-            if ps.is_empty() {
+            if ps.is_empty() && block_locals.is_empty() {
                 format!("-> {{ {} }}", emit_expr(body))
             } else {
-                format!("->({}) {{ {} }}", ps.join(", "), emit_expr(body))
+                format!("->({}) {{ {} }}", with_block_locals(ps, block_locals), emit_expr(body))
             }
         }
         // `method(:name)` / `recv.method(:name)` — verbatim. Spinel
@@ -1802,12 +1802,22 @@ fn lambda_params(params: &[Symbol], extra_params: &[crate::dialect::Param], rest
     ps
 }
 
+/// `a, b`, then the block-locals after a `;`: `a, b; key`, or `; key`.
+fn with_block_locals(ps: Vec<String>, block_locals: &[Symbol]) -> String {
+    let params = ps.join(", ");
+    if block_locals.is_empty() {
+        return params;
+    }
+    let locals: Vec<&str> = block_locals.iter().map(|l| l.as_str()).collect();
+    format!("{params}; {}", locals.join(", "))
+}
+
 /// Emit a `Send + block` in plain Ruby form. Honors the Lambda's
 /// `block_style` to pick `{ … }` vs `do … end`. `{ }` emits a single-line
 /// body; `do … end` spans multiple lines when the body has newlines.
 pub(super) fn emit_do_block(base: &str, block: &Expr) -> String {
     use crate::expr::BlockStyle;
-    let ExprNode::Lambda { params, rest_param, extra_params, body, block_style, .. } = &*block.node else {
+    let ExprNode::Lambda { params, rest_param, extra_params, block_locals, body, block_style, .. } = &*block.node else {
         // A non-Lambda block expression is a Proc FORWARD (`&block` —
         // ingest lowers the block-pass arg to a bare Var in the block
         // slot). Rendering it as a literal `{ block }` block made the
@@ -1832,10 +1842,10 @@ pub(super) fn emit_do_block(base: &str, block: &Expr) -> String {
     // `args`, and an emitted module answers a bare name from its own
     // functions when no local binds it.
     let ps = lambda_params(params, extra_params, rest_param.as_ref());
-    let params_str = if ps.is_empty() {
+    let params_str = if ps.is_empty() && block_locals.is_empty() {
         String::new()
     } else {
-        format!(" |{}|", ps.join(", "))
+        format!(" |{}|", with_block_locals(ps, block_locals))
     };
     match block_style {
         BlockStyle::Brace => {
@@ -2350,6 +2360,7 @@ mod tests {
             ExprNode::Lambda { extra_params: Vec::new(), rest_param: None,
                 params: vec![],
                 block_param: None,
+                block_locals: Vec::new(),
                 body: lit_sym("body"),
                 block_style: Default::default(),
             },
@@ -2363,6 +2374,36 @@ mod tests {
         let arg_position = emit_expr(&send(None, "f", vec![inner]));
         assert!(arg_position.starts_with("f((g :a do"), "got: {arg_position}");
         assert!(arg_position.trim_end().ends_with("end))"), "got: {arg_position}");
+    }
+
+    #[test]
+    fn block_locals_follow_the_parameters_after_a_semicolon() {
+        let lambda = |params: &[&str], block_locals: &[&str]| {
+            Expr::new(
+                Span::default(),
+                ExprNode::Lambda {
+                    extra_params: Vec::new(),
+                    rest_param: None,
+                    params: params.iter().map(|p| Symbol::from(*p)).collect(),
+                    block_param: None,
+                    block_locals: block_locals.iter().map(|l| Symbol::from(*l)).collect(),
+                    body: lit_sym("body"),
+                    block_style: crate::expr::BlockStyle::Brace,
+                },
+            )
+        };
+        let mut each = send(Some(send(None, "items", vec![])), "each_with_index", vec![]);
+        if let ExprNode::Send { block, .. } = &mut *each.node {
+            *block = Some(lambda(&["item", "i"], &["index", "key"]));
+        }
+        assert_eq!(emit_expr(&each), "items.each_with_index { |item, i; index, key| :body }");
+        let mut tap = send(None, "tap", vec![]);
+        if let ExprNode::Send { block, .. } = &mut *tap.node {
+            *block = Some(lambda(&[], &["key"]));
+        }
+        assert_eq!(emit_expr(&tap), "tap { |; key| :body }");
+        assert_eq!(emit_expr(&lambda(&[], &["key"])), "->(; key) { :body }");
+        assert_eq!(emit_expr(&lambda(&["n"], &[])), "->(n) { :body }");
     }
 
     /// Paren-less command-style send (`recv.method arg, ...`).

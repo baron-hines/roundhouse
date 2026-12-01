@@ -541,6 +541,7 @@ fn around_call(f: &Filter, body: Expr) -> Expr {
             params: vec![],
             rest_param: None,
             block_param: None,
+            block_locals: Vec::new(),
             body,
             block_style: crate::expr::BlockStyle::Do,
         })),

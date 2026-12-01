@@ -143,9 +143,10 @@ fn rewrite_node(e: &Expr) -> Expr {
         }
         ExprNode::Return { value } => syn(ExprNode::Return { value: rewrite(value) }),
         // Recurse into block bodies (`coll.each do |x| acc[k] = x end`).
-        ExprNode::Lambda { rest_param, extra_params, params, block_param, body, block_style } => syn(ExprNode::Lambda { rest_param: rest_param.clone(), extra_params: extra_params.clone(),
+        ExprNode::Lambda { rest_param, extra_params, params, block_param, block_locals, body, block_style } => syn(ExprNode::Lambda { rest_param: rest_param.clone(), extra_params: extra_params.clone(),
             params: params.clone(),
             block_param: block_param.clone(),
+            block_locals: block_locals.clone(),
             body: rewrite(body),
             block_style: *block_style,
         }),
@@ -494,6 +495,7 @@ mod tests {
         let lambda = syn(ExprNode::Lambda { extra_params: Vec::new(), rest_param: None,
             params: vec![s("x")],
             block_param: None,
+            block_locals: Vec::new(),
             body: block_body,
             block_style: Default::default(),
         });

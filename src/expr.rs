@@ -733,6 +733,12 @@ pub enum ExprNode {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         extra_params: Vec<crate::dialect::Param>,
         block_param: Option<Symbol>,
+        /// Block-local variables (`|x; key|`): locals of the block that
+        /// leave an enclosing local of the same name alone. A lowering
+        /// that assigns a local inside a block declares it here, so the
+        /// write cannot reach the enclosing scope.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        block_locals: Vec<Symbol>,
         body: Expr,
         /// Surface form when this Lambda represents a block attached to
         /// a method call (`foo { ... }` vs `foo do ... end`) — or the
