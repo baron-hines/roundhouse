@@ -103,6 +103,7 @@ fn has_toplevel_terminal_recognizes_respond_to_block() {
         ExprNode::Lambda { extra_params: Vec::new(), rest_param: None,
             params: vec![],
             block_param: None,
+            block_locals: Vec::new(),
             body: seq(vec![]),
             block_style: roundhouse::expr::BlockStyle::Do,
         },
@@ -161,6 +162,7 @@ fn lambda(body: Expr) -> Expr {
         ExprNode::Lambda { extra_params: Vec::new(), rest_param: None,
             params: vec![],
             block_param: None,
+            block_locals: Vec::new(),
             body,
             block_style: roundhouse::expr::BlockStyle::Do,
         },
@@ -340,6 +342,7 @@ fn controller(
         body: items,
         layout: Default::default(),
         sibling_classes: Vec::new(),
+        csp_header: false,
     }
 }
 

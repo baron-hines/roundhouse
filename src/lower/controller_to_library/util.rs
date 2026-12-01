@@ -262,9 +262,10 @@ where
             left: map_expr(left, f),
             right: map_expr(right, f),
         },
-        ExprNode::Lambda { rest_param, extra_params, params, block_param, body, block_style } => ExprNode::Lambda { rest_param: rest_param.clone(), extra_params: extra_params.clone(),
+        ExprNode::Lambda { rest_param, extra_params, params, block_param, block_locals, body, block_style } => ExprNode::Lambda { rest_param: rest_param.clone(), extra_params: extra_params.clone(),
             params: params.clone(),
             block_param: block_param.clone(),
+            block_locals: block_locals.clone(),
             body: map_expr(body, f),
             block_style: *block_style,
         },
@@ -366,8 +367,8 @@ where
                         body: map_expr(&r.body, f),
                     })
                     .collect(),
-                else_branch: else_branch.as_ref().map(|e| map_expr(e, f)),
-                ensure: ensure.as_ref().map(|e| map_expr(e, f)),
+                else_branch: else_branch.as_ref().map(|e| Box::new(map_expr(e, f))),
+                ensure: ensure.as_ref().map(|e| Box::new(map_expr(e, f))),
                 implicit: *implicit,
             }
         }

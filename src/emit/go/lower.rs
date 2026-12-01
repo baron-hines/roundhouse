@@ -135,11 +135,12 @@ pub mod nil_check_to_comma_ok {
                 });
                 new_e
             }
-            ExprNode::Lambda { rest_param, extra_params, params, block_param, body, block_style } => {
+            ExprNode::Lambda { rest_param, extra_params, params, block_param, block_locals, body, block_style } => {
                 let mut new_e = e.clone();
                 new_e.node = Box::new(ExprNode::Lambda { rest_param: rest_param.clone(), extra_params: extra_params.clone(),
                     params: params.clone(),
                     block_param: block_param.clone(),
+                    block_locals: block_locals.clone(),
                     body: transform(body),
                     block_style: *block_style,
                 });
@@ -240,6 +241,7 @@ pub mod nil_check_to_comma_ok {
             ExprNode::Lambda { extra_params: Vec::new(), rest_param: None,
                 params: vec![var_name.clone()],
                 block_param: None,
+                block_locals: Vec::new(),
                 body: then_branch,
                 block_style: Default::default(),
             },
@@ -332,7 +334,7 @@ pub mod nil_to_zero_for_string_fields {
     use crate::expr::{Expr, ExprNode, LValue, Literal};
     use crate::ident::Symbol;
     use crate::span::Span;
-    use crate::ty::Ty;
+    use crate::ty::{FnTy, Ty};
     use crate::det::HashMap;
 
     pub fn apply(mut classes: Vec<LibraryClass>) -> Vec<LibraryClass> {
@@ -369,13 +371,16 @@ pub mod nil_to_zero_for_string_fields {
             }
             let ty = match m.kind {
                 AccessorKind::AttributeReader => match m.signature.as_ref() {
-                    Some(Ty::Fn { ret, .. }) => (**ret).clone(),
+                    Some(Ty::Fn(fn_ty)) => (*fn_ty.ret).clone(),
                     _ => continue,
                 },
                 AccessorKind::AttributeWriter => match m.signature.as_ref() {
-                    Some(Ty::Fn { params, .. }) => match params.first() {
-                        Some(p) => (*p.ty).clone(),
-                        None => continue,
+                    Some(Ty::Fn(fn_ty)) => {
+                        let FnTy { params, .. } = &**fn_ty;
+                        match params.first() {
+                            Some(p) => (*p.ty).clone(),
+                            None => continue,
+                        }
                     },
                     _ => continue,
                 },
@@ -426,11 +431,12 @@ pub mod nil_to_zero_for_string_fields {
                 });
                 new_e
             }
-            ExprNode::Lambda { rest_param, extra_params, params, block_param, body, block_style } => {
+            ExprNode::Lambda { rest_param, extra_params, params, block_param, block_locals, body, block_style } => {
                 let mut new_e = e.clone();
                 new_e.node = Box::new(ExprNode::Lambda { rest_param: rest_param.clone(), extra_params: extra_params.clone(),
                     params: params.clone(),
                     block_param: block_param.clone(),
+                    block_locals: block_locals.clone(),
                     body: transform(body, fields),
                     block_style: *block_style,
                 });

@@ -217,6 +217,7 @@ pub fn jbuilder_signature_classes(views: &[View], app: &App) -> Vec<LibraryClass
                 parent_span: Default::default(),
                 includes: Vec::new(),
                 include_spans: Vec::new(),
+                include_statements: Vec::new(),
                 methods: vec![method],
                 nullable_columns: Vec::new(),
                 origin: None,
@@ -404,6 +405,7 @@ fn build_library_class(
         parent_span: Default::default(),
         includes: Vec::new(),
         include_spans: Vec::new(),
+        include_statements: Vec::new(),
         methods: vec![method],
         nullable_columns: Vec::new(),
         origin: None,
@@ -599,7 +601,8 @@ fn type_method_body_solo(method: &mut MethodDef) {
     insert_framework_stubs(&mut classes);
     let typer = crate::analyze::BodyTyper::new(&classes);
     let mut ctx = crate::analyze::Ctx::default();
-    if let Some(crate::ty::Ty::Fn { params, .. }) = &method.signature {
+    if let Some(crate::ty::Ty::Fn(fn_ty)) = &method.signature {
+        let crate::ty::FnTy { params, .. } = &**fn_ty;
         for (param, sig) in method.params.iter().zip(params.iter()) {
             ctx.local_bindings.insert(param.name.clone(), (*sig.ty).clone());
         }
@@ -1795,6 +1798,7 @@ fn emit_merge(value: &Expr, ctx: &Ctx, out: &mut Vec<Expr>, mut sep: Sep) -> Sep
             params: vec![key_var, value_var],
             rest_param: None,
             block_param: None,
+            block_locals: Vec::new(),
             body: seq(body),
             block_style: crate::expr::BlockStyle::Do,
         },
@@ -3140,6 +3144,7 @@ fn emit_array_partial(
         ExprNode::Lambda { extra_params: Vec::new(), rest_param: None,
             params: vec![item_var.clone()],
             block_param: None,
+            block_locals: Vec::new(),
             body: partial_call,
             block_style: crate::expr::BlockStyle::Brace,
         },
@@ -3228,6 +3233,7 @@ fn emit_array_block(collection: &Expr, item_var: &Symbol, body: &Expr, ctx: &Ctx
             rest_param: None,
             params: vec![item_var.clone()],
             block_param: None,
+            block_locals: Vec::new(),
             body: element,
             block_style,
         },
@@ -3256,6 +3262,7 @@ fn emit_array_block(collection: &Expr, item_var: &Symbol, body: &Expr, ctx: &Ctx
                 rest_param: None,
                 params: vec![el],
                 block_param: None,
+                block_locals: Vec::new(),
                 body: is_blank,
                 block_style: crate::expr::BlockStyle::Brace,
             },
@@ -4721,11 +4728,13 @@ fn rewrite_ivars_to_locals(expr: &Expr) -> Expr {
         ExprNode::Lambda { rest_param, extra_params,
             params,
             block_param,
+            block_locals,
             body,
             block_style,
         } => ExprNode::Lambda { rest_param: rest_param.clone(), extra_params: extra_params.clone(),
             params: params.clone(),
             block_param: block_param.clone(),
+            block_locals: block_locals.clone(),
             body: rewrite_ivars_to_locals(body),
             block_style: *block_style,
         },
@@ -4753,8 +4762,8 @@ fn rewrite_ivars_to_locals(expr: &Expr) -> Expr {
                         body: rewrite_ivars_to_locals(&r.body),
                     })
                     .collect(),
-                else_branch: else_branch.as_ref().map(rewrite_ivars_to_locals),
-                ensure: ensure.as_ref().map(rewrite_ivars_to_locals),
+                else_branch: else_branch.as_deref().map(rewrite_ivars_to_locals).map(Box::new),
+                ensure: ensure.as_deref().map(rewrite_ivars_to_locals).map(Box::new),
                 implicit: *implicit,
             }
         }

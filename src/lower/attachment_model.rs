@@ -97,6 +97,7 @@ pub fn synthesize_attachment_model(app: &mut App) {
             name: Symbol::from("record"),
             target: ClassId(Symbol::from("Record")),
             foreign_key: Symbol::from("record_id"),
+            foreign_key_explicit: false,
             optional: false,
             polymorphic: true,
             polymorphic_targets: Vec::new(),
@@ -104,6 +105,7 @@ pub fn synthesize_attachment_model(app: &mut App) {
             touch: None,
             foreign_type: None,
             primary_key: None,
+            scope: None,
         },
         leading_comments: Vec::new(),
         leading_blank_line: false,
@@ -113,6 +115,7 @@ pub fn synthesize_attachment_model(app: &mut App) {
         sti_subclass_names: Vec::new(),
         mixin_sends: Vec::new(),
         select_aliases: Vec::new(),
+        refused_class_macros: Vec::new(),
         i18n: Default::default(),
         name: class,
         parent: Some(ClassId(Symbol::from("ApplicationRecord"))),
@@ -126,6 +129,7 @@ pub fn synthesize_attachment_model(app: &mut App) {
         enum_defaults: indexmap::IndexMap::new(),
         class_attr_defaults: indexmap::IndexMap::new(),
         lexical_json_shadow: false,
+        singleton_coders: Vec::new(),
     });
 }
 

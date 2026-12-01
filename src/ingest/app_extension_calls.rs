@@ -12,9 +12,11 @@
 //! same ordered replay only for value-only class state. Dispatching methods
 //! and unverified order retain the existing dropped-call warning.
 //!
-//! Only top-level statements are marked: a call inside a block or
-//! condition (`plugins.each { |p| load_settings(p) }`) is not one the
-//! replay can carry whole, and stays dropped and reported.
+//! A call inside a condition or loop (`if GlobalSetting.load_plugins?`
+//! over `Dir[…].each { |file| load_settings(file) }`) is carried with
+//! the whole statement, when the statement's every call on the class is
+//! to an extended module's method and it reads only locals it binds;
+//! otherwise it stays dropped and reported.
 
 use crate::det::HashSet;
 
@@ -168,7 +170,8 @@ pub(super) fn mark(app: &mut App) {
             model.methods().filter(|m| m.receiver == MethodReceiver::Class).map(|m| m.name.as_str().to_string()).collect();
         let direct = own.clone();
         let mixed_body = model.body.iter().any(|item| matches!(item, ModelBodyItem::Unknown { expr, .. } if mixin_statement(expr)));
-        if let Some(methods) = parents.get(&owner).and_then(|p| inherited.get(p)) {
+        let parent_methods = parents.get(&owner).and_then(|p| inherited.get(p));
+        if let Some(methods) = parent_methods {
             own.extend(methods.iter().cloned());
         }
         let unplaced: Vec<_> = model.body.iter().filter_map(|item| match item {
@@ -176,15 +179,39 @@ pub(super) fn mark(app: &mut App) {
                 && !matches!(&*expr.node, ExprNode::Send { recv, method, .. } if recv.as_ref().is_none_or(|r| matches!(&*r.node, ExprNode::SelfRef)) && own.contains(method.as_str())) => Some(expr.span),
             _ => None,
         }).collect();
+        // A method copied from a concern is installed by its include. Only
+        // the model's own source definitions use their local definition order.
+        let spliced = app.concern_spliced_class_methods.get(&model.name);
+        let mut first_def = crate::det::HashMap::default();
+        for m in model.methods().filter(|m| m.receiver == MethodReceiver::Class && !m.name_span.is_synthetic()) {
+            if !spliced.is_some_and(|methods| methods.contains_key(&m.name)) {
+                let first = first_def.entry((m.name_span.file, m.name.clone())).or_insert(m.name_span.start);
+                *first = (*first).min(m.name_span.start);
+            }
+        }
         for item in &mut model.body {
             let ModelBodyItem::Unknown { expr, .. } = item else { continue };
             // A call of its own class method (`custom_strategy :title, with: …`)
             // runs as the class loads, as a library class's does.
-            if let ExprNode::Send { recv, method, args, block: None, .. } = &*expr.node
+            // A block only to a class method the model itself has (aasm's `aasm do … end`, its ClassMethods spliced in), as a library class's.
+            if let ExprNode::Send { recv, method, args, block, .. } = &*expr.node
                 && recv.as_ref().is_none_or(|r| matches!(&*r.node, ExprNode::SelfRef))
                 && own.contains(method.as_str())
                 && !expr.span.is_synthetic()
+                && block.as_ref().is_none_or(|b| direct.contains(method.as_str()) && reads_no_local(b) && args.iter().all(reads_no_local))
             {
+                // The later definition is replayed in source order. Keep the
+                // earlier call there only if Ruby can already dispatch it.
+                if !method.as_str().ends_with('=')
+                    && first_def.get(&(expr.span.file, method.clone())).is_some_and(|start| expr.span.start < *start)
+                    && !extended.iter().any(|&i| modules[i].1.contains(method.as_str()))
+                {
+                    if !parent_methods.is_some_and(|methods| methods.contains(method.as_str())) || redefined.contains(&owner) {
+                        continue;
+                    }
+                    // Targets without ordered class-body replay must still refuse an inherited call.
+                    expr.decisions |= crate::expr::INHERITED_CLASS_BODY;
+                }
                 if direct.contains(method.as_str())
                     || (!mixed_body && !redefined.contains(&owner)
                         && parents.get(&owner).and_then(|p| dispatching.get(p)).is_none_or(|m| !m.contains(method.as_str())) && args.iter().all(literal_argument)
@@ -195,7 +222,17 @@ pub(super) fn mark(app: &mut App) {
                 }
                 continue;
             }
-            let ExprNode::Send { recv: None, method, args, .. } = &*expr.node else { continue };
+            let reaches = |m: &str| extended.iter().any(|&i| modules[i].1.contains(m));
+            if !expr.span.is_synthetic() && whole_statement(expr, &reaches) {
+                expr.decisions |= crate::expr::REPLAYED_CLASS_BODY;
+                continue;
+            }
+            let ExprNode::Send { recv, method, args, block, .. } = &*expr.node else { continue };
+            if let Some(recv) = recv
+                && !(method.as_str() == "extend" && block.is_none() && matches!(&*recv.node, ExprNode::SelfRef))
+            {
+                continue;
+            }
             if method.as_str() == "extend" {
                 let found: Option<Vec<usize>> = args
                     .iter()
@@ -323,6 +360,86 @@ fn inherited_class_methods(
         if before == after { break; }
     }
     (parents, methods, redefined, dispatching)
+}
+
+/// A condition or loop whose every call on the class is to an extended
+/// module's method, at least one of them, and which reads only locals
+/// it has assigned before the read, in scope.
+fn whole_statement(expr: &crate::expr::Expr, reaches: &dyn Fn(&str) -> bool) -> bool {
+    let compound = match &*expr.node {
+        ExprNode::If { .. } | ExprNode::Case { .. } | ExprNode::While { .. } => true,
+        ExprNode::Send { block: Some(_), .. } => true,
+        _ => false,
+    };
+    if !compound {
+        return false;
+    }
+    let mut calls = 0usize;
+    let mut clean = true;
+    walk(expr, &mut |e| match &*e.node {
+        ExprNode::Send { recv, method, .. } if recv.as_ref().is_none_or(|r| matches!(&*r.node, ExprNode::SelfRef)) => {
+            if reaches(method.as_str()) { calls += 1 } else { clean = false }
+        }
+        // A `yield`, `return` or `super` in a class body means another frame than the replayed one.
+        ExprNode::Yield { .. } | ExprNode::Return { .. } | ExprNode::Super { .. } | ExprNode::ForwardArgs | ExprNode::Retry | ExprNode::Redo
+        | ExprNode::MultiAssign { .. } => clean = false,
+        _ => {}
+    });
+    clean && calls > 0 && initialized_reads(expr, &mut Vec::new())
+}
+
+/// Every local `expr` reads is one assigned earlier on its path, or a parameter of an enclosing block.
+// Not one assigned anywhere in the statement: the replay drops the body's own assignment before it, so
+// `names = names.map { … }` or a read after a branch that may not have run would read another value.
+fn initialized_reads(expr: &crate::expr::Expr, bound: &mut Vec<crate::ident::Symbol>) -> bool {
+    match &*expr.node {
+        ExprNode::Var { name, .. } => bound.contains(name),
+        ExprNode::OpAssign { target: crate::expr::LValue::Var { name, .. }, value, .. } => bound.contains(name) && initialized_reads(value, bound),
+        ExprNode::Assign { target: crate::expr::LValue::Var { name, .. }, value } => {
+            let ok = initialized_reads(value, bound);
+            bound.push(name.clone());
+            ok
+        }
+        ExprNode::Seq { exprs } => exprs.iter().all(|e| initialized_reads(e, bound)),
+        ExprNode::Defined { operand } => scoped(bound, |b| initialized_reads(operand, b)),
+        ExprNode::Lambda { params, rest_param, extra_params, block_param, body, .. } => scoped(bound, |b| {
+            b.extend(params.iter().cloned());
+            b.extend(rest_param.iter().cloned());
+            b.extend(block_param.iter().cloned());
+            extra_params.iter().all(|p| {
+                // Not binding what a default assigns: a caller passing the argument skips it.
+                let ok = p.default.as_ref().is_none_or(|d| scoped(b, |b| initialized_reads(d, b)));
+                b.push(p.name.clone());
+                ok
+            }) && initialized_reads(body, b)
+        }),
+        ExprNode::If { cond, then_branch, else_branch } => {
+            initialized_reads(cond, bound)
+                && scoped(bound, |b| initialized_reads(then_branch, b))
+                && scoped(bound, |b| initialized_reads(else_branch, b))
+        }
+        _ => {
+            let mut ok = true;
+            expr.node.for_each_child(&mut |c| ok &= scoped(bound, |b| initialized_reads(c, b)));
+            ok
+        }
+    }
+}
+
+fn scoped(bound: &mut Vec<crate::ident::Symbol>, f: impl FnOnce(&mut Vec<crate::ident::Symbol>) -> bool) -> bool {
+    let depth = bound.len();
+    let ok = f(bound);
+    bound.truncate(depth);
+    ok
+}
+
+fn walk(e: &crate::expr::Expr, f: &mut dyn FnMut(&crate::expr::Expr)) {
+    f(e);
+    // Not left to `for_each_child` alone, which does not enter a `defined?` operand.
+    if let ExprNode::Defined { operand } = &*e.node {
+        walk(operand, f);
+    }
+    e.node.for_each_child(&mut |c| walk(c, f));
 }
 
 fn mixin_statement(expr: &crate::expr::Expr) -> bool {

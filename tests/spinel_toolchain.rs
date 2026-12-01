@@ -72,8 +72,80 @@ mod class_param_or_assign_app;
 mod class_param_or_assign;
 #[path = "spinel_toolchain/addressable.rs"]
 mod addressable;
+#[path = "spinel_toolchain/conditional_definitions.rs"]
+mod conditional_definitions;
+#[path = "support/ordered_options_app.rs"]
+mod ordered_options_app;
+#[path = "spinel_toolchain/ordered_options.rs"]
+mod ordered_options;
+#[path = "support/class_ext_app.rs"]
+mod class_ext_app;
+#[path = "spinel_toolchain/class_ext.rs"]
+mod class_ext;
+#[path = "support/aasm_gem.rs"]
+mod aasm_gem;
+#[path = "spinel_toolchain/aasm.rs"]
+mod aasm;
+#[path = "support/route_redirect_location_app.rs"]
+mod route_redirect_location_app;
+#[path = "spinel_toolchain/route_redirect_location.rs"]
+mod route_redirect_location;
+#[path = "support/nested_record_form_app.rs"]
+mod nested_record_form_app;
+#[path = "spinel_toolchain/nested_record_form.rs"]
+mod nested_record_form;
+#[path = "support/scopeless_form_fields_app.rs"]
+mod scopeless_form_fields_app;
+#[path = "spinel_toolchain/scopeless_form_fields.rs"]
+mod scopeless_form_fields;
+#[path = "support/importmap_nonce_app.rs"]
+mod importmap_nonce_app;
+#[path = "spinel_toolchain/importmap_nonce.rs"]
+mod importmap_nonce;
+#[path = "support/command_argument_parens_app.rs"]
+mod command_argument_parens_app;
+#[path = "spinel_toolchain/command_argument_parens.rs"]
+mod command_argument_parens;
+#[path = "support/extension_gem_package_app.rs"]
+mod extension_gem_package_app;
+#[path = "spinel_toolchain/extension_gem_package.rs"]
+mod extension_gem_package;
+#[path = "support/singleton_url_options_app.rs"]
+mod singleton_url_options_app;
+#[path = "spinel_toolchain/singleton_url_options.rs"]
+mod singleton_url_options;
+#[path = "support/layout_controller_name_app.rs"]
+mod layout_controller_name_app;
+#[path = "spinel_toolchain/layout_controller_name.rs"]
+mod layout_controller_name;
+#[path = "support/rfc822_zone_app.rs"]
+mod rfc822_zone_app;
+#[path = "spinel_toolchain/rfc822_zone.rs"]
+mod rfc822_zone;
+#[path = "support/json_held_values_app.rs"]
+mod json_held_values_app;
+#[path = "spinel_toolchain/json_held_values.rs"]
+mod json_held_values;
+#[path = "support/json_update_columns_app.rs"]
+mod json_update_columns_app;
+#[path = "spinel_toolchain/json_update_columns.rs"]
+mod json_update_columns;
+#[path = "support/json_changed_in_place_app.rs"]
+mod json_changed_in_place_app;
+#[path = "spinel_toolchain/json_changed_in_place.rs"]
+mod json_changed_in_place;
+#[path = "support/webauthn_lib.rs"]
+mod webauthn_lib;
+#[path = "spinel_toolchain/webauthn_native.rs"]
+mod webauthn_native;
+#[path = "support/view_component_gem.rs"]
+mod view_component_gem;
+#[path = "spinel_toolchain/view_component.rs"]
+mod view_component;
 #[path = "support/class_attribute.rs"]
 mod class_attribute;
+#[path = "support/service_params_class.rs"]
+mod service_params_class;
 #[path = "support/class_configuration.rs"]
 mod class_configuration;
 #[path = "support/class_body_calls.rs"]
@@ -94,6 +166,10 @@ mod data_factory;
 mod data_record_siblings_contract;
 #[path = "spinel_toolchain/data_record_siblings.rs"]
 mod data_record_siblings;
+#[path = "support/database_routes.rs"]
+mod database_routes_contract;
+#[path = "spinel_toolchain/database_routes.rs"]
+mod database_routes;
 #[path = "support/relation_fork.rs"]
 mod relation_fork_contract;
 #[path = "spinel_toolchain/relation_fork.rs"]
@@ -128,6 +204,14 @@ mod cable_transmit_contract;
 mod cable_transmit;
 #[path = "spinel_toolchain/cable_broadcast_json.rs"]
 mod cable_broadcast_json;
+#[path = "support/encrypted_session_cookie.rs"]
+mod encrypted_session_cookie_contract;
+#[path = "spinel_toolchain/encrypted_session_cookie.rs"]
+mod encrypted_session_cookie;
+#[path = "support/each_with_index.rs"]
+mod each_with_index_contract;
+#[path = "spinel_toolchain/each_with_index.rs"]
+mod each_with_index;
 #[path = "support/index_with.rs"]
 mod index_with_contract;
 #[path = "spinel_toolchain/index_with.rs"]
@@ -172,6 +256,8 @@ mod controller_layouts;
 mod response_headers;
 #[path = "spinel_toolchain/action_dispatch_request_put.rs"]
 mod action_dispatch_request_put;
+#[path = "spinel_toolchain/db_migrate.rs"]
+mod db_migrate;
 #[path = "spinel_toolchain/strong_params.rs"]
 mod strong_params;
 #[path = "spinel_toolchain/params_wrapper.rs"]
@@ -190,6 +276,10 @@ mod route_default_format;
 mod route_request_defaults_contract;
 #[path = "spinel_toolchain/route_request_defaults.rs"]
 mod route_request_defaults;
+#[path = "support/after_initialize_boot.rs"]
+mod after_initialize_boot_contract;
+#[path = "spinel_toolchain/after_initialize_boot.rs"]
+mod after_initialize_boot;
 #[path = "support/json_params.rs"]
 mod json_params_contract;
 #[path = "spinel_toolchain/json_params.rs"]
@@ -216,6 +306,10 @@ mod app_class_registry_contract;
 mod app_class_registry;
 #[path = "spinel_toolchain/action_text_sanitize.rs"]
 mod action_text_sanitize;
+#[path = "support/sqlite3_batch_transaction.rs"]
+mod sqlite3_batch_transaction_contract;
+#[path = "spinel_toolchain/sqlite3_batch_transaction.rs"]
+mod sqlite3_batch_transaction;
 #[path = "support/campfire_caches.rs"]
 mod campfire_caches_contract;
 #[path = "spinel_toolchain/campfire_caches.rs"]
@@ -312,6 +406,10 @@ mod stdlib_rexml_include;
 mod gem_reopen_source_contract;
 #[path = "spinel_toolchain/gem_reopen_source.rs"]
 mod gem_reopen_source;
+#[path = "support/gem_nested_once.rs"]
+mod gem_nested_once_contract;
+#[path = "spinel_toolchain/gem_nested_once.rs"]
+mod gem_nested_once;
 #[path = "support/stdlib_singleton.rs"]
 mod stdlib_singleton_contract;
 #[path = "spinel_toolchain/stdlib_singleton.rs"]
@@ -324,6 +422,10 @@ mod mutable_literals;
 mod auto_source_gem_contract;
 #[path = "spinel_toolchain/auto_source_gem.rs"]
 mod auto_source_gem;
+#[path = "support/gem_autoload_helper.rs"]
+mod gem_autoload_helper_contract;
+#[path = "spinel_toolchain/gem_autoload_helper.rs"]
+mod gem_autoload_helper;
 #[path = "support/gem_method_require.rs"]
 mod gem_method_require_contract;
 #[path = "spinel_toolchain/gem_method_require.rs"]
@@ -348,6 +450,10 @@ mod enum_where_runtime_cast;
 mod file_level_struct_contract;
 #[path = "spinel_toolchain/file_level_struct.rs"]
 mod file_level_struct;
+#[path = "support/constant_only_files.rs"]
+mod constant_only_files_contract;
+#[path = "spinel_toolchain/constant_only_files.rs"]
+mod constant_only_files;
 #[path = "support/concern_class_side.rs"]
 mod concern_class_side_contract;
 #[path = "spinel_toolchain/concern_class_side.rs"]
@@ -467,6 +573,15 @@ fn concern_class_attribute_macros_run_at_class_load_natively() {
     assert!(run.stdout.contains("class_attribute contract passed"));
 }
 
+/// The native half of `emit_and_run::a_class_a_macro_makes_from_its_block_runs`.
+#[test]
+#[ignore = "requires the Spinel toolchain, run in its CI lane"]
+fn a_class_a_macro_makes_from_its_block_runs_natively() {
+    let run = service_params_class::overlay().run_spinel(service_params_class::ASSERTIONS);
+    run.assert_passes();
+    assert!(run.stdout.contains("service params contract passed"));
+}
+
 /// The native half of `emit_and_run::concern_class_attribute_set_to_nil_is_not_unset`.
 #[test]
 #[ignore = "requires the Spinel toolchain, run in its CI lane"]
@@ -489,8 +604,8 @@ fn rails_root_join_takes_any_number_of_parts_natively() {
 
 /// The native half of `rails_health_check::the_rails_health_check_answers_up`:
 /// `/up` routes to the synthesized `Rails::HealthController`, which
-/// compiles and answers the green page. `main.rb` boots the server
-/// under AOT, so its `instantiate_controller` arm is checked as text.
+/// compiles and answers the green page. The `instantiate_controller`
+/// arm of `main.rb` is checked as text.
 #[test]
 #[ignore = "requires the Spinel toolchain, run in its CI lane"]
 fn the_rails_health_check_answers_up_natively() {
@@ -915,3 +1030,27 @@ fn full_forwarding_keeps_the_native_argument_contract() {
     run.assert_passes();
     assert_eq!(run.stdout, "full forwarding contract passed\n");
 }
+
+#[path = "spinel_toolchain/data_declaration_composition.rs"]
+mod data_declaration_composition;
+
+#[path = "support/erb_util_json_escape.rs"]
+mod erb_util_json_escape;
+#[path = "spinel_toolchain/erb_util_json_escape.rs"]
+mod erb_util_json_escape_native;
+#[path = "support/application_message_verifier.rs"]
+mod application_message_verifier;
+#[path = "spinel_toolchain/application_message_verifier.rs"]
+mod application_message_verifier_native;
+#[path = "support/dirty_will_change.rs"]
+mod dirty_will_change_contract;
+#[path = "spinel_toolchain/dirty_will_change.rs"]
+mod dirty_will_change;
+#[path = "support/keyword_splat_beside_keywords.rs"]
+mod keyword_splat_beside_keywords_contract;
+#[path = "spinel_toolchain/keyword_splat_beside_keywords.rs"]
+mod keyword_splat_beside_keywords;
+#[path = "support/forwarding_spinel_native.rs"]
+mod forwarding_spinel_native;
+#[path = "spinel_toolchain/forwarding_spinel_native.rs"]
+mod forwarding_spinel_native_tests;

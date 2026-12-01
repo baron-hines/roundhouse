@@ -18,7 +18,7 @@ use std::path::PathBuf;
 
 use super::EmittedFile;
 use crate::App;
-use crate::ty::Ty;
+use crate::ty::{FnTy, Ty};
 
 const JUNTOS_SQLITE_SOURCE: &str = include_str!("../../runtime/typescript/juntos.ts");
 const JUNTOS_LIBSQL_SOURCE: &str = include_str!("../../runtime/typescript/juntos-libsql.ts");
@@ -1758,8 +1758,9 @@ pub fn emit_library_class(class: &crate::dialect::LibraryClass) -> Result<String
 /// The instance field names `js_library_class` declares for `class`:
 /// its attribute readers and the ivars its instance methods assign.
 /// The class-side counterpart of `instance_field_names`: a class-side
-/// attribute reader, and each `@ivar` a class method assigns, which
-/// `js_library_class` declares as a `static` field (`def self.label;
+/// attribute reader, each `@ivar` a class method assigns, and each
+/// `class_body_static_ivars` names, which `js_library_class` declares as
+/// a `static` field (`def self.label;
 /// @label ||= "x"; end` is `static label`, and the method is left out).
 fn static_field_names(class: &crate::dialect::LibraryClass) -> crate::det::HashSet<String> {
     use crate::dialect::{AccessorKind, MethodReceiver};
@@ -1774,6 +1775,7 @@ fn static_field_names(class: &crate::dialect::LibraryClass) -> crate::det::HashS
         }
         collect_ivar_assignments(&m.body, &mut ivars);
     }
+    names.extend(class_body_static_ivars(class, &ivars).into_iter().map(|(name, _, _)| name));
     names.extend(ivars.into_keys());
     names
 }
@@ -1869,7 +1871,7 @@ pub(super) fn js_library_class(
                 continue;
             }
             let ty = match m.signature.as_ref() {
-                Some(Ty::Fn { ret, .. }) => ts_ty(ret),
+                Some(Ty::Fn(fn_ty)) => ts_ty(&fn_ty.ret),
                 _ => m.body.ty.as_ref().map(ts_ty).unwrap_or_else(|| "any".to_string()),
             };
             let is_static = matches!(m.receiver, MethodReceiver::Class);
@@ -1912,6 +1914,15 @@ pub(super) fn js_library_class(
             field_names_seen.insert(name.clone());
             fields.push((name, ts_ty(&ty), false, true, crate::span::Span::synthetic()));
         }
+    }
+    // The class body's own writes (`module M; @flag = false; …; end`):
+    // see `class_body_static_ivars`.
+    let mut static_ivar_initial: crate::det::HashMap<String, &crate::expr::Expr> = crate::det::HashMap::default();
+    for (name, ty, literal) in class_body_static_ivars(class, &static_ivar_assignments) {
+        if let Some(literal) = literal {
+            static_ivar_initial.insert(name.clone(), literal);
+        }
+        static_ivar_assignments.entry(name).or_insert(ty);
     }
     for (name, ty) in static_ivar_assignments {
         if side_field_names[1].insert(name.clone()) {
@@ -2043,8 +2054,23 @@ pub(super) fn js_library_class(
         // initializer when the field is `declare`d (parent provides
         // backing).
         let memo = memoized.get(&(name.clone(), *is_static));
-        let needs_declare = needs_declare && memo.is_none();
-        let init = if let Some(literal) = memo {
+        // A class-side field the class body writes starts at the body's
+        // value, whichever pass declared it (a class-side `attr_reader`
+        // too), and is this class's own, so never only `declare`d: the
+        // class object's ivar is not its parent's.
+        let body = if *is_static { static_ivar_initial.get(name) } else { None };
+        // A memo (`@armed ||= false`) keeps a truthy body value and
+        // replaces a falsy one (`false`/`nil`) on the first read, which
+        // the field stands for.
+        let body_truthy = body.is_some_and(|b| {
+            !matches!(
+                &*b.node,
+                crate::expr::ExprNode::Lit { value: crate::expr::Literal::Nil | crate::expr::Literal::Bool { value: false } }
+            )
+        });
+        let literal = if body_truthy { body } else { memo.or(body) };
+        let needs_declare = needs_declare && literal.is_none();
+        let init = if let Some(literal) = literal {
             Some(expr::js_expr(literal))
         } else if *is_static && !needs_declare {
             ts_default_for_type(ty)
@@ -2273,7 +2299,7 @@ pub(crate) fn signature_ret_is_time(sig: Option<&Ty>) -> bool {
             _ => false,
         }
     }
-    matches!(sig, Some(Ty::Fn { ret, .. }) if is_time(ret))
+    matches!(sig, Some(Ty::Fn(fn_ty)) if is_time(&fn_ty.ret))
 }
 
 /// Emit the body of a `constructor` from an `initialize` method's
@@ -2426,8 +2452,8 @@ fn body_contains_yield(body: &crate::expr::Expr) -> bool {
         } => {
             body_contains_yield(inner)
                 || rescues.iter().any(|r| body_contains_yield(&r.body))
-                || else_branch.as_ref().is_some_and(body_contains_yield)
-                || ensure.as_ref().is_some_and(body_contains_yield)
+                || else_branch.as_deref().is_some_and(body_contains_yield)
+                || ensure.as_deref().is_some_and(body_contains_yield)
         }
         ExprNode::Range { begin, end, .. } => {
             begin.as_ref().is_some_and(body_contains_yield)
@@ -2497,7 +2523,8 @@ fn js_class_member(
         Vec<bool>,
         Ty,
     ) = match m.signature.as_ref() {
-        Some(Ty::Fn { params: sig_params, ret, .. }) => {
+        Some(Ty::Fn(fn_ty)) => {
+            let FnTy { params: sig_params, ret, .. } = &**fn_ty;
             let non_block: Vec<&crate::ty::Param> = sig_params
                 .iter()
                 .filter(|p| !matches!(p.kind, crate::ty::ParamKind::Block))
@@ -2768,7 +2795,8 @@ pub(super) fn js_library_function(
 
     let (sig_param_tys, sig_param_optional, ret_ty): (Vec<Ty>, Vec<bool>, Ty) =
         match func.signature.as_ref() {
-            Some(Ty::Fn { params: sig_params, ret, .. }) => {
+            Some(Ty::Fn(fn_ty)) => {
+                let FnTy { params: sig_params, ret, .. } = &**fn_ty;
                 let non_block: Vec<&crate::ty::Param> = sig_params
                     .iter()
                     .filter(|p| !matches!(p.kind, crate::ty::ParamKind::Block))
@@ -2895,6 +2923,61 @@ pub fn emit_module(methods: &[crate::dialect::MethodDef]) -> Result<String, Stri
 /// emitted `export function <x>` parses.
 pub(super) fn escape_for_function_name(raw: &str) -> String {
     escape_reserved(&crate::emit::typescript::library::sanitize_identifier(raw))
+}
+
+/// The class-side ivars the class body itself writes (`module M; @flag =
+/// false; …; end`) that need a `static` field: Ruby creates them at load,
+/// before any method runs, so one a class method reads needs the field
+/// even when no surviving method writes it (the runtime shake can drop
+/// its only writer), and the field starts at the body's value, not its
+/// type's default. Each is `(name, type of the body's value, the value
+/// when it is a literal TypeScript renders as written)`. `assigned` is
+/// the ivars the class methods themselves write; a body write of one of
+/// those is kept for its value. A body write no class method touches
+/// declares nothing.
+fn class_body_static_ivars<'a>(
+    class: &'a crate::dialect::LibraryClass,
+    assigned: &indexmap::IndexMap<String, Ty>,
+) -> Vec<(String, Ty, Option<&'a crate::expr::Expr>)> {
+    use crate::expr::{Expr, ExprNode, LValue, Literal};
+    fn reads(e: &Expr, out: &mut crate::det::HashSet<String>) {
+        if let ExprNode::Ivar { name } = &*e.node {
+            out.insert(name.as_str().to_string());
+        }
+        e.node.for_each_child(&mut |c| reads(c, out));
+    }
+    let mut read = crate::det::HashSet::default();
+    for m in class.methods.iter().filter(|m| matches!(m.receiver, crate::dialect::MethodReceiver::Class)) {
+        reads(&m.body, &mut read);
+        // A parameter default (`def self.status(value = @armed)`) reads
+        // it too.
+        for default in m.params.iter().filter_map(|p| p.default.as_ref()) {
+            reads(default, &mut read);
+        }
+    }
+    let mut out: Vec<(String, Ty, Option<&'a Expr>)> = Vec::new();
+    for init in &class.class_ivar_initializers {
+        let ExprNode::Assign { target: LValue::Ivar { name }, value } = &*init.node else {
+            continue;
+        };
+        let name = name.as_str();
+        if !assigned.contains_key(name) && !read.contains(name) {
+            continue;
+        }
+        // The last body write is the value a method first sees.
+        out.retain(|(n, _, _)| n != name);
+        // The runtime loader leaves a body write untyped; a scalar
+        // literal still says what it is.
+        let ty = value.ty.clone().or_else(|| match &*value.node {
+            ExprNode::Lit { value: Literal::Bool { .. } } => Some(Ty::Bool),
+            ExprNode::Lit { value: Literal::Int { .. } } => Some(Ty::Int),
+            ExprNode::Lit { value: Literal::Float { .. } } => Some(Ty::Float),
+            ExprNode::Lit { value: Literal::Str { .. } } => Some(Ty::Str),
+            _ => None,
+        });
+        out.push((name.to_string(), ty.unwrap_or(Ty::Untyped), declarable_constant_value(value)));
+    }
+    out
 }
 
 /// Walk an Expr collecting every `@ivar = value` assignment, keyed
@@ -3119,9 +3202,10 @@ pub fn emit_method(m: &crate::dialect::MethodDef) -> String {
         .signature
         .as_ref()
         .expect("emit_method requires a signature");
-    let Ty::Fn { params: sig_params, ret, .. } = sig else {
+    let Ty::Fn(fn_ty) = sig else {
         panic!("signature is not Ty::Fn");
     };
+    let FnTy { params: sig_params, ret, .. } = &**fn_ty;
     assert_eq!(
         sig_params.len(),
         m.params.len(),

@@ -126,6 +126,10 @@ class SafeString < String
 end
 
 class String
+  # Not only rewritten at emit: a receiver a gem hands the app is untyped (lobsters' rack-attack `request.path.starts_with?`).
+  alias_method :starts_with?, :start_with? unless method_defined?(:starts_with?)
+  alias_method :ends_with?, :end_with? unless method_defined?(:ends_with?)
+
   # AS specializes String#blank? to treat whitespace-only as blank.
   def blank?
     empty? || match?(/\A[[:space:]]*\z/)
@@ -694,6 +698,60 @@ unless defined?(ActiveSupport::HashWithIndifferentAccess)
   class Hash
     def with_indifferent_access
       ActiveSupport::HashWithIndifferentAccess.new(self)
+    end
+  end
+end
+
+# ActiveSupport's Module#module_parent_name / module_parent / module_parents, as Rails 8.1 defines them (a gem's own
+# lookup up its namespaces: view_component's `module_parents` for the config it inherits).
+class Module
+  unless method_defined?(:module_parents)
+    def module_parent_name
+      return @parent_name if defined?(@parent_name)
+      return nil if name.nil?
+      parent_name = name =~ /::[^:]+\z/ ? -$` : nil
+      @parent_name = parent_name unless frozen?
+      parent_name
+    end
+
+    def module_parent
+      module_parent_name ? Object.const_get(module_parent_name) : Object
+    end
+
+    def module_parents
+      parents = []
+      if module_parent_name
+        parts = module_parent_name.split("::")
+        until parts.empty?
+          parents << Object.const_get(parts * "::")
+          parts.pop
+        end
+      end
+      parents << Object unless parents.include?(Object)
+      parents
+    end
+  end
+end
+
+# ActiveSupport's Class#descendants (Rails 8.1 `core_ext/class/subclasses.rb`): view_component's eager compile walks
+# `ViewComponent::Base.descendants` when the app eager loads.
+class Class
+  unless method_defined?(:descendants)
+    def descendants
+      subclasses.concat(subclasses.flat_map(&:descendants))
+    end
+  end
+end
+
+# ActiveSupport's `ERB::Util.json_escape` (core_ext/erb/util.rb), which the stdlib ERB the boot requires does not
+# define. The Spinel tree's is in erb_spinel.rb.
+# Not over ActiveSupport itself where a framework test loads it beside this file: its `json_escape` is the one.
+# `require "erb"` as Rails' file has it: a process that loads this file without the boot has no ERB yet.
+require "erb"
+unless ERB::Util.respond_to?(:json_escape)
+  module ERB::Util
+    def self.json_escape(s)
+      ActiveSupport.json_escape(s.to_s)
     end
   end
 end

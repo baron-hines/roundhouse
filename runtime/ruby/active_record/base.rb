@@ -603,6 +603,17 @@ module ActiveRecord
       []
     end
 
+    # The `serialize … coder:` columns, whose `where` value Rails serializes through the coder (`_coded_where_value`).
+    def self.schema_coded_columns
+      []
+    end
+
+    # A `where` value on coded column `col` as the coder dumps it. Only a column `schema_coded_columns` names reaches
+    # it, and a model with one overrides both, so this default never dumps.
+    def self._coded_where_value(_col, _value)
+      nil
+    end
+
     # A `where` value on enum column `col` as its stored value. Only a
     # column `schema_enum_columns` names reaches it, and a model with an
     # enum overrides both, so this default never casts.
@@ -622,6 +633,12 @@ module ActiveRecord
     # models without one fall back to this no-op, which leaves the lazy
     # association readers doing the work (correct, just N+1).
     def self.preload_associations(_records, _specs)
+    end
+
+    # Not left to `preload_associations` alone: an `includes` whose association a condition names is a JOIN in Rails
+    # (`includes(:article).where(article: {…})`); models with such associations answer theirs.
+    def self._eager_load_joins(_specs, _conditions, _joined)
+      []
     end
 
     # Per-model adapter primitives — public AR API delegates here.
@@ -852,6 +869,12 @@ module ActiveRecord
     def mark_persisted!
       @persisted = true
       @destroyed = false
+    end
+
+    # Seat this record on `records`, loaded by a relation built off its
+    # has_many `name`, through that association's inverse. A model whose
+    # has_many has one answers it (generated); any other seats nothing.
+    def _set_inverse_from_queries(name, records)
     end
 
     # ---- Class-level CRUD -------------------------------------------
@@ -1214,6 +1237,20 @@ module ActiveRecord
       !changes.empty?
     end
 
+    # ActiveModel::Dirty's names over the same diffs: `changes` is the pending one (`changes_to_save`), keyed by column
+    # String as Rails' indifferent Hash reads it; `previous_changes` the last save's; `changed` the pending columns.
+    def changes
+      changes_to_save
+    end
+
+    def previous_changes
+      saved_changes
+    end
+
+    def changed
+      changes_to_save.keys
+    end
+
     def has_changes_to_save?
       changed?
     end
@@ -1223,16 +1260,26 @@ module ActiveRecord
       changes[name]
     end
 
-    # `clear_<col>_change` and `restore_<col>!`: nothing is ever pending
-    # here (see `changes_to_save`), so there is nothing to forget or
-    # write back. The ruby family's connection.rb reopen holds the real
-    # ones.
+    # `clear_<col>_change`, `restore_<col>!` and `<col>_will_change!`:
+    # nothing is ever pending here (see `changes_to_save`), so there is
+    # nothing to forget, write back or mark. The ruby family's
+    # connection.rb reopen holds the real ones.
     def clear_attribute_change(name)
+      nil
+    end
+
+    def attribute_will_change!(name)
       nil
     end
 
     def restore_attribute!(name)
       nil
+    end
+
+    # Rails' `restore_attributes`: every pending change written back, the
+    # names it restored. None here, for the same reason.
+    def restore_attributes
+      changes_to_save.keys
     end
 
     # `id` never appears in the subclass `attributes` hash, so the
@@ -1384,11 +1431,12 @@ module ActiveRecord
     # transaction a plain `reload` already gives the guarantee Rails
     # extracts from the row lock: the enclosing `BEGIN` serializes
     # writers, so nothing can land between this read and a following
-    # write in the same transaction. A Postgres adapter would spell
-    # the `lock` argument as `FOR UPDATE` / `FOR SHARE` here; this
-    # runtime keeps the Rails signature — `lock` may be `true` or a
-    # String locking clause (`lock!("FOR UPDATE NOWAIT")`) — but
-    # doesn't need either under SQLite; both are accepted and ignored.
+    # write in the same transaction. This runtime keeps the Rails
+    # signature — `lock` may be `true` or a String locking clause
+    # (`lock!("FOR UPDATE NOWAIT")`) — but doesn't need either under
+    # SQLite; both are accepted and ignored. On PostgreSQL the ruby
+    # family's reopen (active_record/connection.rb) takes the row lock
+    # the clause names before this reload.
     def lock!(lock = nil)
       # Rails passes `reload(lock: lock)`; this runtime ignores the
       # clause under SQLite, so a bare reload keeps the same guarantee.
@@ -1484,6 +1532,12 @@ module ActiveRecord
       ok = @errors.empty?
       after_validation
       ok
+    end
+
+    # Not ActiveModel's `ValidationError`: on a record Rails raises the `RecordInvalid` that `save!` does.
+    def validate!
+      raise RecordInvalid, self unless valid?
+      true
     end
 
     # ---- Equality ---------------------------------------------------

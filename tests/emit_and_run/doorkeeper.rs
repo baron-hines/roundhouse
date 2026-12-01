@@ -94,15 +94,12 @@ puts "doorkeeper passed"
 "##;
 
 /// What the gem still does that no tree answers, none of which this flow reaches: constants Ruby itself could not
-/// find there (`MissingConfigurationBuilderClass`, which nothing defines; `Errors::…` from a compact
-/// `module Doorkeeper::Orm::ActiveRecord::Mixins`; `Mapper` in a default `Routes` overrides), the applications
+/// find there (`Errors::…` from a compact `module Doorkeeper::Orm::ActiveRecord::Mixins`; the
+/// `MissingConfigurationBuilderClass` nothing defines is Ruby's NameError, as it raises), the applications
 /// page's sanitizing `simple_format`, and four calls the analysis cannot type.
-const KNOWN_GAPS: [&str; 9] = [
-    "constant not supported (all targets): Doorkeeper::MissingConfigurationBuilderClass",
+const KNOWN_GAPS: [&str; 6] = [
     "constant not supported (all targets): Errors::UnableToGenerateToken",
     "constant not supported (all targets): Errors::TokenGeneratorNotFound",
-    "constant not supported (all targets): Mapper",
-    "simple_format not supported (all targets)",
     "no known method `missing_param`",
     "no known method `transform_secret` on nil",
     "no known method `constantize` on String?",
@@ -145,6 +142,27 @@ fn doorkeeper_issues_a_client_credentials_token_on_ruby() {
     for gap in KNOWN_GAPS {
         assert!(run.errors.iter().any(|e| e.contains(gap)), "{gap} is answered now: drop it from KNOWN_GAPS\n{:#?}", run.errors);
     }
+    assert!(run.program_succeeded(), "{}\n{}", run.stdout, run.stderr);
+    assert!(run.stdout.contains("doorkeeper passed"), "{}", run.stdout);
+}
+
+/// A setting under a condition the route evaluation passes over (`Rails.env.test?`), beside an app class whose `==`
+/// would configure Doorkeeper again: `["token"].first.to_sym == :plain` compares Symbols, so it reaches no program `==`, and
+/// `use_doorkeeper` still draws the engine's routes.
+#[test]
+fn a_passed_over_setting_comparing_symbols_reaches_no_program_equality() {
+    let Some(app) = app() else { return };
+    let initializer = INITIALIZER.replacen(
+        "  default_scopes :read\n",
+        "  if Rails.env.test? || [\"token\"].first.to_sym == :plain\n    default_scopes :read\n  else\n    default_scopes :read\n  end\n",
+        1,
+    );
+    let app = app
+        .write("config/initializers/doorkeeper.rb", &initializer)
+        .write("app/models/release_version.rb", "class ReleaseVersion\n  def ==(other)\n    Doorkeeper.configure { orm :active_record }\n    true\n  end\nend\n");
+    let run = app.run_ruby(SCRIPT);
+    let unknown: Vec<_> = run.errors.iter().filter(|e| !KNOWN_GAPS.iter().any(|gap| e.contains(gap))).collect();
+    assert!(unknown.is_empty(), "{unknown:#?}");
     assert!(run.program_succeeded(), "{}\n{}", run.stdout, run.stderr);
     assert!(run.stdout.contains("doorkeeper passed"), "{}", run.stdout);
 }
