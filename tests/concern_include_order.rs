@@ -1196,6 +1196,32 @@ fn a_loop_strings_alias_method_after_its_def_replaces_it() {
     single_case(&[("def_then_alias_host", source)], "  include DefThenAliasHost\n", "label", "seed");
 }
 
+/// A loop string's `attr_reader :label` after its own `alias_method
+/// :label, :seed` replaces the alias, as Ruby runs the string top to
+/// bottom, even when the string declared the reader before the alias too
+/// (#2410).
+#[test]
+fn a_loop_strings_reader_after_its_alias_method_replaces_it() {
+    let source = "module ReaderAliasReaderHost\n  extend ActiveSupport::Concern\n\n  def seed\n    \"seed\"\n  end\n\n  def remember_label\n    @label = \"ivar\"\n  end\n\n  %w[x].each { |m| class_eval \"attr_reader :label\\nalias_method :label, :seed\\nattr_reader :label\" }\nend\n";
+    let controller = emitted_controller(&[("reader_alias_reader_host", source)], "  include ReaderAliasReaderHost\n", BuildTarget::Ruby);
+    // `label` reads the ivar: an `attr_reader`, or a `def label` whose body is `@label`, not a copy of `seed`.
+    let reader = controller.lines().any(|line| line.trim_start().starts_with("attr_reader") && line.contains(":label"));
+    let def_reads_ivar = controller
+        .split("def label")
+        .skip(1)
+        .any(|rest| rest.split("\n  end").next().is_some_and(|body| body.contains("@label") && !body.contains("\"seed\"")));
+    assert!(reader || def_reads_ivar, "{controller}");
+}
+
+/// A loop string that defines `seed` itself before its `alias_method
+/// :label, :seed`: the alias copies the string's `seed`, not the body's
+/// (#2410).
+#[test]
+fn a_loop_strings_alias_method_of_its_own_def_copies_the_strings_def() {
+    let source = "module OwnSeedHost\n  extend ActiveSupport::Concern\n\n  def seed\n    \"body seed\"\n  end\n\n  %w[x].each { |m| class_eval \"def label\\n  \\\"string\\\"\\nend\\ndef seed\\n  \\\"string seed\\\"\\nend\\nalias_method :label, :seed\" }\nend\n";
+    single_case(&[("own_seed_host", source)], "  include OwnSeedHost\n", "label", "string seed");
+}
+
 /// The same in a plain module (#2410).
 #[test]
 fn a_plain_modules_loop_string_alias_method_after_its_def_replaces_it() {
