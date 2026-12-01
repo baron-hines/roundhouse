@@ -1054,3 +1054,5 @@ mod keyword_splat_beside_keywords;
 mod forwarding_spinel_native;
 #[path = "spinel_toolchain/forwarding_spinel_native.rs"]
 mod forwarding_spinel_native_tests;
+#[path = "spinel_toolchain/view_url_request_host.rs"]
+mod view_url_request_host;

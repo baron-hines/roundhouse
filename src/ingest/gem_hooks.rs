@@ -1154,7 +1154,7 @@ pub(super) fn devise_url_helpers_source(facts: &DeviseUrlFacts, routes: &HashMap
         let path = format!("new_{}_session_path", m.name);
         if routes.get(&path) == Some(&0) {
             out.push_str(&format!(
-                "def self.new_{name}_session_url(options = nil)\n  given = options.nil? ? nil : options.reject {{ |_, value| value.nil? }}\n  script = given.nil? ? nil : given.delete(:script_name)\n  Rails.application.protocol + Rails.application.domain + script.to_s.chomp(\"/\") + RouteHelpers.devise_path_with(RouteHelpers.{path}, given)\nend\n\n",
+                "def self.new_{name}_session_url(options = nil)\n  given = options.nil? ? nil : options.reject {{ |_, value| value.nil? }}\n  script = given.nil? ? nil : given.delete(:script_name)\n  Rails.application.request_url_protocol + Rails.application.request_url_host + script.to_s.chomp(\"/\") + RouteHelpers.devise_path_with(RouteHelpers.{path}, given)\nend\n\n",
                 name = m.name
             ));
         }

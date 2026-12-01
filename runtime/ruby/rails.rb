@@ -688,22 +688,17 @@ module Rails
     end
 
     # Host for the absolute (`_url`) route helpers, which the view
-    # lowerer grounds as `"http://#{Rails.application.domain}#{…_path}"`.
+    # lowerer grounds as `"#{Rails.application.request_url_protocol}#{Rails.application.request_url_host}#{…_path}"`.
     #
     # A FRAMEWORK DEFAULT, exactly like `session_cookie_key` above, not a
     # stub for un-ingested config: Rails always has a host to build an
-    # absolute URL from — it takes the REQUEST's. This reader existed
-    # nowhere until now, because the only app in the corpus that reaches
-    # the interpolation is lobsters, which happens to define
-    # `Rails.application.domain` itself via `class << Rails.application`.
-    # Every other app NameError'd at render on its first `_url` helper —
-    # campfire's sign-in page, on `form_with url: session_url`.
+    # absolute URL from — it takes the REQUEST's (`url_options`).
     #
-    # An app that DOES define it still wins: its `Rails::Application`
-    # reopen is required after this file, same override path
-    # `session_cookie_key` documents. So lobsters keeps its canonical
-    # host and everyone else gets the request's.
-    def domain
+    # Not named `domain`: lobsters defines `Rails.application.domain` itself
+    # (`class << Rails.application`), and its reopen loads after this file,
+    # so its canonical host overrode the request's on every view `_url` —
+    # where Rails' `url_for` never reads it.
+    def request_url_host
       req = ActionController::Current.request
       req.nil? ? "localhost" : req.host
     end
@@ -712,7 +707,7 @@ module Rails
     # Rails' `url_for` takes it (`request.protocol`), so an app behind a
     # TLS-terminating proxy renders `https://` links on its https pages.
     # With no request in scope (a job, a mailer) Rails' default is http.
-    def protocol
+    def request_url_protocol
       req = ActionController::Current.request
       req.nil? ? "http://" : req.protocol
     end

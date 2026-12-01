@@ -181,7 +181,7 @@ module ActionDispatch
 
     # Host (with port when the client sent one), as Rails reports it.
     # The shared `ActionDispatch::Request` has always carried this; the
-    # overlay twin did not, and `Rails.application.domain` — the
+    # overlay twin did not, and `Rails.application.request_url_host` — the
     # framework default every `_url` helper grounds against — reads it.
     # So an app with no `domain` of its own raised NoMethodError on its
     # first absolute URL: campfire's message row, which links each
