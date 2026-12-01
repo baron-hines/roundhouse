@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 # `redirect_back_or_to(fallback)` — back to the Referer when it names
 # this site, else to `fallback`. Rails' default refuses another host
-# (`allow_other_host` follows raise_on_open_redirects, on for new apps);
-# a prefix match on `base_url` is that check without parsing.
+# (`allow_other_host` follows raise_on_open_redirects, on for new apps):
+# `_url_host_allowed?` compares the referer's host alone, see below.
 #
 # NOT in the shared `runtime/ruby/action_controller/base.rb`: it reads
 # the parked request (`ActionController::Current.request`), which only
@@ -21,12 +21,23 @@ module ActionController
       unless req.nil?
         # Not the bare reader: the CRuby overlay's referer is nil when no Referer header came, whatever the RBS says.
         ref = req.referer.to_s
-        base = req.base_url
-        if ref == base || ref.start_with?(base + "/")
-          target = ref
-        end
+        target = ref if !ref.empty? && referer_host_allowed?(ref, req.host)
       end
       redirect_to(target, notice: notice, alert: alert, status: status)
+    end
+
+    # Not a prefix match on `base_url`: Rails' `_url_host_allowed?` compares the HOST alone, scheme and port aside,
+    # and allows a path with no host (`/x`, not `//x`).
+    def referer_host_allowed?(ref, host)
+      scheme_end = ref.index("://")
+      return ref.start_with?("/") && !ref.start_with?("//") if scheme_end.nil?
+      rest = ref[scheme_end + 3, ref.length - scheme_end - 3].to_s
+      stop = rest.length
+      ["/", "?", "#", ":"].each do |mark|
+        at = rest.index(mark)
+        stop = at if !at.nil? && at < stop
+      end
+      rest[0, stop].to_s == host.to_s
     end
   end
 end
