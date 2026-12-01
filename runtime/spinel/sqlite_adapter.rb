@@ -221,6 +221,10 @@ module SqliteAdapter
       # civil day directly, including for a DateTime receiver.
       date = defined?(DateTime) && v.is_a?(DateTime) ? Date.new(v.year, v.month, v.day) : v
       Db.escape_string(date.strftime("%Y-%m-%d"))
+    elsif v.is_a?(ActiveRecord::Base)
+      # Rails' `quote_bound_value` binds a record as its `id_for_database`: lobsters' `Moderation.for_story` passes
+      # `story.user` and `story` to `?`, and their `to_s` matched no row.
+      escape_value(v.id)
     else
       Db.escape_string(v.to_s)
     end

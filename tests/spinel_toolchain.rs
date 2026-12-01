@@ -180,6 +180,10 @@ mod dry_struct;
 mod dry_validation;
 #[path = "support/dry_monads.rs"]
 mod dry_monads;
+#[path = "support/bind_record_id_app.rs"]
+mod bind_record_id_app;
+#[path = "spinel_toolchain/bind_record_id.rs"]
+mod bind_record_id;
 #[path = "support/rails_root_join.rs"]
 mod rails_root_join;
 #[path = "support/cable_allowed_origins.rs"]
