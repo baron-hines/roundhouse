@@ -1321,8 +1321,9 @@ module ActionView
     # `open` is true. What an app helper's `def tag(…) = super` reaches. Not `escape: false`: attribute values are always
     # escaped here, which only a caller passing raw markup in an attribute would notice.
     def self.tag(name, opts = EMPTY_HTML_OPTS, open = false, escape = true)
+      n = content_tag_name(name.to_s)
       close = open ? ">" : " />"
-      "<#{name}#{render_attrs(opts.to_h)}#{close}"
+      "<#{n}#{render_attrs(opts.to_h)}#{close}"
     end
 
     def self.content_tag(name, content = nil, opts = EMPTY_HTML_OPTS)

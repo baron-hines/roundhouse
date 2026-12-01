@@ -18,7 +18,7 @@ use crate::dialect::{AccessorKind, LibraryClass, LibraryClassOrigin, MethodDef, 
 use crate::expr::{Expr, ExprNode, LValue, Literal, Pattern};
 use crate::ident::{ClassId, Symbol, VarId};
 use crate::span::Span;
-use crate::lower::view_to_library::hoist_constants::{hoist_pure_helper_constants, is_view_helpers_const};
+use crate::lower::view_to_library::hoist_constants::{hoist_pure_helper_constants_with_nonces, is_view_helpers_const};
 use crate::ty::{FnTy, Ty};
 
 /// Base's shared methods return Base in the runtime sidecar. A concrete
@@ -4665,7 +4665,7 @@ pub(crate) fn apply_helper_lowering(lcs: &mut [LibraryClass], app: &App) {
                     own_methods.insert(Symbol::from(url));
                 }
             }
-            if is_helper_module && view_helper_methods.contains(&m.name) {
+            if is_helper_module && view_helper_methods.contains(&m.name) && m.block_param.is_none() {
                 let params = m.params.clone();
                 ground_helper_super(&mut m.body, &m.name, &params);
             }
@@ -4749,7 +4749,10 @@ pub(crate) fn apply_helper_lowering(lcs: &mut [LibraryClass], app: &App) {
     // LAST, because it matches the qualified call shape the rewrite above
     // produces — and over the whole slice at once, because constant NAMES
     // have to be unique across every class that shares a Ruby namespace.
-    hoist_pure_helper_constants(lcs);
+    let request_nonces = app.rails_application.as_ref().is_some_and(|application| {
+        application.methods.iter().any(|m| m.name.as_str() == "content_security_policy_nonce_generator?")
+    });
+    hoist_pure_helper_constants_with_nonces(lcs, request_nonces);
 }
 
 /// Does this method use `self` as a value, in its body (answered
@@ -5483,7 +5486,8 @@ fn runtime_view_helper_methods() -> crate::det::HashSet<Symbol> {
 
 /// A helper's `super` reaches the framework helper of its name (lobsters' `def tag(name = nil, options = nil, open =
 /// true, escape = true) = super`): a helper module is module functions here, which have no superclass to send it to.
-/// A bare `super` passes the method's own positionals; one with a rest, keyword or block parameter is left as written.
+/// A bare `super` passes the method's own positionals; one with a rest or keyword parameter is left as written, and
+/// a method taking a `&block` is not grounded at all (`super` would pass the block, which this call would drop).
 fn ground_helper_super(body: &mut Expr, name: &Symbol, params: &[crate::dialect::Param]) {
     let simple = params.iter().all(|p| !p.keyword && !p.rest && !p.forwarding && !p.name.as_str().is_empty());
     fn walk(e: &mut Expr, name: &Symbol, params: &[crate::dialect::Param], simple: bool) {
