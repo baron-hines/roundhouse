@@ -115,10 +115,13 @@ pub(super) fn emit_form_builder_inline(
         // Not `split_args`'s merge: only the hash right after the field is options, then come the checked and unchecked
         // values (lobsters passes `aria:` third, which Rails takes as the checked value).
         FormBuilderMethod::CheckBox => {
-            let (opts, values): (Vec<(Expr, Expr)>, &[Expr]) = match args.get(1).map(|a| &*a.node) {
-                Some(ExprNode::Hash { entries, .. }) => (entries.clone(), args.get(2..).unwrap_or(&[])),
-                _ => (Vec::new(), args.get(1..).unwrap_or(&[])),
+            // A second argument that is no Hash literal is still the options, read at render: it is dropped as before,
+            // never taken for the checked value.
+            let opts: Vec<(Expr, Expr)> = match args.get(1).map(|a| &*a.node) {
+                Some(ExprNode::Hash { entries, .. }) => entries.clone(),
+                _ => Vec::new(),
             };
+            let values = args.get(2..).unwrap_or(&[]);
             emit_check_box(args.first(), &opts, values.first(), values.get(1), binding, ctx)
         }
         FormBuilderMethod::RadioButton => emit_radio_button(
@@ -253,8 +256,11 @@ fn emit_check_box(
     };
     // Rails' `hidden_field_for_checkbox`: none for a falsy unchecked value or `include_hidden: false`, and it takes
     // the box's `disabled` and `form` beside its name.
-    let include_hidden = !opt_value(opts, "include_hidden").is_some_and(|v| is_lit(&v, Some(false)))
+    let hidden_flag = opt_value(opts, "include_hidden");
+    let include_hidden = !hidden_flag.as_ref().is_some_and(|v| is_lit(v, Some(false)) || is_lit(v, None))
         && !unchecked_value.is_some_and(|v| is_lit(v, None) || is_lit(v, Some(false)));
+    // `options.delete("include_hidden") { true }` read at render when it is no literal.
+    let hidden_when = hidden_flag.filter(|v| !matches!(&*v.node, ExprNode::Lit { .. }));
     let carried: Vec<(Expr, Expr)> = opts
         .iter()
         .filter(|(k, _)| matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { value } }
@@ -306,8 +312,15 @@ fn emit_check_box(
         .is_some_and(|s| s.contains(field_str));
     // Rails' `input_checked?`: a `checked:` option decides, `true` or `"checked"`, whatever the record holds.
     let checked_expr = if let Some(given) = given_checked {
-        let eq = |rhs: Expr| send(Some(given.clone()), "==", vec![rhs], None, false);
-        Expr::new(
+        // Read once into a local: the option may be a query, and Rails evaluates it once.
+        let local = Symbol::from(format!("_checked_{field_str}"));
+        let read = || Expr::new(Span::synthetic(), ExprNode::Var { id: VarId(0), name: local.clone() });
+        let eq = |rhs: Expr| send(Some(read()), "==", vec![rhs], None, false);
+        let bind = Expr::new(Span::synthetic(), ExprNode::Assign {
+            target: crate::expr::LValue::Var { id: VarId(0), name: local.clone() },
+            value: given,
+        });
+        let test = Expr::new(
             Span::synthetic(),
             ExprNode::If {
                 cond: Expr::new(Span::synthetic(), ExprNode::BoolOp {
@@ -319,7 +332,8 @@ fn emit_check_box(
                 then_branch: checked,
                 else_branch: lit_str(String::new()),
             },
-        )
+        );
+        Expr::new(Span::synthetic(), ExprNode::Seq { exprs: vec![bind, test] })
     } else if is_bool_reader {
         let record_ref = Expr::new(
             Span::synthetic(),
@@ -345,8 +359,12 @@ fn emit_check_box(
                 false,
             )
         };
-        let cond = match checked_str.as_deref() {
-            Some(custom) if custom != "1" => eq(custom),
+        let cond = match (checked_str.as_deref(), checked_value) {
+            (Some(custom), _) if custom != "1" => eq(custom),
+            // A checked value known only at render is compared as it renders, not as the default "1".
+            (None, Some(given)) if !matches!(&*given.node, ExprNode::Hash { .. }) => {
+                send(Some(to_s(value_read.clone())), "==", vec![to_s(given.clone())], None, false)
+            }
             _ => Expr::new(
                 Span::synthetic(),
                 ExprNode::BoolOp {
@@ -369,7 +387,18 @@ fn emit_check_box(
     parts.push(InterpPart::Expr { expr: checked_expr });
     parts.push(InterpPart::Text { value: format!("{} />", name_id_attrs_for(binding, field_str, opts)) });
     let input = accumulator_append_call(string_interp(parts), ctx);
-    if include_hidden { vec![accumulator_append_call(hidden, ctx), input] } else { vec![input] }
+    if !include_hidden {
+        return vec![input];
+    }
+    let hidden = match hidden_when {
+        Some(flag) => Expr::new(Span::synthetic(), ExprNode::If {
+            cond: flag,
+            then_branch: hidden,
+            else_branch: lit_str(String::new()),
+        }),
+        None => hidden,
+    };
+    vec![accumulator_append_call(hidden, ctx), input]
 }
 
 /// A check box value as Rails' `tag_option` writes it. A Hash literal is written as `safe_join` writes one, its pairs
@@ -513,7 +542,8 @@ fn emit_select(
         matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { value } }
             if value.as_str() == "include_blank")
             && matches!(&*v.node, ExprNode::Lit { value: Literal::Bool { value: true } })
-    }) || placeholder_required(opts);
+    });
+    let required_blank = placeholder_required(opts);
     // `multiple: true` is select BEHAVIOR too: Rails renders
     // ` multiple="multiple"` (not multiple="true") and marks EVERY
     // option whose value the selected ARRAY includes.
@@ -539,14 +569,26 @@ fn emit_select(
     }
     append_attr_parts(&mut parts, &attr_opts);
     parts.push(InterpPart::Text { value: ">".to_string() });
+    let blank = match (include_blank, required_blank) {
+        (true, _) | (false, Placeholder::Always) => blank_option_prefix(true),
+        // `required: flag`: Rails adds the blank on the renders where the flag holds.
+        (false, Placeholder::When(flag)) => vec![InterpPart::Expr {
+            expr: Expr::new(Span::synthetic(), ExprNode::If {
+                cond: flag,
+                then_branch: lit_str("<option value=\"\" label=\" \"></option>".to_string()),
+                else_branch: lit_str(String::new()),
+            }),
+        }],
+        (false, Placeholder::Never) => Vec::new(),
+    };
     let (setup, options_expr) =
-        match emit_select_options(choices, value_read.clone(), include_blank, multiple, field_str, ctx) {
+        match emit_select_options(choices, value_read.clone(), &blank, multiple, field_str, ctx) {
             Some(pair) => pair,
             // Unclassified choices shape — keep the runtime seam (the
             // CRuby overlay's select_options_for). Honest residue: the
             // strict trees will refuse it, naming the site.
             None => {
-                let mut options = blank_option_prefix(include_blank);
+                let mut options = blank.clone();
                 options.push(InterpPart::Expr {
                     expr: view_helpers_call("select_options_for", vec![choices.clone(), value_read]),
                 });
@@ -562,35 +604,48 @@ fn emit_select(
 
 /// Rails' `placeholder_required?`: a `required: true` select that is not `multiple`, shows one row and names no
 /// `prompt:` or `include_blank:` gets the blank option, so the browser's required check has an empty choice to refuse.
-fn placeholder_required(opts: &[(Expr, Expr)]) -> bool {
+enum Placeholder {
+    Never,
+    Always,
+    When(Expr),
+}
+
+fn placeholder_required(opts: &[(Expr, Expr)]) -> Placeholder {
     let value_of = |name: &str| {
         opts.iter().find_map(|(k, v)| match &*k.node {
             ExprNode::Lit { value: Literal::Sym { value } } if value.as_str() == name => Some(v),
             _ => None,
         })
     };
-    // Literal truthiness only: a value known at render alone is left to the select as written.
     let truthy = |v: &Expr| match &*v.node {
         ExprNode::Lit { value: Literal::Bool { value } } => Some(*value),
         ExprNode::Lit { value: Literal::Nil } => Some(false),
         ExprNode::Lit { value: Literal::Str { .. } | Literal::Int { .. } | Literal::Sym { .. } } => Some(true),
         _ => None,
     };
+    // The other options decide at compile time only when literal: a non-literal one leaves the select as written.
     let inactive = |name: &str| value_of(name).is_none_or(|v| truthy(v) == Some(false));
     // `html_options.fetch("size", 1).to_i == 1`.
     let one_row = value_of("size").is_none_or(|v| match &*v.node {
         ExprNode::Lit { value: Literal::Int { value } } => *value == 1,
         ExprNode::Lit { value: Literal::Str { value } } => {
-            value.trim_start().chars().take_while(|c| c.is_ascii_digit()).collect::<String>() == "1"
+            value.trim_start().chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<u64>() == Ok(1)
         }
         _ => false,
     });
     // `include_blank: false` on a required select raises in Rails; it stays without the blank here.
-    value_of("required").is_some_and(|v| truthy(v) == Some(true))
-        && inactive("multiple")
+    let others = inactive("multiple")
         && one_row
         && inactive("prompt")
-        && value_of("include_blank").is_none_or(|v| matches!(&*v.node, ExprNode::Lit { value: Literal::Nil }))
+        && value_of("include_blank").is_none_or(|v| matches!(&*v.node, ExprNode::Lit { value: Literal::Nil }));
+    match value_of("required") {
+        Some(v) if others => match truthy(v) {
+            Some(true) => Placeholder::Always,
+            Some(false) => Placeholder::Never,
+            None => Placeholder::When(v.clone()),
+        },
+        _ => Placeholder::Never,
+    }
 }
 
 /// Compile-time select-option rendering — replaces the runtime
@@ -625,7 +680,7 @@ fn placeholder_required(opts: &[(Expr, Expr)]) -> bool {
 fn emit_select_options(
     choices: &Expr,
     field_current: Expr,
-    include_blank: bool,
+    blank: &[InterpPart],
     multiple: bool,
     field_str: &str,
     ctx: &ViewCtx,
@@ -649,7 +704,7 @@ fn emit_select_options(
                 &v,
                 &t,
                 args.get(3).cloned(),
-                include_blank,
+                blank,
                 multiple,
                 field_str,
                 ctx,
@@ -660,7 +715,7 @@ fn emit_select_options(
         _ => (choices.clone(), Some(field_current)),
     };
 
-    let blank = blank_option_prefix(include_blank);
+    let blank = blank.to_vec();
     match &*container.node {
         // Fully literal array — static options.
         ExprNode::Array { elements, .. }
@@ -835,7 +890,7 @@ fn collection_options(
     value_method: &str,
     text_method: &str,
     selected: Option<Expr>,
-    include_blank: bool,
+    blank: &[InterpPart],
     multiple: bool,
     field_str: &str,
     ctx: &ViewCtx,
@@ -852,7 +907,7 @@ fn collection_options(
         el,
         string_interp(option),
         field_str,
-        blank_option_prefix(include_blank),
+        blank.to_vec(),
         ctx,
     );
     Some((setup, var))
