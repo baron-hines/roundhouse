@@ -15820,7 +15820,7 @@ fn spin_shape(files: Vec<(String, String)>) -> Result<Vec<(String, String)>, Str
             // Through the environment: a quoted literal broke on a flag with an apostrophe.
             makefile.1 = makefile.1.replacen(
                 "$(BUILD)/blog: $(RUBY_SRC)",
-                "$(BUILD)/spinel-build-flags: export SPINEL_BUILD_FLAGS_NOW = $(SPINEL_BUILD_FLAGS)\n$(BUILD)/spinel-build-flags: FORCE\n\t@mkdir -p $(BUILD)\n\t@printf '%s\\n' \"$$SPINEL_BUILD_FLAGS_NOW\" | cmp -s - $@ || printf '%s\\n' \"$$SPINEL_BUILD_FLAGS_NOW\" > $@\nFORCE:\n\n$(BUILD)/blog: bin/blog.rb $(BUILD)/spinel-build-flags $(RUBY_SRC)",
+                "$(BUILD)/spinel-build-flags: export SPINEL_BUILD_FLAGS_NOW = $(SPINEL_BUILD_FLAGS)\n$(BUILD)/spinel-build-flags: FORCE\n\t@mkdir -p $(BUILD)\n\t@printf '%s\\n' \"$$SPINEL_BUILD_FLAGS_NOW\" | cmp -s - $@ || printf '%s\\n' \"$$SPINEL_BUILD_FLAGS_NOW\" > $@\n.PHONY: FORCE\nFORCE:\n\n$(BUILD)/blog: bin/blog.rb $(BUILD)/spinel-build-flags $(RUBY_SRC)",
                 1,
             );
         } else if needs_bcrypt || needs_vips || needs_rqrcode || needs_nokogiri || needs_webauthn || needs_commonmarker || needs_redis || !extension_packages.is_empty() {
@@ -18370,6 +18370,7 @@ mod tests {
         // The root `spin build` compiles is a prerequisite of the binary.
         assert!(mk.contains("$(BUILD)/blog: bin/blog.rb $(BUILD)/spinel-build-flags $(RUBY_SRC) $(RBS_SRC)\n"), "{mk}");
         assert!(mk.contains("$(BUILD)/spinel-build-flags: FORCE\n"), "{mk}");
+        assert!(mk.contains(".PHONY: FORCE\nFORCE:\n"), "{mk}");
     }
 
     /// An app that names RQRCode (a QR code rendered as SVG) gets the
