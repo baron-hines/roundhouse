@@ -106,6 +106,10 @@ mod importmap_nonce;
 mod command_argument_parens_app;
 #[path = "spinel_toolchain/command_argument_parens.rs"]
 mod command_argument_parens;
+#[path = "support/helper_returned_tags_app.rs"]
+mod helper_returned_tags_app;
+#[path = "spinel_toolchain/helper_returned_tags.rs"]
+mod helper_returned_tags;
 #[path = "support/extension_gem_package_app.rs"]
 mod extension_gem_package_app;
 #[path = "spinel_toolchain/extension_gem_package.rs"]

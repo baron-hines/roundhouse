@@ -550,6 +550,10 @@ pub struct App {
     /// can be the marked one.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub html_safe_method_defs: BTreeSet<(String, String, bool)>,
+    /// The definitions whose EVERY return is marked (a tag builder's element, or `.html_safe` on each branch), as
+    /// `(class, method, singleton)`: what a helper's `link_to` label may be written unescaped on.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub html_safe_whole_defs: BTreeSet<(String, String, bool)>,
     /// App-registered `to_fs` formats from `config/initializers/`, in
     /// both spellings Rails accepts: the current
     /// `ActiveSupport::TimeFormats.register(:name, fmt)` and the
@@ -858,6 +862,19 @@ pub struct App {
     /// `prepend`s the module, so the splice gives these to that class.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub concern_prepended_items: HashMap<ClassId, Vec<ModelBodyItem>>,
+    /// A concern's `included do` `alias_method :to, :from` of two literal
+    /// symbols, keyed by module, in source order. The block runs it on the
+    /// includer; the controller splice gives it to each including
+    /// controller beside the block's `delegate`s (#2349).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub concern_hook_aliases: HashMap<ClassId, Vec<Expr>>,
+    /// What each statement of a concern's `included do` defines on the
+    /// includer, keyed by module, with the statement's span: a name, or
+    /// `None` for a statement that may define any. The controller splice
+    /// leaves a hook's alias out where another statement may define its
+    /// name (#2349).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub concern_hook_definers: HashMap<ClassId, Vec<(Option<Symbol>, Span)>>,
     /// Instance-method names a concern's `included do` block (re)defines
     /// (`def x`, `alias_method :x, ...`, `define_method`, `attr_*`), keyed by
     /// module. Those statements are not carried as `concern_model_items`, so
@@ -1515,6 +1532,7 @@ impl App {
             html_safe_methods: BTreeSet::new(),
             html_safe_method_owners: BTreeSet::new(),
             html_safe_method_defs: BTreeSet::new(),
+            html_safe_whole_defs: BTreeSet::new(),
             time_formats: BTreeMap::new(),
             module_mixins: Vec::new(),
             rake_tasks_source: None,
@@ -1559,6 +1577,8 @@ impl App {
             concern_guarded_items: HashMap::default(),
             concern_class_attr_defaults: HashMap::default(),
             concern_prepended_items: HashMap::default(),
+            concern_hook_aliases: HashMap::default(),
+            concern_hook_definers: HashMap::default(),
             concern_included_redefs: HashMap::default(),
             validates_with_guards: Vec::new(),
             current_attribute_classes: Vec::new(),

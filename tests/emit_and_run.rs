@@ -21575,6 +21575,10 @@ mod concern_with_options;
 #[path = "emit_and_run/content_tag_block.rs"]
 mod content_tag_block;
 
+#[path = "support/helper_returned_tags_app.rs"]
+mod helper_returned_tags_app;
+#[path = "emit_and_run/helper_returned_tags.rs"]
+mod helper_returned_tags;
 #[path = "support/html_safe_method_owner.rs"]
 mod html_safe_method_owner;
 
