@@ -1402,3 +1402,16 @@ fn an_included_hooks_setter_alias_gives_way_to_the_includers_later_accessor() {
 fn an_included_hooks_setter_alias_gives_way_to_the_includers_later_writer() {
     single_case(&[HOOK_ALIAS_SETTER], "  include HookAliasSetter\n\n  attr_writer :value\n\n  def written\n    @value = \"unset\"\n    self.value = \"set\"\n    @value\n  end\n", "written", "set");
 }
+
+/// A second concern's `included do define_method(:value=) { ... }`,
+/// included after the alias's, defines `value=` over it. Ruby gives
+/// `"set"`; the controller gets no `value=` from either hook, as on main,
+/// rather than the alias's copy. (The same with `attr_writer :value` is
+/// refused at ingest, on main as here: a concern's accessor reaches only a
+/// model or class.) (#2349)
+#[test]
+fn an_included_hooks_setter_alias_gives_way_to_another_hooks_define_method() {
+    let writer = ("hook_define_writer_other", "module HookDefineWriterOther\n  extend ActiveSupport::Concern\n\n  included do\n    define_method(:value=) { |value| @value = value }\n  end\nend\n");
+    let controller = emitted_controller(&[HOOK_ALIAS_SETTER, writer], "  include HookAliasSetter\n  include HookDefineWriterOther\n", BuildTarget::Ruby);
+    assert!(!controller.contains("def value="), "{controller}");
+}

@@ -6725,7 +6725,8 @@ fn splice_concerns_into_controllers(app: &mut App, resolver: &crate::analyze::Co
         // an argument of the same `include`, which Ruby includes first) brings. The alias is left out there, as
         // before (#2349). So it is where something besides the alias defines `to`: the controller after the
         // `include` (a def, or its own `alias`, `delegate`, reader or writer), or another hook's or this hook's other
-        // calls and defs, whose order lowering doesn't keep.
+        // statements, whose order lowering doesn't keep. A hook statement is read only where its form is known
+        // (`hook_statement_definers`); any other may define `to`.
         // A hook that ran on a module the controller includes (`wrapped`) aliases there: none is carried.
         let first_include = included_statements.first().map(|(at, _)| *at);
         let defines = |module: &crate::ident::ClassId, name: &Symbol| {
@@ -6781,9 +6782,13 @@ fn splice_concerns_into_controllers(app: &mut App, resolver: &crate::analyze::Co
             }) {
                 return false;
             }
+            // (a hook statement this can't read may define `to`: the alias is left out, as on main)
             !hooks.iter().any(|other| {
                 hook_methods.get(other).is_some_and(|defs| defs.iter().any(|m| m.name == to))
                     || module_delegates.get(other).into_iter().flatten().any(|other_call| !std::ptr::eq(other_call, call) && call_defines(other_call, &to))
+                    || app.concern_hook_definers.get(other).into_iter().flatten().any(|(name, at)| {
+                        (at.file, at.start) != (call.span.file, call.span.start) && name.as_ref().is_none_or(|name| *name == to)
+                    })
             })
         };
         for module in wrapped {
@@ -11665,7 +11670,7 @@ pub(super) fn append_concern_items(
     keep: impl Fn(&crate::ident::ClassId) -> bool,
 ) -> Vec<(crate::ident::ClassId, Vec<super::library_class::ConcernEnumDecl>)> {
     use super::library_class::ConcernModelScan;
-    let ConcernModelScan { items, enums, guarded, class_attrs, prepended, hook_aliases } = scan;
+    let ConcernModelScan { items, enums, guarded, class_attrs, prepended, hook_aliases, hook_definers } = scan;
     // A guarded item's `at` counts the unconditional items before it in
     // its own file; offset it by what earlier files already hold.
     for (id, items) in guarded.into_iter().filter(|(id, _)| keep(id)) {
@@ -11682,6 +11687,9 @@ pub(super) fn append_concern_items(
     }
     for (id, calls) in hook_aliases.into_iter().filter(|(id, _)| keep(id)) {
         app.concern_hook_aliases.entry(id).or_default().extend(calls);
+    }
+    for (id, definers) in hook_definers.into_iter().filter(|(id, _)| keep(id)) {
+        app.concern_hook_definers.entry(id).or_default().extend(definers);
     }
     // A reopened module's second `cattr_accessor` seed for a name the
     // first already holds is the same declaration; the first stands.
