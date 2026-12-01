@@ -112,12 +112,15 @@ pub(super) fn emit_form_builder_inline(
             binding,
             ctx,
         ),
-        FormBuilderMethod::CheckBox => emit_check_box(
-            positional.first().copied(),
-            opts.as_slice(),
-            binding,
-            ctx,
-        ),
+        // Not `split_args`'s merge: only the hash right after the field is options, then come the checked and unchecked
+        // values (lobsters passes `aria:` third, which Rails takes as the checked value).
+        FormBuilderMethod::CheckBox => {
+            let (opts, values): (Vec<(Expr, Expr)>, &[Expr]) = match args.get(1).map(|a| &*a.node) {
+                Some(ExprNode::Hash { entries, .. }) => (entries.clone(), args.get(2..).unwrap_or(&[])),
+                _ => (Vec::new(), args.get(1..).unwrap_or(&[])),
+            };
+            emit_check_box(args.first(), &opts, values.first(), values.get(1), binding, ctx)
+        }
         FormBuilderMethod::RadioButton => emit_radio_button(
             positional.first().copied(),
             positional.get(1).copied(),
@@ -233,6 +236,8 @@ fn wrap_field_errors(
 fn emit_check_box(
     field: Option<&Expr>,
     opts: &[(Expr, Expr)],
+    checked_value: Option<&Expr>,
+    unchecked_value: Option<&Expr>,
     binding: &FormBuilderBinding,
     ctx: &ViewCtx,
 ) -> Vec<Expr> {
@@ -241,13 +246,45 @@ fn emit_check_box(
     };
     let model_name = &binding.model_name;
     let field_str = field_sym.as_str();
-    // The unchecked-value companion carries no `autocomplete`
-    // attribute — Rails renders exactly
-    // `<input name="user[f]" type="hidden" value="0">`.
+    let is_lit = |e: &Expr, want: Option<bool>| match (&*e.node, want) {
+        (ExprNode::Lit { value: Literal::Bool { value } }, Some(w)) => *value == w,
+        (ExprNode::Lit { value: Literal::Nil }, None) => true,
+        _ => false,
+    };
+    // Rails' `hidden_field_for_checkbox`: none for a falsy unchecked value or `include_hidden: false`, and it takes
+    // the box's `disabled` and `form` beside its name.
+    let include_hidden = !opt_value(opts, "include_hidden").is_some_and(|v| is_lit(&v, Some(false)))
+        && !unchecked_value.is_some_and(|v| is_lit(v, None) || is_lit(v, Some(false)));
+    let carried: Vec<(Expr, Expr)> = opts
+        .iter()
+        .filter(|(k, _)| matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { value } }
+            if matches!(value.as_str(), "disabled" | "form")))
+        .cloned()
+        .collect();
+    let mut hidden_parts = vec![InterpPart::Text { value: format!("<input name=\"{model_name}[{field_str}]\"") }];
+    append_attr_parts(&mut hidden_parts, &carried);
+    let unchecked = unchecked_value.map(check_box_value).unwrap_or_else(|| lit_str("0".to_string()));
+    append_attr_parts(&mut hidden_parts, &[(lit_sym(Symbol::from("type")), lit_str("hidden".to_string())), (lit_sym(Symbol::from("value")), unchecked)]);
+    // The unchecked-value companion carries no `autocomplete` attribute unless the app's defaults add it.
     let autocomplete = if ctx.hidden_autocomplete { " autocomplete=\"off\"" } else { "" };
-    let hidden = lit_str(format!("<input name=\"{model_name}[{field_str}]\" type=\"hidden\" value=\"0\"{autocomplete} />"));
+    hidden_parts.push(InterpPart::Text { value: format!("{autocomplete} />") });
+    let hidden = string_interp(hidden_parts);
+    let checked_str = checked_value.and_then(|v| match &*v.node {
+        ExprNode::Lit { value: Literal::Str { value } } => Some(value.clone()),
+        ExprNode::Lit { value: Literal::Int { value } } => Some(value.to_string()),
+        _ => None,
+    });
+    let given_checked = opt_value(opts, "checked");
+    // `checked:` and `include_hidden:` are behavior, not attributes: Rails deletes both from the options.
+    let opts: Vec<(Expr, Expr)> = opts
+        .iter()
+        .filter(|(k, _)| !matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { value } }
+            if matches!(value.as_str(), "checked" | "include_hidden")))
+        .cloned()
+        .collect();
+    let value = checked_value.map(check_box_value).unwrap_or_else(|| lit_str("1".to_string()));
     // Not after the caller's: `CheckBox#render` assigns `type` and `value` over theirs, where they stood.
-    let opts = &assign_opt(&assign_opt(opts, "type", lit_str("checkbox".to_string())), "value", lit_str("1".to_string()));
+    let opts = &assign_opt(&assign_opt(&opts, "type", lit_str("checkbox".to_string())), "value", value);
     let mut parts = vec![InterpPart::Text { value: "<input".to_string() }];
     append_attr_parts(&mut parts, opts);
     // Checked state, typed instead of the runtime `checked_box_attr`
@@ -267,7 +304,23 @@ fn emit_check_box(
         .bool_readers
         .get(binding.metadata_class(ctx).unwrap_or(""))
         .is_some_and(|s| s.contains(field_str));
-    let checked_expr = if is_bool_reader {
+    // Rails' `input_checked?`: a `checked:` option decides, `true` or `"checked"`, whatever the record holds.
+    let checked_expr = if let Some(given) = given_checked {
+        let eq = |rhs: Expr| send(Some(given.clone()), "==", vec![rhs], None, false);
+        Expr::new(
+            Span::synthetic(),
+            ExprNode::If {
+                cond: Expr::new(Span::synthetic(), ExprNode::BoolOp {
+                    op: crate::expr::BoolOpKind::Or,
+                    surface: crate::expr::BoolOpSurface::Symbol,
+                    left: eq(Expr::new(Span::synthetic(), ExprNode::Lit { value: Literal::Bool { value: true } })),
+                    right: eq(lit_str("checked".to_string())),
+                }),
+                then_branch: checked,
+                else_branch: lit_str(String::new()),
+            },
+        )
+    } else if is_bool_reader {
         let record_ref = Expr::new(
             Span::synthetic(),
             ExprNode::Var { id: VarId(0), name: binding.record_var.clone() },
@@ -292,15 +345,18 @@ fn emit_check_box(
                 false,
             )
         };
-        let cond = Expr::new(
-            Span::synthetic(),
-            ExprNode::BoolOp {
-                op: crate::expr::BoolOpKind::Or,
-                surface: crate::expr::BoolOpSurface::Symbol,
-                left: eq("1"),
-                right: eq("true"),
-            },
-        );
+        let cond = match checked_str.as_deref() {
+            Some(custom) if custom != "1" => eq(custom),
+            _ => Expr::new(
+                Span::synthetic(),
+                ExprNode::BoolOp {
+                    op: crate::expr::BoolOpKind::Or,
+                    surface: crate::expr::BoolOpSurface::Symbol,
+                    left: eq("1"),
+                    right: eq("true"),
+                },
+            ),
+        };
         Expr::new(
             Span::synthetic(),
             ExprNode::If {
@@ -312,7 +368,49 @@ fn emit_check_box(
     };
     parts.push(InterpPart::Expr { expr: checked_expr });
     parts.push(InterpPart::Text { value: format!("{} />", name_id_attrs_for(binding, field_str, opts)) });
-    vec![accumulator_append_call(hidden, ctx), accumulator_append_call(string_interp(parts), ctx)]
+    let input = accumulator_append_call(string_interp(parts), ctx);
+    if include_hidden { vec![accumulator_append_call(hidden, ctx), input] } else { vec![input] }
+}
+
+/// A check box value as Rails' `tag_option` writes it. A Hash literal is written as `safe_join` writes one, its pairs
+/// flattened one level and joined by spaces (`aria {describedby: "hint"}`), the nested Hash as Ruby 3.4+ inspects it.
+fn check_box_value(v: &Expr) -> Expr {
+    if let ExprNode::Hash { entries, .. } = &*v.node
+        && let Some(text) = hash_tag_value(entries)
+    {
+        return lit_str(text);
+    }
+    v.clone()
+}
+
+fn hash_tag_value(entries: &[(Expr, Expr)]) -> Option<String> {
+    fn inspect(e: &Expr) -> Option<String> {
+        match &*e.node {
+            ExprNode::Lit { value: Literal::Str { value } } => Some(format!("{value:?}")),
+            ExprNode::Lit { value: Literal::Int { value } } => Some(value.to_string()),
+            ExprNode::Hash { entries, .. } => {
+                let pairs: Option<Vec<String>> = entries
+                    .iter()
+                    .map(|(k, v)| match &*k.node {
+                        ExprNode::Lit { value: Literal::Sym { value } } => Some(format!("{}: {}", value.as_str(), inspect(v)?)),
+                        _ => None,
+                    })
+                    .collect();
+                Some(format!("{{{}}}", pairs?.join(", ")))
+            }
+            _ => None,
+        }
+    }
+    let mut words = Vec::new();
+    for (k, v) in entries {
+        let ExprNode::Lit { value: Literal::Sym { value } } = &*k.node else { return None };
+        words.push(value.as_str().to_string());
+        words.push(match &*v.node {
+            ExprNode::Lit { value: Literal::Str { value } } => value.clone(),
+            _ => inspect(v)?,
+        });
+    }
+    Some(words.join(" "))
 }
 
 /// `<input type="radio" value="V"[ checked] name="user[f]" id="user_f_v">`
