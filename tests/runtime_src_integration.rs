@@ -1426,7 +1426,11 @@ fn every_runtime_method_body_concretely_typed() {
     // action_controller/application_message_verifier.rb); `decode` and
     // `url_safe_as_strict` are typed and add none. Every other file equals
     // main's. The ceiling is the measure.
-    const CEILING: usize = 1033;
+    // MEASURED 1037 on Rails' conditional classes (1033): `render_attrs`
+    // writes a `class:` Hash as the keys whose value holds, as
+    // `build_tag_values` does, over the untyped attribute value's pairs
+    // (+4 in action_view/view_helpers.rb, the same shape as its `data:` loop).
+    const CEILING: usize = 1037;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"

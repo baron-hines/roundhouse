@@ -15,7 +15,7 @@ pub fn app() -> emit_and_run::Overlay {
         .edit(
             "app/views/articles/index.html.erb",
             "<%= turbo_stream_from \"articles\" %>\n",
-            "<%= turbo_stream_from \"articles\" %>\n<p id=\"self\"><%= tag :link, href: \"/s/1\", rel: \"self\" %></p>\n",
+            "<%= turbo_stream_from \"articles\" %>\n<p id=\"self\"><%= tag :link, href: \"/s/1\", rel: \"self\" %></p>\n<p id=\"classes\"><%= tag :hr, class: { rule: true, gone: false } %></p>\n",
         )
         .write(
             TEST,
@@ -26,6 +26,7 @@ class HelperSuperTagsControllerTest < ActionDispatch::IntegrationTest
     get articles_url
     assert_response :success
     assert_includes response.body, %(<p id="self"><link href="/s/1" rel="self"></p>)
+    assert_includes response.body, %(<p id="classes"><hr class="rule"></p>)
   end
 end
 "#,

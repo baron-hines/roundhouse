@@ -4493,6 +4493,8 @@ pub(crate) fn apply_helper_lowering(lcs: &mut [LibraryClass], app: &App) {
     let no_view_context = crate::det::HashSet::default();
     let controller_names: crate::det::HashSet<&ClassId> = app.controllers.iter().map(|c| &c.name).collect();
     let view_helper_methods = runtime_view_helper_methods();
+    // A helper whose `super` would carry a caller's block: the grounded call can't take it, so such a helper is left out.
+    let called_with_block = helpers_called_with_block(lcs);
     for lc in lcs.iter_mut() {
         // CONTROLLERS in the index provide `helper_method`s to views:
         // only the call-site rewrite applies to them — their methods
@@ -4665,7 +4667,7 @@ pub(crate) fn apply_helper_lowering(lcs: &mut [LibraryClass], app: &App) {
                     own_methods.insert(Symbol::from(url));
                 }
             }
-            if is_helper_module && view_helper_methods.contains(&m.name) && m.block_param.is_none() {
+            if is_helper_module && view_helper_methods.contains(&m.name) && m.block_param.is_none() && !called_with_block.contains(&m.name) {
                 let params = m.params.clone();
                 ground_helper_super(&mut m.body, &m.name, &params);
             }
@@ -5473,6 +5475,23 @@ fn is_html_safe_call(e: &Expr, index: &HashMap<Symbol, ClassId>) -> bool {
 }
 
 /// The class methods the runtime's `ActionView::ViewHelpers` declares, read from its RBS as the analyzer reads them.
+/// Every method name some call in these classes sends with a block.
+fn helpers_called_with_block(lcs: &[LibraryClass]) -> crate::det::HashSet<Symbol> {
+    fn walk(e: &Expr, out: &mut crate::det::HashSet<Symbol>) {
+        if let ExprNode::Send { method, block: Some(_), .. } = &*e.node {
+            out.insert(method.clone());
+        }
+        e.node.for_each_child(&mut |c| walk(c, out));
+    }
+    let mut out = crate::det::HashSet::default();
+    for lc in lcs {
+        for m in &lc.methods {
+            walk(&m.body, &mut out);
+        }
+    }
+    out
+}
+
 fn runtime_view_helper_methods() -> crate::det::HashSet<Symbol> {
     const RBS: &str = include_str!("../../../runtime/ruby/action_view/view_helpers.rbs");
     crate::rbs::parse_app_signatures(RBS)
@@ -5484,7 +5503,8 @@ fn runtime_view_helper_methods() -> crate::det::HashSet<Symbol> {
 /// A helper's `super` reaches the framework helper of its name (lobsters' `def tag(name = nil, options = nil, open =
 /// true, escape = true) = super`): a helper module is module functions here, which have no superclass to send it to.
 /// A bare `super` passes the method's own positionals; one with a rest or keyword parameter is left as written, and
-/// a method taking a `&block` is not grounded at all (`super` would pass the block, which this call would drop).
+/// a method taking a `&block`, or one the app calls with a block, is not grounded at all (`super` would pass the
+/// block, which this call would drop).
 fn ground_helper_super(body: &mut Expr, name: &Symbol, params: &[crate::dialect::Param]) {
     let simple = params.iter().all(|p| !p.keyword && !p.rest && !p.forwarding && !p.name.as_str().is_empty());
     fn walk(e: &mut Expr, name: &Symbol, params: &[crate::dialect::Param], simple: bool) {

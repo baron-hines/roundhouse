@@ -1927,7 +1927,14 @@ module ActionView
         # later words as attributes. Rails writes a blank Symbol key that
         # way; this is stricter on purpose.
         unless v.nil? || name == ""
-          if v.is_a?(Hash)
+          # Rails' `build_tag_values`: a `class:` Hash is the classes whose condition holds, not `class-<key>` attributes.
+          if v.is_a?(Hash) && name == "class"
+            tokens = []
+            v.each do |class_k, class_v|
+              tokens << class_k.to_s if class_v && class_k.to_s != ""
+            end
+            out = out + " class=\"#{html_escape(tokens.join(" "))}\""
+          elsif v.is_a?(Hash)
             v.each do |inner_k, inner_v|
               # Rails escapes the whole `data-<inner>` name, prefix
               # included, after the dasherize.
