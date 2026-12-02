@@ -356,10 +356,37 @@ fn difference(from_loop: &Result<Vec<(String, String)>, String>, by_hand: &Resul
     let mut out = format!("only from the loop: [{}]\nonly from the written routes: [{}]\n", only(&left, &right), only(&right, &left));
     if let Some((path, text)) = left.iter().find(|(path, text)| right.get(*path).is_some_and(|other| other != *text)) {
         let other = right[path];
-        let (line, (a, b)) = text.lines().chain(["<end>"]).zip(other.lines().chain(["<end>"])).enumerate().find(|(_, (a, b))| a != b).unwrap_or((0, ("", "")));
-        out += &format!("first differing file {path}, line {}:\n  loop:    {:.200}\n  written: {:.200}\n", line + 1, a, b);
+        // Texts equal once `\r\n` is folded to `\n` and trailing newlines are trimmed differ only in line endings or a
+        // final newline, which `lines()` can hide (`"body\n"` and `"body"`) or show as `<end>` (`""` and `"\n"`).
+        let fold = |t: &str| t.replace("\r\n", "\n").trim_end_matches('\n').to_string();
+        let first = (fold(text) != fold(other))
+            .then(|| text.lines().chain(["<end>"]).zip(other.lines().chain(["<end>"])).enumerate().find(|(_, (a, b))| a != b))
+            .flatten();
+        out += &match first {
+            Some((line, (a, b))) => format!("first differing file {path}, line {}:\n  loop:    {a:.200}\n  written: {b:.200}\n", line + 1),
+            None => format!(
+                "first differing file {path}: {} and {} bytes, the texts differ only in line endings or a final newline\n",
+                text.len(),
+                other.len()
+            ),
+        };
     }
     out
+}
+
+/// The mismatch message names what differs, including what `lines()` can't show (a final newline, `\r\n` against
+/// `\n`, an empty text against one newline), a differing line, and a path only one side emits.
+#[test]
+fn a_mismatch_message_names_what_differs() {
+    let file = |path: &str, text: &str| (path.to_string(), text.to_string());
+    for (loop_text, written, sizes) in [("body\n", "body", "5 and 4"), ("", "\n", "0 and 1"), ("a\r\nb", "a\nb", "4 and 3")] {
+        let message = difference(&Ok(vec![file("a.rb", loop_text)]), &Ok(vec![file("a.rb", written)]));
+        assert!(message.contains(&format!("a.rb: {sizes} bytes")) && message.contains("line endings or a final newline"), "{message}");
+    }
+    let line = difference(&Ok(vec![file("a.rb", "one\ntwo\n")]), &Ok(vec![file("a.rb", "one\nthree\n")]));
+    assert!(line.contains("a.rb, line 2:") && line.contains("loop:    two") && line.contains("written: three"), "{line}");
+    let one_sided = difference(&Ok(vec![file("a.rb", "x"), file("b.rb", "y")]), &Ok(vec![file("a.rb", "x")]));
+    assert!(one_sided.contains("only from the loop: [b.rb]") && one_sided.contains("only from the written routes: []"), "{one_sided}");
 }
 
 /// A literal Hash loop emits exactly what the same routes written out by hand emit, file for file, on every target.
@@ -388,7 +415,9 @@ fn a_hash_loop_emits_what_its_routes_written_out_emit() {
     for (looped, written) in pairs {
         for &target in BuildTarget::TRANSPILE {
             let (from_loop, by_hand) = (emitted(looped.clone(), target), emitted(written.clone(), target));
-            assert!(from_loop.is_ok() || by_hand.is_err(), "{target:?}: the loop failed where the written routes emit\n{looped}");
+            if let (Err(error), Ok(_)) = (&from_loop, &by_hand) {
+                panic!("{target:?}: the loop failed where the written routes emit: {error}\n{looped}");
+            }
             if from_loop != by_hand {
                 panic!("{target:?}: the loop emits other files than the written routes\n{}{looped}", difference(&from_loop, &by_hand));
             }
