@@ -32,9 +32,9 @@
 //!     `routes_to_library` refuses to make a parameter out of them.
 //!
 //!     **On the `_url` spelling they are not dropped — they are the
-//!     answer.** `x_url(…, host: h)` renders `"#{Rails.application.protocol}#{h}#{x_path(…)}"`,
+//!     answer.** `x_url(…, host: h)` renders `"#{Rails.application.request_url_protocol}#{h}#{x_path(…)}"`,
 //!     the same shape the view lowerer grounds a hostless `_url` with
-//!     (`Rails.application.domain` in place of `h`) and the same one
+//!     (`Rails.application.request_url_host` in place of `h`) and the same one
 //!     `emit::ruby::library::rewrite_url_helpers_absolute` builds for
 //!     the explicit `…routes.url_helpers.x_url(…, host:)` chain.
 //!     Dropping the host here would be the second half of the campfire
@@ -587,7 +587,7 @@ pub(crate) fn rewrite_owned_node(expr: &mut Expr, helpers: &crate::det::HashSet<
     // `normalize_protocol` accepts `"https"` and `"https://"` alike and
     // we accept only the first.
     // Without one, the scheme is the request's, as Rails' `url_for`
-    // takes it — `Rails.application.protocol` carries its own `://`.
+    // takes it — `Rails.application.request_url_protocol` carries its own `://`.
     // A value read off a `**` hash (`options[:protocol]`) is nil where
     // the hash lacks the key, which Ruby's `**` would not have passed at
     // all: it then falls back as an omitted keyword does.
@@ -596,7 +596,7 @@ pub(crate) fn rewrite_owned_node(expr: &mut Expr, helpers: &crate::det::HashSet<
         Some(p) if hash_read(&p) => parts.push(InterpPart::Expr {
             expr: nil_or(
                 p.clone(),
-                crate::lower::view_to_library::rails_application_call("protocol"),
+                crate::lower::view_to_library::rails_application_call("request_url_protocol"),
                 Expr::new(
                     span,
                     ExprNode::StringInterp {
@@ -620,13 +620,13 @@ pub(crate) fn rewrite_owned_node(expr: &mut Expr, helpers: &crate::det::HashSet<
             parts.push(InterpPart::Text { value: "://".to_string() });
         }
         None => parts.push(InterpPart::Expr {
-            expr: crate::lower::view_to_library::rails_application_call("protocol"),
+            expr: crate::lower::view_to_library::rails_application_call("request_url_protocol"),
         }),
     }
     let host = match host {
-        Some(h) if hash_read(&h) => nil_or(h.clone(), crate::lower::view_to_library::rails_application_call("domain"), h),
+        Some(h) if hash_read(&h) => nil_or(h.clone(), crate::lower::view_to_library::rails_application_call("request_url_host"), h),
         Some(h) => h,
-        None => crate::lower::view_to_library::rails_application_call("domain"),
+        None => crate::lower::view_to_library::rails_application_call("request_url_host"),
     };
     parts.push(InterpPart::Expr { expr: host });
     parts.push(InterpPart::Expr { expr: path_call });
@@ -792,7 +792,7 @@ fn strip_host_options(
     // would be the second half of the campfire bug rather than its fix:
     // the copy-link button that assertion compares against holds an
     // ABSOLUTE URL. The view lowerer already grounds a hostless `_url`
-    // as `"#{Rails.application.protocol}#{Rails.application.domain}#{…_path}"`; this is that
+    // as `"#{Rails.application.request_url_protocol}#{Rails.application.request_url_host}#{…_path}"`; this is that
     // shape with the caller's host in place of the default, and it is
     // what `emit::ruby::library::rewrite_url_helpers_absolute` builds
     // for the explicit `…routes.url_helpers.x_url(…, host:)` chain.

@@ -47,7 +47,7 @@ module ActionView
 
     # The ruby family's `url_for_path` (see the universal body in
     # view_helpers.rb): absolute, on the request's scheme and host —
-    # `Rails.application.protocol` / `.domain`, the grounding an ERB
+    # `Rails.application.request_url_protocol` / `.request_url_host`, the grounding an ERB
     # view's `_url` gets — as Rails' view `url_for` answers it.
     #
     # Under the test harness the origin is the integration session's
@@ -69,9 +69,9 @@ module ActionView
       # Through the controller's `_url` builder, so the scheme's
       # standard port drops out (`Host: blog.test:80` names
       # `http://blog.test/…`, as Rails and `url_from_path` do).
-      hostport = Rails.application.domain
+      hostport = Rails.application.request_url_host
       ActionController.build_host_url(
-        Rails.application.protocol, hostport, ActionController.url_port_of(hostport), path
+        Rails.application.request_url_protocol, hostport, ActionController.url_port_of(hostport), path
       )
     end
 
