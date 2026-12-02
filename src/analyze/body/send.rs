@@ -1483,20 +1483,28 @@ impl<'a> BodyTyper<'a> {
     /// Whether the receiver's class writes `method` itself (a source `def`, on either side: the class object and its
     /// instances are one `Ty::Class`), whose return need not be the value assigned.
     pub(super) fn defines_writer_body(&self, recv: Option<&Ty>, method: &Symbol) -> bool {
-        let Some(Ty::Class { id, .. }) = recv else { return false };
-        if self.declares_instance_method(id, method) {
-            return true;
-        }
-        let mut stack = vec![id];
-        let mut seen = crate::det::HashSet::default();
-        while let Some(c) = stack.pop() {
-            let Some(cls) = self.classes().get(c).filter(|_| seen.insert(c)) else { continue };
-            if cls.source_class_methods.contains(method) {
-                return true;
+        match recv {
+            // (any class a union may hold, nil aside)
+            Some(Ty::Union { variants }) => variants.iter().any(|v| self.defines_writer_body(Some(v), method)),
+            Some(Ty::Class { id, .. }) => {
+                if self.declares_instance_method(id, method) {
+                    return true;
+                }
+                let mut stack = vec![id];
+                let mut seen = crate::det::HashSet::default();
+                while let Some(c) = stack.pop() {
+                    let Some(cls) = self.classes().get(c).filter(|_| seen.insert(c)) else { continue };
+                    if cls.source_class_methods.contains(method)
+                        || cls.class_method_extensions.iter().any(|m| self.declares_instance_method(m, method))
+                    {
+                        return true;
+                    }
+                    stack.extend(cls.parent.iter());
+                }
+                false
             }
-            stack.extend(cls.parent.iter());
+            _ => false,
         }
-        false
     }
 
     fn defines_instance_method(&self, of: &ClassId, method: &Symbol) -> bool {
