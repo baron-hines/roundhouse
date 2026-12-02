@@ -4234,7 +4234,7 @@ fn is_raw_string(e: &Expr) -> bool {
 /// exposes `_path` helpers only; `url_for_path` adds the host half
 /// where the runtime knows it. The ruby family answers Rails' absolute
 /// `http://host/articles/1.json` (`view_helpers_ext.rb`, over
-/// `Rails.application.protocol` / `.domain`). The strict targets carry
+/// `Rails.application.request_url_protocol` / `.request_url_host`). The strict targets carry
 /// no request into a view and answer the path, which is what this
 /// rewrite rendered everywhere before.
 ///

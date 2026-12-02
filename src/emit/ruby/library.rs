@@ -6177,8 +6177,8 @@ fn rewrite_helper_calls(
 
     // Bare `<x>_url` whose `<x>_path` sibling is generated — use the
     // shared view URL seam so request-derived origins get the same port
-    // normalization as jbuilder. It still resolves Rails.application.domain,
-    // preserving apps' canonical-domain overrides. Lobsters' hats page
+    // normalization as jbuilder, on the request's host as Rails' `url_options`
+    // takes it (not an app's own `Rails.application.domain`). Lobsters' hats page
     // links `request_hat_url` bare.
     //
     // Self wins here too: a class that defines `widgets_url` itself

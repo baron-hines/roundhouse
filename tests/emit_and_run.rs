@@ -23624,3 +23624,13 @@ mod typed_store_rails;
 mod serialize_coder_where_contract;
 #[path = "emit_and_run/serialize_coder_where.rs"]
 mod serialize_coder_where;
+
+#[test]
+fn model_classes_sort_by_their_model_name() {
+    emit_and_run::real_blog()
+        .run_ruby(concat!(
+            "raise unless [Comment, Article].sort_by(&:model_name).map(&:name) == [\"Article\", \"Comment\"]\n",
+            "raise unless (Article.model_name <=> \"Article\") == 0\n",
+        ))
+        .assert_passes();
+}
