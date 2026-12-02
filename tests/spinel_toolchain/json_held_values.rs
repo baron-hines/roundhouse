@@ -18,3 +18,16 @@ fn a_json_store_reads_by_a_symbol_on_spinel() {
     run.assert_passes();
     assert!(run.stdout.contains("probe passed"), "{}", run.stdout);
 }
+
+/// The same store under the emitted signatures, as the shipped Makefile compiles it: `load_store` answers the
+/// indifferent Hash, which a signature declaring a plain `Hash` contradicts.
+#[test]
+#[ignore = "requires the Spinel toolchain, run in its CI lane"]
+fn a_json_store_reads_by_a_symbol_under_its_signatures_on_spinel() {
+    let script = format!(
+        "Db.configure(\":memory:\")\nSchema.statements.each {{ |sql| Db.exec(sql) }}\nActiveRecord.adapter = SqliteAdapter\n{SCRIPT}"
+    );
+    let run = app(true).run_spinel_with_rbs(&script);
+    run.assert_passes();
+    assert!(run.stdout.contains("probe passed"), "{}", run.stdout);
+}
