@@ -257,6 +257,8 @@ pub struct ViewLowerCtx<'a> {
     slug_models: std::rc::Rc<crate::det::HashSet<String>>,
     sti_route_stems: std::rc::Rc<crate::det::HashMap<String, Vec<String>>>,
     bool_readers: std::rc::Rc<crate::det::HashMap<String, crate::det::HashSet<String>>>,
+    int_readers: std::rc::Rc<crate::det::HashMap<String, crate::det::HashSet<String>>>,
+    scalar_columns: std::rc::Rc<crate::det::HashMap<String, crate::det::HashSet<String>>>,
     time_columns: std::rc::Rc<crate::det::HashMap<String, crate::det::HashSet<String>>>,
     store_readers:
         std::rc::Rc<crate::det::HashMap<String, crate::det::HashSet<String>>>,
@@ -364,6 +366,8 @@ impl<'a> ViewLowerCtx<'a> {
                     .collect(),
             ),
             bool_readers: std::rc::Rc::new(bool_reader_names(app)),
+            int_readers: std::rc::Rc::new(int_reader_names(app)),
+            scalar_columns: std::rc::Rc::new(scalar_column_names(app)),
             time_columns: std::rc::Rc::new(time_column_names(app)),
             store_readers: std::rc::Rc::new(store_reader_names(app)),
             partial_form_bindings: partial_form_bindings(&app.views, &app.library_classes),
@@ -906,6 +910,8 @@ fn build_library_class(view: &View, lx: &ViewLowerCtx, type_body: bool) -> Libra
         slug_models: lx.slug_models.clone(),
         sti_route_stems: lx.sti_route_stems.clone(),
         bool_readers: lx.bool_readers.clone(),
+        int_readers: lx.int_readers.clone(),
+        scalar_columns: lx.scalar_columns.clone(),
         time_columns: lx.time_columns.clone(),
         store_readers: lx.store_readers.clone(),
         route_helper_names: lx.route_helper_names.clone(),
@@ -5658,6 +5664,13 @@ pub(super) struct ViewCtx {
     /// runtime `checked_box_attr` seam).
     pub(super) bool_readers:
         std::rc::Rc<crate::det::HashMap<String, crate::det::HashSet<String>>>,
+    /// Per-model integer readers (`int_reader_names`): a check box compares their value as Rails does, by `to_i`.
+    pub(super) int_readers:
+        std::rc::Rc<crate::det::HashMap<String, crate::det::HashSet<String>>>,
+    /// Per-model schema columns holding one value (`scalar_column_names`): a multiple select compares them as Rails'
+    /// `Array(value)` does, whole.
+    pub(super) scalar_columns:
+        std::rc::Rc<crate::det::HashMap<String, crate::det::HashSet<String>>>,
     /// Per-model datetime and date columns (`time_column_names`), whose
     /// stored text `form.datetime_local_field` formats.
     pub(super) time_columns:
@@ -6327,6 +6340,69 @@ fn bool_reader_names(
         }
         for (name, ty) in crate::lower::model_to_library::attribute_api_decls(&m.body) {
             if ty.as_ref().is_some_and(|ty| ty.as_str() == "boolean") {
+                set.insert(name.as_str().to_string());
+            }
+        }
+        out.insert(m.name.0.as_str().to_owned(), set);
+    }
+    inherit_model_readers(app, &mut out);
+    out
+}
+
+/// Per-model schema columns that hold one value (not `json`/`jsonb`, which may hold a list), keyed like
+/// `bool_reader_names`.
+fn scalar_column_names(
+    app: &App,
+) -> crate::det::HashMap<String, crate::det::HashSet<String>> {
+    let mut out = crate::det::HashMap::default();
+    for m in &app.models {
+        let mut set = crate::det::HashSet::default();
+        if let Some(table) = app.schema.tables.get(&m.table.0) {
+            for col in &table.columns {
+                if !matches!(col.col_type, crate::schema::ColumnType::Json | crate::schema::ColumnType::Jsonb) {
+                    set.insert(col.name.as_str().to_string());
+                }
+            }
+        }
+        // A serialized column, or one the model reads through a method of its own, may answer a list.
+        for decl in crate::lower::serialize::serialize_decls(m) {
+            set.remove(decl.column.as_str());
+        }
+        for decl in crate::lower::serialize::coded_serialize_decls(m) {
+            set.remove(decl.column.as_str());
+        }
+        for method in m.methods() {
+            set.remove(method.name.as_str());
+        }
+        out.insert(m.name.0.as_str().to_owned(), set);
+    }
+    inherit_model_readers(app, &mut out);
+    out
+}
+
+/// Per-model integer columns and attributes, keyed like `bool_reader_names`.
+fn int_reader_names(
+    app: &App,
+) -> crate::det::HashMap<String, crate::det::HashSet<String>> {
+    let mut out = crate::det::HashMap::default();
+    for m in &app.models {
+        let mut set = crate::det::HashSet::default();
+        if let Some(table) = app.schema.tables.get(&m.table.0) {
+            for col in &table.columns {
+                if matches!(col.col_type, crate::schema::ColumnType::Integer | crate::schema::ColumnType::BigInt) {
+                    set.insert(col.name.as_str().to_string());
+                }
+            }
+        }
+        for (_store, attrs) in crate::lower::typed_store::typed_store_decls(&m.body) {
+            for a in attrs {
+                if !a.is_array && matches!(a.decl_ty.as_str(), "integer" | "big_integer") {
+                    set.insert(a.name.as_str().to_string());
+                }
+            }
+        }
+        for (name, ty) in crate::lower::model_to_library::attribute_api_decls(&m.body) {
+            if ty.as_ref().is_some_and(|ty| matches!(ty.as_str(), "integer" | "big_integer")) {
                 set.insert(name.as_str().to_string());
             }
         }

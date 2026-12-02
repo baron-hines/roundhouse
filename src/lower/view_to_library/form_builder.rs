@@ -225,6 +225,19 @@ fn wrap_field_errors(
             },
         )
     };
+    // Not one wrapper around the select's writes: Rails wraps each tag named for the field, so a multiple select's
+    // hidden companion gets its own `field_with_errors`, and the locals and option setup ahead of them get none.
+    if kind == FormBuilderMethod::Select {
+        let appends: Vec<usize> = (0..out.len())
+            .filter(|&i| out[i].hint() == &Some(crate::expr::IrHint::StringBuilderAppend))
+            .collect();
+        for &i in appends.iter().rev() {
+            out.insert(i + 1, when_errors("</div>"));
+            out.insert(i, when_errors("<div class=\"field_with_errors\">"));
+        }
+        out.insert(0, has_errors);
+        return out;
+    }
     out.insert(first, when_errors("<div class=\"field_with_errors\">"));
     out.insert(first, has_errors);
     out.push(when_errors("</div>"));
@@ -288,10 +301,27 @@ fn emit_check_box(
             if matches!(value.as_str(), "checked" | "include_hidden")))
         .cloned()
         .collect();
+    // Read once into a local where it renders: Rails holds one `@checked_value` for the value and the checked test.
+    let checked_value_local = checked_value
+        .filter(|v| !matches!(&*v.node, ExprNode::Lit { .. } | ExprNode::Hash { .. }))
+        .map(|given| {
+            let name = Symbol::from(format!("rh_checked_value_{field_str}"));
+            let bind = Expr::new(Span::synthetic(), ExprNode::Assign {
+                target: crate::expr::LValue::Var { id: VarId(0), name: name.clone() },
+                value: given.clone(),
+            });
+            (bind, Expr::new(Span::synthetic(), ExprNode::Var { id: VarId(0), name }))
+        });
+    let checked_value_read = checked_value_local.as_ref().map(|(_, read)| read.clone());
+    let checked_value = checked_value_read.as_ref().or(checked_value);
     let value = checked_value.map(check_box_value).unwrap_or_else(|| lit_str("1".to_string()));
     // Not after the caller's: `CheckBox#render` assigns `type` and `value` over theirs, where they stood.
     let opts = &assign_opt(&assign_opt(&opts, "type", lit_str("checkbox".to_string())), "value", value);
     let mut parts = vec![InterpPart::Text { value: "<input".to_string() }];
+    // Inside the input, not a statement before it: the error wrapper is placed by the outputs' positions.
+    if let Some((bind, _)) = checked_value_local {
+        parts.push(InterpPart::Expr { expr: Expr::new(Span::synthetic(), ExprNode::Seq { exprs: vec![bind, lit_str(String::new())] }) });
+    }
     append_attr_parts(&mut parts, opts);
     // Checked state, typed instead of the runtime `checked_box_attr`
     // seam (an untyped truthiness walk, CRuby-overlay-only). A PROVABLE
@@ -350,6 +380,10 @@ fn emit_check_box(
         )
     } else {
         let value_read = field_value_read(binding, field_sym.clone(), ctx);
+        let is_int_reader = ctx
+            .int_readers
+            .get(binding.metadata_class(ctx).unwrap_or(""))
+            .is_some_and(|s| s.contains(field_str));
         let eq = |s: &str| {
             send(
                 Some(to_s(value_read.clone())),
@@ -360,6 +394,22 @@ fn emit_check_box(
             )
         };
         let cond = match (checked_str.as_deref(), checked_value) {
+            // Rails' `checked?` takes an Integer's `to_i` against the checked value's, so `"01"` checks a 1; nil never does.
+            (_, given) if is_int_reader && !given.is_some_and(|g| matches!(&*g.node, ExprNode::Hash { .. })) => {
+                let want = given.cloned().unwrap_or_else(|| lit_str("1".to_string()));
+                Expr::new(Span::synthetic(), ExprNode::BoolOp {
+                    op: crate::expr::BoolOpKind::And,
+                    surface: crate::expr::BoolOpSurface::Symbol,
+                    left: send(Some(send(Some(value_read.clone()), "nil?", vec![], None, false)), "!", vec![], None, false),
+                    right: send(
+                        Some(send(Some(value_read.clone()), "to_i", vec![], None, false)),
+                        "==",
+                        vec![send(Some(want), "to_i", vec![], None, false)],
+                        None,
+                        false,
+                    ),
+                })
+            }
             (Some(custom), _) if custom != "1" => eq(custom),
             // A checked value known only at render is compared as it renders, not as the default "1".
             (None, Some(given)) if !matches!(&*given.node, ExprNode::Hash { .. }) => {
@@ -535,6 +585,26 @@ fn emit_select(
     };
     let field_str = field_sym.as_str();
     let value_read = field_value_read(binding, field_sym.clone(), ctx);
+    // Read once into locals: Rails evaluates `required:` and `disabled:` once, and here each is read by the blank option,
+    // the hidden companion and the select.
+    let mut binds: Vec<Expr> = Vec::new();
+    let bound_opts: Vec<(Expr, Expr)> = opts
+        .iter()
+        .map(|(k, v)| match &*k.node {
+            ExprNode::Lit { value: Literal::Sym { value: key } }
+                if matches!(key.as_str(), "required" | "disabled") && !matches!(&*v.node, ExprNode::Lit { .. }) =>
+            {
+                let name = Symbol::from(format!("rh_{}_{field_str}", key.as_str()));
+                binds.push(Expr::new(Span::synthetic(), ExprNode::Assign {
+                    target: crate::expr::LValue::Var { id: VarId(0), name: name.clone() },
+                    value: v.clone(),
+                }));
+                (k.clone(), Expr::new(Span::synthetic(), ExprNode::Var { id: VarId(0), name }))
+            }
+            _ => (k.clone(), v.clone()),
+        })
+        .collect();
+    let opts = bound_opts.as_slice();
     // `include_blank:` is select BEHAVIOR, not an HTML attribute — pull
     // it out before the attr expansion (previously it leaked into the
     // tag as `include_blank="true"`).
@@ -609,9 +679,6 @@ fn emit_select(
         }
     }
     let mut parts: Vec<InterpPart> = Vec::new();
-    if let Some(hidden) = multiple_hidden {
-        parts.push(InterpPart::Expr { expr: hidden });
-    }
     parts.push(InterpPart::Text { value: format!("<select{name_id}") });
     if multiple {
         parts.push(InterpPart::Text { value: " multiple=\"multiple\"".to_string() });
@@ -630,8 +697,10 @@ fn emit_select(
         }],
         (false, Placeholder::Never) => Vec::new(),
     };
+    // Rails selects by `Array(value)`: a column holding one value is that one value, not a String searched for the option.
+    let scalar = ctx.scalar_columns.get(binding.metadata_class(ctx).unwrap_or("")).is_some_and(|s| s.contains(field_str));
     let (setup, options_expr) =
-        match emit_select_options(choices, value_read.clone(), &blank, multiple, field_str, ctx) {
+        match emit_select_options(choices, value_read.clone(), &blank, multiple && !scalar, field_str, ctx) {
             Some(pair) => pair,
             // Unclassified choices shape — keep the runtime seam (the
             // CRuby overlay's select_options_for). Honest residue: the
@@ -646,7 +715,12 @@ fn emit_select(
         };
     parts.push(InterpPart::Expr { expr: options_expr });
     parts.push(InterpPart::Text { value: "</select>".to_string() });
-    let mut out = setup;
+    // The companion is its own write, ahead of the select: Rails' error wrapper takes the select alone.
+    let mut out = binds;
+    if let Some(hidden) = multiple_hidden {
+        out.push(accumulator_append_call(hidden, ctx));
+    }
+    out.extend(setup);
     out.push(accumulator_append_call(string_interp(parts), ctx));
     out
 }

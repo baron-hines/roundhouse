@@ -2527,6 +2527,8 @@ mod tests {
             slug_models: Default::default(),
             sti_route_stems: Default::default(),
             bool_readers: Default::default(),
+            int_readers: Default::default(),
+            scalar_columns: Default::default(),
             time_columns: Default::default(),
             store_readers: Default::default(),
             route_helper_names: Default::default(),
