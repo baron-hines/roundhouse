@@ -504,6 +504,8 @@ fn walk_stmt(stmt: &Expr, ctx: &ViewCtx) -> Vec<Expr> {
         // `subtree = ancestors.pop`). Recurse on the body so inner
         // `_buf` appends land on the outer io; cond rides the same
         // predicate rewriting an If cond gets.
+        // `<% next if … %>` inside an iteration's markup: control flow the block keeps, not output to append.
+        ExprNode::Next { .. } | ExprNode::Break { .. } => vec![stmt.clone()],
         ExprNode::While { cond, body, until_form } => {
             let inner = walk_body(body, ctx);
             let inner_body =
