@@ -257,6 +257,7 @@ module ActionView
     # See the .rb for what it deliberately does not do.
     def self.form_with: (?Hash[Symbol, untyped] opts) -> String
     # Schema column union (plus nil). Bodies nil-check and stringify.
+    def self.value_attr: (String | Integer | Float | bool | nil value) -> String
     def self.optional_value_attr: (String | Integer | Float | bool | nil value) -> String
     def self.color_value_attr: (String | Integer | Float | bool | nil value) -> String
     def self.color_field_value_attr: (String | Integer | Float | bool | nil option, String | Integer | Float | bool | nil value) -> String
