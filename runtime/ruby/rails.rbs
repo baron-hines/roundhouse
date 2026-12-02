@@ -107,8 +107,8 @@ module Rails
     def secret_key_base: () -> String
     MESSAGE_VERIFIERS: Hash[String, ActiveSupport::MessageVerifier]
     def message_verifier: ((String | Symbol) verifier_name) -> ActiveSupport::MessageVerifier
-    def domain: () -> String
-    def protocol: () -> String
+    def request_url_host: () -> String
+    def request_url_protocol: () -> String
     def credentials: () -> Credentials
     ENV_CONFIG: Hash[String, Symbol?]
     def env_config: () -> Hash[String, Symbol?]

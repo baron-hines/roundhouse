@@ -2543,7 +2543,7 @@ const EDITOR_DEFAULT_CLASS: &str = "trix-content";
 /// (Trix reads both attributes at connect time) and costs nothing;
 /// what it does NOT do is make attachments work. Both Rails helpers
 /// are `_url` (absolute) forms, so the emission prefixes
-/// `#{Rails.application.protocol}#{Rails.application.domain}` — the
+/// `#{Rails.application.request_url_protocol}#{Rails.application.request_url_host}` — the
 /// same grounding every bare `_url` helper gets (`absolute_url_interp`).
 const DIRECT_UPLOAD_URL: &str = "/rails/active_storage/direct_uploads";
 const BLOB_URL_TEMPLATE: &str =
@@ -2842,17 +2842,17 @@ fn is_sym(e: &Expr, name: &str) -> bool {
     matches!(&*e.node, ExprNode::Lit { value: Literal::Sym { value } } if value.as_str() == name)
 }
 
-/// `Rails.application.domain` as an Expr — the host half of the
+/// `Rails.application.request_url_host` as an Expr — the host half of the
 /// absolute-URL grounding (`absolute_url_interp`'s), rebuilt here for
 /// attribute values whose PATH is a literal rather than a route helper.
 fn rails_domain_expr() -> Expr {
-    super::rails_application_call("domain")
+    super::rails_application_call("request_url_host")
 }
 
-/// `Rails.application.protocol` — the scheme half, the request's
+/// `Rails.application.request_url_protocol` — the scheme half, the request's
 /// (`https://` behind a TLS-terminating proxy).
 fn rails_protocol_expr() -> Expr {
-    super::rails_application_call("protocol")
+    super::rails_application_call("request_url_protocol")
 }
 
 /// The markup the hidden input carries: `record.<field>.to_trix_html`.
