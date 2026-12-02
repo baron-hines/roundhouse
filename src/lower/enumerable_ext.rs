@@ -330,38 +330,39 @@ fn ground_index_with(expr: &mut Expr) -> bool {
     let pair = |k: Expr, v: Expr| {
         Expr::new(span, ExprNode::Array { elements: vec![k, v], style: Default::default() })
     };
-    let lambda = |params: Vec<Symbol>, body: Expr, style: crate::expr::BlockStyle| {
+    let lambda = |params: Vec<Symbol>, block_locals: Vec<Symbol>, body: Expr, style: crate::expr::BlockStyle| {
         Expr::new(span, ExprNode::Lambda {
-            params, rest_param: None, extra_params: Vec::new(), block_param: None, body, block_style: style,
+            params, rest_param: None, extra_params: Vec::new(), block_param: None, block_locals, body, block_style: style,
         })
     };
     let (new_block, bind) = match (args.as_slice(), block.as_ref().map(|b| &*b.node)) {
         ([v], None) => {
             let key = key_for(v);
             let bound = bind_once_as(span, v, "__index_with_value", false);
-            (lambda(vec![key.clone()], pair(key_read(&key), bound.read), Default::default()), Some(bound.assign))
+            (lambda(vec![key.clone()], Vec::new(), pair(key_read(&key), bound.read), Default::default()), Some(bound.assign))
         }
         // A block that ignores the element (`RULES.keys.index_with { nil }`) still gets one to key by.
-        ([], Some(ExprNode::Lambda { params, rest_param: None, extra_params, block_param: None, body, block_style }))
+        ([], Some(ExprNode::Lambda { params, rest_param: None, extra_params, block_param: None, block_locals, body, block_style }))
             if params.len() <= 1 && extra_params.is_empty() =>
         {
             let fresh = || super::each_with_index::unused_local("__index_with_key", |name| super::uses_name(body, name));
             let param = params.first().cloned().unwrap_or_else(fresh);
             let mut body = body.clone();
             tail_next_as_value(&mut body);
-            // Not always a saved copy: it can overwrite a method local of the same name,
-            // and only a `next` reads the parameter after the body has run.
+            // Not always a saved copy: only a `next` reads the parameter after the body has run.
             let key = if has_own_next(&body) && rebinds(&body, param.as_str()) { fresh() } else { param.clone() };
             next_as_pair(&mut body, &key_read(&key));
             let mut block_body = pair(key_read(&key), body);
+            let mut block_locals = block_locals.clone();
             if key != param {
                 let save = Expr::new(span, ExprNode::Assign {
                     target: crate::expr::LValue::Var { id: crate::ident::VarId(0), name: key.clone() },
                     value: key_read(&param),
                 });
                 block_body = Expr::new(span, ExprNode::Seq { exprs: vec![save, block_body] });
+                block_locals.push(key);
             }
-            (lambda(vec![param], block_body, *block_style), None)
+            (lambda(vec![param], block_locals, block_body, *block_style), None)
         }
         ([], Some(ExprNode::Var { .. })) => {
             let blk = block.as_ref().expect("matched Some");
@@ -370,7 +371,7 @@ fn ground_index_with(expr: &mut Expr) -> bool {
                 recv: Some(blk.clone()), method: Symbol::from("call"),
                 args: vec![key_read(&key)], block: None, parenthesized: true,
             });
-            (lambda(vec![key.clone()], pair(key_read(&key), call), Default::default()), None)
+            (lambda(vec![key.clone()], Vec::new(), pair(key_read(&key), call), Default::default()), None)
         }
         _ => return false,
     };
@@ -506,6 +507,7 @@ fn ground_indexed_pluck(expr: &mut Expr) -> bool {
             params: vec![var],
             rest_param: None,
             block_param: None,
+            block_locals: Vec::new(),
             body: value,
             block_style: crate::expr::BlockStyle::Brace,
         },
@@ -1068,11 +1070,11 @@ mod tests {
         }
     }
 
-    /// `list.index_with { |params| body }` after lowering: the `to_h` block's parameters and body.
-    fn lowered_block(params: &[&str], body: Expr) -> (Vec<Symbol>, Expr) {
+    /// `list.index_with { |params| body }` after lowering: the `to_h` block.
+    fn lowered_lambda(params: &[&str], body: Expr) -> Expr {
         let block = Expr::new(Span::synthetic(), ExprNode::Lambda {
             params: params.iter().map(|p| Symbol::from(*p)).collect(), rest_param: None, extra_params: Vec::new(),
-            block_param: None, body, block_style: Default::default(),
+            block_param: None, block_locals: Vec::new(), body, block_style: Default::default(),
         });
         let mut e = index_with_on(strs(), int(0));
         let ExprNode::Send { args, block: slot, .. } = &mut *e.node else { panic!("send") };
@@ -1081,7 +1083,13 @@ mod tests {
         assert!(rewrite_node(&mut e));
         assert_eq!(method_of(&e), "to_h");
         let ExprNode::Send { block: Some(b), .. } = &*e.node else { panic!("to_h") };
-        let ExprNode::Lambda { params, body, .. } = &*b.node else { panic!("lambda") };
+        b.clone()
+    }
+
+    /// `list.index_with { |params| body }` after lowering: the `to_h` block's parameters and body.
+    fn lowered_block(params: &[&str], body: Expr) -> (Vec<Symbol>, Expr) {
+        let lambda = lowered_lambda(params, body);
+        let ExprNode::Lambda { params, body, .. } = &*lambda.node else { panic!("lambda") };
         (params.clone(), body.clone())
     }
 
@@ -1091,6 +1099,7 @@ mod tests {
         for (params, key) in [(&["n"][..], "n"), (&[][..], "__index_with_key")] {
             let nested = Expr::new(Span::synthetic(), ExprNode::Lambda {
                 params: Vec::new(), rest_param: None, extra_params: Vec::new(), block_param: None,
+                block_locals: Vec::new(),
                 body: next(Some(int(3))), block_style: Default::default(),
             });
             let body = Expr::new(Span::synthetic(), ExprNode::Seq {
@@ -1120,8 +1129,10 @@ mod tests {
         });
         let next = Expr::new(Span::synthetic(), ExprNode::Next { value: Some(var("__index_with_key")) });
         let body = Expr::new(Span::synthetic(), ExprNode::Seq { exprs: vec![assign_n, next, int(0)] });
-        let (params, body) = lowered_block(&["n"], body);
+        let lambda = lowered_lambda(&["n"], body);
+        let ExprNode::Lambda { params, block_locals, body, .. } = &*lambda.node else { panic!("lambda") };
         assert_eq!(params.iter().map(|p| p.as_str()).collect::<Vec<_>>(), ["n"]);
+        assert_eq!(block_locals, &[Symbol::from("__index_with_key1")]);
         let ExprNode::Seq { exprs } = &*body.node else { panic!("saved key, then the pair") };
         let ExprNode::Assign { target: crate::expr::LValue::Var { name, .. }, value } = &*exprs[0].node else {
             panic!("save")
@@ -1241,6 +1252,7 @@ mod tests {
         ] {
             let block = Expr::new(Span::synthetic(), ExprNode::Lambda {
                 params: Vec::new(), rest_param: None, extra_params: Vec::new(), block_param: None,
+                block_locals: Vec::new(),
                 body, block_style: Default::default(),
             });
             let mut e = index_with_on(strs(), int(0));

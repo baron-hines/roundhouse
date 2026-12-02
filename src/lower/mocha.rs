@@ -2050,7 +2050,7 @@ fn exception_class_name(arg: &Expr) -> Option<String> {
 /// lambda's arity matches; a block naming its own parameters is left as it is
 /// (mocha would hand it every argument, and this slot has one).
 fn predicate_lambda(block: Expr) -> Option<Expr> {
-    let ExprNode::Lambda { params, rest_param, extra_params, block_param, body, block_style } = *block.node else {
+    let ExprNode::Lambda { params, rest_param, extra_params, block_param, block_locals, body, block_style } = *block.node else {
         return None;
     };
     // An optional positional (`|value = 1|`) takes the host itself; only a
@@ -2059,7 +2059,7 @@ fn predicate_lambda(block: Expr) -> Option<Expr> {
     let params = if takes_positional { params } else { vec![Symbol::from("_host")] };
     Some(Expr::new(
         block.span,
-        ExprNode::Lambda { params, rest_param, extra_params, block_param, body, block_style },
+        ExprNode::Lambda { params, rest_param, extra_params, block_param, block_locals, body, block_style },
     ))
 }
 
@@ -2171,6 +2171,7 @@ mod tests {
                 rest_param: None,
                 params: vec![],
                 block_param: None,
+                block_locals: Vec::new(),
                 body: Expr::new(sp(), ExprNode::Lit { value: Literal::Bool { value: true } }),
                 block_style: crate::expr::BlockStyle::Brace,
             },
@@ -2319,6 +2320,7 @@ fn a_keyword_only_block_still_gets_the_host_placeholder() {
                 rest_param: None,
                 params: vec![Symbol::from("m")],
                 block_param: None,
+                block_locals: Vec::new(),
                 body: inner,
                 block_style: crate::expr::BlockStyle::Brace,
             },
