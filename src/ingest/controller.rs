@@ -2207,8 +2207,9 @@ fn fold_reverse_merge_defaults_local(mut body: Expr) -> Expr {
 
 /// `base`, or `base_2`, `base_3`, …: the first that nothing in `body`
 /// (the method's statements, the defaults Hash, the names already
-/// chosen) reads or assigns as a local, so the hoisted value is neither
-/// overwritten by user code nor overwrites a user local.
+/// chosen) reads or assigns as a local or calls without a receiver, so
+/// the hoisted value is neither overwritten by user code nor overwrites
+/// a user local, and a bare helper call is not read as it.
 fn fresh_local<'a>(body: impl Iterator<Item = &'a Expr> + Clone, base: &str) -> Symbol {
     fn mentions(e: &Expr, n: &str) -> bool {
         use crate::expr::LValue;
@@ -2220,6 +2221,9 @@ fn fresh_local<'a>(body: impl Iterator<Item = &'a Expr> + Clone, base: &str) -> 
                 targets.iter().any(|t| matches!(t, LValue::Var { name, .. } if name.as_str() == n))
             }
             ExprNode::Defined { operand } => mentions(operand, n),
+            // A receiverless call of that name: once a local of the name
+            // is assigned before it, a bare one reads the local instead.
+            ExprNode::Send { recv: None, method, .. } => method.as_str() == n,
             _ => false,
         };
         let mut nested = false;

@@ -201,3 +201,15 @@ fn a_hoisted_default_takes_a_name_the_method_does_not_use() {
     assert!(controller.contains("__defaults_price_2 = "), "{controller}");
     assert!(controller.contains("_p.price = __defaults_price_2"), "{controller}");
 }
+
+/// Nor is it the name of a helper the method calls bare: after
+/// `__defaults_price = …`, a bare `__defaults_price` would read the local
+/// (#2445 review).
+#[test]
+fn a_hoisted_default_does_not_take_a_bare_helpers_name() {
+    let (emitted, _errors) = app("class WidgetsController < ApplicationController\n  def create\n    defaults = { price: Widget.count + 7, role: :owner }\n    attrs = params.require(:widget).permit(:name, :price).reverse_merge(defaults)\n    render json: { n: __defaults_price }\n  end\n\n  private\n\n  def __defaults_price\n    1\n  end\nend\n")
+        .emit(roundhouse::project::BuildTarget::Ruby);
+    let controller = std::fs::read_to_string(emitted.join("app/controllers/widgets_controller.rb")).unwrap();
+    assert!(controller.contains("__defaults_price_2 = "), "{controller}");
+    assert!(!controller.contains("__defaults_price = "), "{controller}");
+}
