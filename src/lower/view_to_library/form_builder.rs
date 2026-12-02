@@ -228,6 +228,17 @@ fn wrap_field_errors(
     // Not one wrapper around the select's writes: Rails wraps each tag named for the field, so a multiple select's
     // hidden companion gets its own `field_with_errors`, and the locals and option setup ahead of them get none.
     if kind == FormBuilderMethod::Select {
+        // A companion `include_hidden:` can drop at render time is wrapped inside its condition, so a dropped one leaves no wrapper.
+        for stmt in out.iter_mut() {
+            if let ExprNode::If { then_branch, .. } = &mut *stmt.node {
+                if then_branch.hint() == &Some(crate::expr::IrHint::StringBuilderAppend) {
+                    let append = then_branch.clone();
+                    *then_branch = Expr::new(Span::synthetic(), ExprNode::Seq {
+                        exprs: vec![when_errors("<div class=\"field_with_errors\">"), append, when_errors("</div>")],
+                    });
+                }
+            }
+        }
         let appends: Vec<usize> = (0..out.len())
             .filter(|&i| out[i].hint() == &Some(crate::expr::IrHint::StringBuilderAppend))
             .collect();
@@ -587,13 +598,19 @@ fn emit_select(
     let value_read = field_value_read(binding, field_sym.clone(), ctx);
     // Read once into locals: Rails evaluates `required:` and `disabled:` once, and here each is read by the blank option,
     // the hidden companion and the select.
+    // Not only those two: binding them alone would run them ahead of the options written before them.
+    let bindable = |k: &Expr, v: &Expr| {
+        matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { .. } })
+            && !matches!(&*v.node, ExprNode::Lit { .. } | ExprNode::Hash { .. } | ExprNode::Array { .. })
+    };
+    let needs_binds = opts.iter().any(|(k, v)| {
+        bindable(k, v) && matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { value } } if matches!(value.as_str(), "required" | "disabled"))
+    });
     let mut binds: Vec<Expr> = Vec::new();
     let bound_opts: Vec<(Expr, Expr)> = opts
         .iter()
         .map(|(k, v)| match &*k.node {
-            ExprNode::Lit { value: Literal::Sym { value: key } }
-                if matches!(key.as_str(), "required" | "disabled") && !matches!(&*v.node, ExprNode::Lit { .. }) =>
-            {
+            ExprNode::Lit { value: Literal::Sym { value: key } } if needs_binds && bindable(k, v) => {
                 let name = Symbol::from(format!("rh_{}_{field_str}", key.as_str()));
                 binds.push(Expr::new(Span::synthetic(), ExprNode::Assign {
                     target: crate::expr::LValue::Var { id: VarId(0), name: name.clone() },
@@ -675,12 +692,13 @@ fn emit_select(
             append_attr_parts(&mut hidden, &hidden_opts);
             hidden.push(InterpPart::Text { value: " />".to_string() });
             let hidden = Expr::new(Span::synthetic(), ExprNode::StringInterp { parts: hidden });
+            let append = accumulator_append_call(hidden, ctx);
             multiple_hidden = Some(match include_hidden {
                 Some(flag) if !matches!(&*flag.node, ExprNode::Lit { .. }) => Expr::new(
                     Span::synthetic(),
-                    ExprNode::If { cond: flag, then_branch: hidden, else_branch: lit_str(String::new()) },
+                    ExprNode::If { cond: flag, then_branch: append, else_branch: super::nil_lit() },
                 ),
-                _ => hidden,
+                _ => append,
             });
         }
     }
@@ -728,7 +746,7 @@ fn emit_select(
     // Rails selects by `Array(value)`: a column holding one value is that one value, not a String searched for the option.
     let scalar = ctx.scalar_columns.get(binding.metadata_class(ctx).unwrap_or("")).is_some_and(|s| s.contains(field_str));
     let (setup, options_expr) =
-        match emit_select_options(choices, value_read.clone(), &blank, multiple && !scalar, field_str, ctx) {
+        match emit_select_options(choices, value_read.clone(), &blank, multiple, scalar, field_str, ctx) {
             Some(pair) => pair,
             // Unclassified choices shape — keep the runtime seam (the
             // CRuby overlay's select_options_for). Honest residue: the
@@ -744,11 +762,10 @@ fn emit_select(
     parts.push(InterpPart::Expr { expr: options_expr });
     parts.push(InterpPart::Text { value: "</select>".to_string() });
     // The companion is its own write, ahead of the select: Rails' error wrapper takes the select alone.
+    // It follows the setup: the choices are evaluated before the options that decide it.
     let mut out = binds;
-    if let Some(hidden) = multiple_hidden {
-        out.push(accumulator_append_call(hidden, ctx));
-    }
     out.extend(setup);
+    out.extend(multiple_hidden);
     out.push(accumulator_append_call(string_interp(parts), ctx));
     out
 }
@@ -833,9 +850,11 @@ fn emit_select_options(
     field_current: Expr,
     blank: &[InterpPart],
     multiple: bool,
+    scalar_current: bool,
     field_str: &str,
     ctx: &ViewCtx,
 ) -> Option<(Vec<Expr>, Expr)> {
+    let mut multiple = multiple;
     // Unwrap the options_* helpers to (container, selection).
     let (container, selected): (Expr, Option<Expr>) = match &*choices.node {
         ExprNode::Send { recv: None, method, args, block: None, .. }
@@ -863,7 +882,11 @@ fn emit_select_options(
         }
         // Bare container straight from `f.select :field, <container>` —
         // Rails selects against the record's current value.
-        _ => (choices.clone(), Some(field_current)),
+        _ => {
+            // Only the record's own value: a selection array given explicitly still selects by membership.
+            multiple &= !scalar_current;
+            (choices.clone(), Some(field_current))
+        }
     };
 
     let blank = blank.to_vec();
