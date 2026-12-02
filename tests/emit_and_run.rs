@@ -21606,6 +21606,10 @@ fn an_html_safe_method_is_trusted_by_its_owner_on_spinel() {
     html_safe_method_owner::app().run_spinel(&html_safe_method_owner::render_script()).assert_passes();
 }
 
+#[path = "support/redirect_back_host_app.rs"]
+mod redirect_back_host_app;
+#[path = "emit_and_run/redirect_back_host.rs"]
+mod redirect_back_host;
 #[path = "support/scopeless_form_fields_app.rs"]
 mod scopeless_form_fields_app;
 #[path = "emit_and_run/scopeless_form_fields.rs"]

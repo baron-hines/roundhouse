@@ -232,6 +232,10 @@ mod each_with_index;
 mod index_with_contract;
 #[path = "spinel_toolchain/index_with.rs"]
 mod index_with;
+#[path = "support/redirect_back_host_app.rs"]
+mod redirect_back_host_app;
+#[path = "spinel_toolchain/redirect_back_host.rs"]
+mod redirect_back_host;
 #[path = "support/send_data_filename.rs"]
 mod send_data_filename_contract;
 #[path = "spinel_toolchain/send_data_filename.rs"]
