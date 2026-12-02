@@ -378,7 +378,7 @@ fn walk_stmt(stmt: &Expr, ctx: &ViewCtx) -> Vec<Expr> {
                 Some(key) => key,
                 None => match cache_key_parts(args, ctx) {
                     Some(parts) => FragmentKey::Text(parts),
-                    None => return walk_body(body, ctx),
+                    None => return walk_body(body, &ctx.inlined()),
                 },
             };
             emit_cached_fragment(&key, cache_ttl(args), body, ctx, stmt.span)
@@ -401,7 +401,7 @@ fn walk_stmt(stmt: &Expr, ctx: &ViewCtx) -> Vec<Expr> {
                 return vec![todo_io_append("content_for block shape", stmt.span)];
             };
             let cap = format!("cf_{slot}");
-            let cap_ctx = ViewCtx { accumulator: cap.clone(), ..ctx.clone() };
+            let cap_ctx = ViewCtx { accumulator: cap.clone(), ..ctx.inlined() };
             let mut out = vec![assign_accumulator_string_new(&cap)];
             out.extend(walk_body(body, &cap_ctx));
             // The capture is an ACCUMULATOR, and on a strict target
@@ -498,14 +498,15 @@ fn walk_stmt(stmt: &Expr, ctx: &ViewCtx) -> Vec<Expr> {
                 ExprNode::Case { scrutinee: scrutinee.clone(), arms: new_arms },
             )]
         }
+        // `<% next if … %>` inside an iteration's markup: control flow the block keeps, not output to append.
+        // Not in an inlined block body: there it would leave whatever block or loop encloses the view's code instead.
+        ExprNode::Next { .. } | ExprNode::Break { .. } if ctx.in_kept_block => vec![stmt.clone()],
         // `<% while cond %>…<% end %>` at the template level —
         // lobsters' users/tree.html.erb walks the invitation tree with
         // an explicit stack (`while subtree`, `ancestors << subtree`,
         // `subtree = ancestors.pop`). Recurse on the body so inner
         // `_buf` appends land on the outer io; cond rides the same
         // predicate rewriting an If cond gets.
-        // `<% next if … %>` inside an iteration's markup: control flow the block keeps, not output to append.
-        ExprNode::Next { .. } | ExprNode::Break { .. } => vec![stmt.clone()],
         ExprNode::While { cond, body, until_form } => {
             let inner = walk_body(body, ctx);
             let inner_body =
@@ -556,9 +557,10 @@ fn walk_stmt(stmt: &Expr, ctx: &ViewCtx) -> Vec<Expr> {
             } else {
                 body.clone()
             };
-            let inner_ctx = ctx.with_locals(
-                params.iter().chain(extra_params.iter().map(|p| &p.name)).map(|p| p.as_str().to_string()),
-            );
+            let inner_ctx = ViewCtx {
+                in_kept_block: true,
+                ..ctx.with_locals(params.iter().chain(extra_params.iter().map(|p| &p.name)).map(|p| p.as_str().to_string()))
+            };
             let inner_stmts = walk_body(&body, &inner_ctx);
             let inner_body = if inner_stmts.len() == 1 {
                 inner_stmts.into_iter().next().unwrap()
@@ -606,6 +608,7 @@ fn walk_stmt(stmt: &Expr, ctx: &ViewCtx) -> Vec<Expr> {
             let cap = next_capture_name(&ctx.accumulator);
             let cap_ctx = ViewCtx {
                 accumulator: cap.clone(),
+                in_kept_block: true,
                 ..ctx.with_locals(params.iter().chain(extra_params.iter().map(|p| &p.name)).map(|p| p.as_str().to_string()))
             };
             let mut cap_stmts = vec![assign_accumulator_string_new(&cap)];
@@ -2527,6 +2530,7 @@ mod tests {
     }
     fn test_ctx() -> ViewCtx {
         ViewCtx {
+            in_kept_block: false,
             locals: Vec::new(),
             ivar_params: Vec::new(),
             assigned_locals: Vec::new(),
@@ -2837,6 +2841,17 @@ mod tests {
             !matches!(&*out[0].node, ExprNode::If { .. }),
             "both branches live — this is a ternary, not a guard"
         );
+    }
+
+    #[test]
+    fn next_stays_control_flow_only_in_a_block_the_view_keeps() {
+        let next = Expr::new(Span::default(), ExprNode::Next { value: None });
+        let kept = ViewCtx { in_kept_block: true, ..test_ctx() };
+        let is_next = |stmts: Vec<Expr>| matches!(stmts.as_slice(), [e] if matches!(&*e.node, ExprNode::Next { .. }));
+        assert!(is_next(walk_stmt(&next, &kept)));
+        assert!(!is_next(walk_stmt(&next, &test_ctx())));
+        assert!(!is_next(walk_stmt(&next, &kept.with_locals(["n".to_string()]))));
+        assert!(!is_next(walk_stmt(&next, &kept.inlined())));
     }
 
     fn block_helper_call(method: &str) -> Expr {
@@ -3719,7 +3734,7 @@ fn emit_cached_fragment(
     // `write_str` answers — it returns the value it stored, so the
     // fragment reaches the page and the store in one statement.
     let mut miss = vec![assign_accumulator_string_new(&cap)];
-    miss.extend(walk_body(body, &ViewCtx { accumulator: cap.clone(), ..ctx.clone() }));
+    miss.extend(walk_body(body, &ViewCtx { accumulator: cap.clone(), ..ctx.inlined() }));
     miss.push(accumulator_append_call(
         send(
             Some(store()),
