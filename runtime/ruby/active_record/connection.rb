@@ -372,11 +372,27 @@ module ActiveRecord
     # the rows as Hashes of column name to text, or nil for NULL, as
     # PG::Result yields them without a type map. Callers write it on
     # `connection.raw_connection` to drop below the query layer
-    # (`SELECT pgp_sym_decrypt($1, $2)`). The statement skips the cache,
-    # since its SQL is the caller's, and is finalized in an `ensure`.
-    # On SQLite, `$1` is a named parameter, bound in the order the
-    # names first appear.
+    # (`SELECT pgp_sym_decrypt($1, $2)`). Like the pg gem's, the call
+    # reaches the database every time: the request's replay cache is
+    # keyed on SQL text, not on binds, so it is off for the call, as
+    # `Base.uncached` turns it off, and it starts empty again after, so
+    # no read cached before a write here is answered after it. On
+    # SQLite, `$1` is a named parameter, bound in the order the names
+    # first appear.
     def exec_params(sql, params = [])
+      was = Db.query_cache_enabled?
+      Db.query_cache_end if was
+      begin
+        _exec_params(sql, params)
+      ensure
+        Db.query_cache_begin if was
+      end
+    end
+
+    # `exec_params`'s statement, with the replay cache off: prepared
+    # past the statement cache, since its SQL is the caller's, and
+    # finalized in an `ensure`.
+    def _exec_params(sql, params)
       stmt = Db.prepare_uncached(sql)
       rows = []
       begin
