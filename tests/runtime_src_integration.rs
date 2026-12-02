@@ -1430,7 +1430,10 @@ fn every_runtime_method_body_concretely_typed() {
     // writes a `class:` Hash as the keys whose value holds, as
     // `build_tag_values` does, over the untyped attribute value's pairs
     // (+4 in action_view/view_helpers.rb, the same shape as its `data:` loop).
-    const CEILING: usize = 1037;
+    // MEASURED 1038 on an Integer bound value's early answer (1037):
+    // `column_bound_value` answers its untyped value before the two boolean
+    // tests when it is an Integer (+1 in active_record/relation.rb).
+    const CEILING: usize = 1038;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"
