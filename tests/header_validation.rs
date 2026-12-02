@@ -54,7 +54,7 @@ require_relative "runtime/spinel/scaffold/ruby_overlay/runtime/response_headers_
 raise "lookup not replaced" unless ActionController::HeaderStore.instance_method(:index_of).owner == ActionController::HeaderStoreLookup
 
 store = ActionController::HeaderStore.new
-["Content-Type", "X-Frame-Options", "set-cookie", "ETAG", "Café", "\u212A-Kelvin", "\u0130nfo", "X-\xFF".b, :sym].each do |k|
+["Content-Type", "X-Frame-Options", "set-cookie", "ETAG", "Café", "\u212A-Kelvin", "\u0130nfo", "X-\xFF".b, :sym, "Stra\u00DFe"].each do |k|
   store.store_value(k, "v")
 end
 probes = ["content-type", "CONTENT-TYPE", "Content-Type", "x-frame-options", "Set-Cookie", "etag", "ETag", "café",
@@ -63,6 +63,10 @@ probes = ["content-type", "CONTENT-TYPE", "Content-Type", "x-frame-options", "Se
           :sym, :"content-type", "sym"]
 # Same letters at another length, and a stored Symbol, past the bytesize filter.
 probes += ["content-typ", "content-typee", "set-cookiE", "x-frame-option", "etag ", "symbol"]
+# A stored name with a sharp s, which an ASCII name of the same byte length
+# matches only by Unicode case folding (`casecmp?`); the shared `downcase`
+# does not fold it. Its own two spellings take the shared path.
+probes += ["strasse", "STRASSE", "stra\u00DFe", "STRA\u00DFE"]
 # An invalid UTF-8 name raises in the shared `downcase`; the fast path must
 # raise the same, not answer.
 outcome = ->(&blk) { begin; blk.call; rescue => e; e.class; end }
