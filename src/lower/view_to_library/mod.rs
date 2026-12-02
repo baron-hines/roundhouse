@@ -1784,6 +1784,14 @@ pub(crate) fn insert_framework_stubs(
             Ty::Str,
         ),
     );
+    // `value_attr(value: untyped) -> String`: `optional_value_attr` that keeps a `""`.
+    vh.class_methods.insert(
+        Symbol::from("value_attr"),
+        fn_sig(
+            vec![(Symbol::from("value"), Ty::Untyped)],
+            Ty::Str,
+        ),
+    );
     // `escape_or_empty(value: untyped) -> String` — used by the
     // inlined form.text_area expansion: returns html_escape(value)
     // when non-nil, "" when nil. Same untyped rationale as

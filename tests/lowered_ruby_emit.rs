@@ -1693,8 +1693,8 @@ fn lowered_form_partial_form_with_inline_expansion() {
         "expected inline text_field name/id attrs; got:\n{src}",
     );
     assert!(
-        src.contains("ActionView::ViewHelpers.optional_value_attr(article[:title])"),
-        "expected optional_value_attr on article[:title]; got:\n{src}",
+        src.contains("ActionView::ViewHelpers.value_attr(article[:title])"),
+        "expected value_attr on article[:title] (a nullable column keeps its \"\"); got:\n{src}",
     );
     assert!(
         src.contains("name=\\\"article[body]\\\" id=\\\"article_body\\\""),
@@ -1988,9 +1988,9 @@ fn lowered_show_view_form_with_nested_array_model_dispatches_form_builder() {
     );
     assert!(
         src.contains(
-            "ActionView::ViewHelpers.optional_value_attr(form_record[:commenter])"
+            "ActionView::ViewHelpers.value_attr(form_record[:commenter])"
         ),
-        "expected optional_value_attr on form_record[:commenter]; got:\n{src}",
+        "expected value_attr on form_record[:commenter]; got:\n{src}",
     );
     assert!(
         src.contains("name=\\\"comment[body]\\\" id=\\\"comment_body\\\""),
