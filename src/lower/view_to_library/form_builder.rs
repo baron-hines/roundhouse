@@ -1554,7 +1554,7 @@ pub(super) fn emit_label_tag(
     if let Some(block) = block {
         let ExprNode::Lambda { body, .. } = &*block.node else { return None };
         let mut out = vec![accumulator_append_call(string_interp(open), ctx)];
-        out.extend(walk_body(body, ctx));
+        out.extend(walk_body(body, &ctx.inlined()));
         out.push(accumulator_append_call(lit_str("</label>".to_string()), ctx));
         return Some(out);
     }

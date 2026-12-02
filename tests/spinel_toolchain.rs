@@ -1080,3 +1080,7 @@ mod forwarding_spinel_native;
 mod forwarding_spinel_native_tests;
 #[path = "spinel_toolchain/view_url_request_host.rs"]
 mod view_url_request_host;
+#[path = "support/template_iteration_app.rs"]
+mod template_iteration_app;
+#[path = "spinel_toolchain/template_iteration.rs"]
+mod template_iteration;
