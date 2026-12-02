@@ -274,6 +274,34 @@ puts Db.query_cache_enabled?
     );
 }
 
+/// On SQLite, `$n` is a named parameter that SQLite would bind NULL
+/// when no value is given for it. `exec_params` refuses a call whose
+/// params don't match its placeholders, as PostgreSQL does (#2168).
+#[test]
+fn raw_connection_exec_params_on_sqlite_refuses_a_missing_param() {
+    let run = emit_and_run::real_blog()
+        .edit(
+            "app/models/article.rb",
+            "class Article < ApplicationRecord\n",
+            "class Article < ApplicationRecord\n  def self.raw(sql, params)\n    ActiveRecord::Base.connection.raw_connection.exec_params(sql, params).to_a\n  rescue ArgumentError => e\n    e.message\n  end\n\n",
+        )
+        .run_ruby(
+            r#"puts Article.raw("SELECT upper($1) AS shout", ["gadget"]).inspect
+puts Article.raw("SELECT $1 AS a, $2 AS b", ["x"]).inspect
+puts Article.raw("SELECT 1 AS one", []).inspect
+"#,
+        );
+    run.assert_passes();
+    assert_eq!(
+        run.stdout.lines().collect::<Vec<_>>(),
+        [
+            r#"[{"shout" => "GADGET"}]"#,
+            r#""bind message supplies 1 parameters, but prepared statement requires 2""#,
+            r#"[{"one" => "1"}]"#,
+        ]
+    );
+}
+
 #[test]
 fn sqlite_functions_on_a_postgresql_primary_are_refused() {
     let (_emitted, errors) = postgresql_blog()

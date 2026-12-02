@@ -395,6 +395,14 @@ module ActiveRecord
     # past the statement cache, since its SQL is the caller's, and
     # finalized in an `ensure`.
     def _exec_params(sql, params)
+      # PostgreSQL refuses a call that leaves a `$n` without a value;
+      # SQLite would bind it NULL, so the count is checked here first.
+      if Db.adapter_name != "postgresql"
+        wanted = RawConnection._placeholder_count(sql)
+        if wanted != params.length
+          raise ArgumentError, "bind message supplies #{params.length} parameters, but prepared statement requires #{wanted}"
+        end
+      end
       stmt = Db.prepare_uncached(sql)
       rows = []
       begin
@@ -424,6 +432,30 @@ module ActiveRecord
         Db.finalize(stmt)
       end
       rows
+    end
+
+    # The highest `$n` in `sql`, the number of values PostgreSQL wants
+    # for it (0 when it has none). A `$n` inside a string literal counts
+    # too.
+    def self._placeholder_count(sql)
+      max = 0
+      i = 0
+      n = sql.length
+      while i < n
+        if sql[i] == "$"
+          j = i + 1
+          v = 0
+          while j < n && "0123456789".include?(sql[j].to_s)
+            v = v * 10 + sql[j].to_s.to_i
+            j += 1
+          end
+          max = v if v > max
+          i = j
+        else
+          i += 1
+        end
+      end
+      max
     end
 
     def transaction(mode = :deferred)
