@@ -549,7 +549,7 @@ fn walk_stmt(stmt: &Expr, ctx: &ViewCtx) -> Vec<Expr> {
             // objects. Real Rails templates iterate via `e.full_message`;
             // rewrite that bareword projection back to the local so it
             // type-checks against spinel's runtime.
-            let body = if matches!(method.as_str(), "each" | "each_with_index" | "reverse_each") && is_errors_each(recv) {
+            let body = if method.as_str() == "each" && is_errors_each(recv) {
                 rewrite_errors_each_body(body, &var_name)
             } else {
                 body.clone()
