@@ -247,6 +247,7 @@ impl<'a> ColumnSlot<'a> {
                     rest_param: None,
                     params: Vec::new(),
                     block_param: None,
+                    block_locals: Vec::new(),
                     body: with_ty(Expr::new(Span::synthetic(), ExprNode::Seq { exprs: vec![mark, drop] }), Ty::Nil),
                     block_style: crate::expr::BlockStyle::Brace,
                 },

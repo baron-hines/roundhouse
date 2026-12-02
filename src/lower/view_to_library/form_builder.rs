@@ -112,12 +112,18 @@ pub(super) fn emit_form_builder_inline(
             binding,
             ctx,
         ),
-        FormBuilderMethod::CheckBox => emit_check_box(
-            positional.first().copied(),
-            opts.as_slice(),
-            binding,
-            ctx,
-        ),
+        // Not `split_args`'s merge: only the hash right after the field is options, then come the checked and unchecked
+        // values (lobsters passes `aria:` third, which Rails takes as the checked value).
+        FormBuilderMethod::CheckBox => {
+            // A second argument that is no Hash literal is still the options, read at render: it is dropped as before,
+            // never taken for the checked value.
+            let opts: Vec<(Expr, Expr)> = match args.get(1).map(|a| &*a.node) {
+                Some(ExprNode::Hash { entries, .. }) => entries.clone(),
+                _ => Vec::new(),
+            };
+            let values = args.get(2..).unwrap_or(&[]);
+            emit_check_box(args.first(), &opts, values.first(), values.get(1), binding, ctx)
+        }
         FormBuilderMethod::RadioButton => emit_radio_button(
             positional.first().copied(),
             positional.get(1).copied(),
@@ -233,6 +239,8 @@ fn wrap_field_errors(
 fn emit_check_box(
     field: Option<&Expr>,
     opts: &[(Expr, Expr)],
+    checked_value: Option<&Expr>,
+    unchecked_value: Option<&Expr>,
     binding: &FormBuilderBinding,
     ctx: &ViewCtx,
 ) -> Vec<Expr> {
@@ -241,13 +249,48 @@ fn emit_check_box(
     };
     let model_name = &binding.model_name;
     let field_str = field_sym.as_str();
-    // The unchecked-value companion carries no `autocomplete`
-    // attribute — Rails renders exactly
-    // `<input name="user[f]" type="hidden" value="0">`.
+    let is_lit = |e: &Expr, want: Option<bool>| match (&*e.node, want) {
+        (ExprNode::Lit { value: Literal::Bool { value } }, Some(w)) => *value == w,
+        (ExprNode::Lit { value: Literal::Nil }, None) => true,
+        _ => false,
+    };
+    // Rails' `hidden_field_for_checkbox`: none for a falsy unchecked value or `include_hidden: false`, and it takes
+    // the box's `disabled` and `form` beside its name.
+    let hidden_flag = opt_value(opts, "include_hidden");
+    let include_hidden = !hidden_flag.as_ref().is_some_and(|v| is_lit(v, Some(false)) || is_lit(v, None))
+        && !unchecked_value.is_some_and(|v| is_lit(v, None) || is_lit(v, Some(false)));
+    // `options.delete("include_hidden") { true }` read at render when it is no literal.
+    let hidden_when = hidden_flag.filter(|v| !matches!(&*v.node, ExprNode::Lit { .. }));
+    let carried: Vec<(Expr, Expr)> = opts
+        .iter()
+        .filter(|(k, _)| matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { value } }
+            if matches!(value.as_str(), "disabled" | "form")))
+        .cloned()
+        .collect();
+    let mut hidden_parts = vec![InterpPart::Text { value: format!("<input name=\"{model_name}[{field_str}]\"") }];
+    append_attr_parts(&mut hidden_parts, &carried);
+    let unchecked = unchecked_value.map(check_box_value).unwrap_or_else(|| lit_str("0".to_string()));
+    append_attr_parts(&mut hidden_parts, &[(lit_sym(Symbol::from("type")), lit_str("hidden".to_string())), (lit_sym(Symbol::from("value")), unchecked)]);
+    // The unchecked-value companion carries no `autocomplete` attribute unless the app's defaults add it.
     let autocomplete = if ctx.hidden_autocomplete { " autocomplete=\"off\"" } else { "" };
-    let hidden = lit_str(format!("<input name=\"{model_name}[{field_str}]\" type=\"hidden\" value=\"0\"{autocomplete} />"));
+    hidden_parts.push(InterpPart::Text { value: format!("{autocomplete} />") });
+    let hidden = string_interp(hidden_parts);
+    let checked_str = checked_value.and_then(|v| match &*v.node {
+        ExprNode::Lit { value: Literal::Str { value } } => Some(value.clone()),
+        ExprNode::Lit { value: Literal::Int { value } } => Some(value.to_string()),
+        _ => None,
+    });
+    let given_checked = opt_value(opts, "checked");
+    // `checked:` and `include_hidden:` are behavior, not attributes: Rails deletes both from the options.
+    let opts: Vec<(Expr, Expr)> = opts
+        .iter()
+        .filter(|(k, _)| !matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { value } }
+            if matches!(value.as_str(), "checked" | "include_hidden")))
+        .cloned()
+        .collect();
+    let value = checked_value.map(check_box_value).unwrap_or_else(|| lit_str("1".to_string()));
     // Not after the caller's: `CheckBox#render` assigns `type` and `value` over theirs, where they stood.
-    let opts = &assign_opt(&assign_opt(opts, "type", lit_str("checkbox".to_string())), "value", lit_str("1".to_string()));
+    let opts = &assign_opt(&assign_opt(&opts, "type", lit_str("checkbox".to_string())), "value", value);
     let mut parts = vec![InterpPart::Text { value: "<input".to_string() }];
     append_attr_parts(&mut parts, opts);
     // Checked state, typed instead of the runtime `checked_box_attr`
@@ -267,7 +310,31 @@ fn emit_check_box(
         .bool_readers
         .get(binding.metadata_class(ctx).unwrap_or(""))
         .is_some_and(|s| s.contains(field_str));
-    let checked_expr = if is_bool_reader {
+    // Rails' `input_checked?`: a `checked:` option decides, `true` or `"checked"`, whatever the record holds.
+    let checked_expr = if let Some(given) = given_checked {
+        // Read once into a local: the option may be a query, and Rails evaluates it once.
+        let local = Symbol::from(format!("rh_checked_{field_str}"));
+        let read = || Expr::new(Span::synthetic(), ExprNode::Var { id: VarId(0), name: local.clone() });
+        let eq = |rhs: Expr| send(Some(read()), "==", vec![rhs], None, false);
+        let bind = Expr::new(Span::synthetic(), ExprNode::Assign {
+            target: crate::expr::LValue::Var { id: VarId(0), name: local.clone() },
+            value: given,
+        });
+        let test = Expr::new(
+            Span::synthetic(),
+            ExprNode::If {
+                cond: Expr::new(Span::synthetic(), ExprNode::BoolOp {
+                    op: crate::expr::BoolOpKind::Or,
+                    surface: crate::expr::BoolOpSurface::Symbol,
+                    left: eq(Expr::new(Span::synthetic(), ExprNode::Lit { value: Literal::Bool { value: true } })),
+                    right: eq(lit_str("checked".to_string())),
+                }),
+                then_branch: checked,
+                else_branch: lit_str(String::new()),
+            },
+        );
+        Expr::new(Span::synthetic(), ExprNode::Seq { exprs: vec![bind, test] })
+    } else if is_bool_reader {
         let record_ref = Expr::new(
             Span::synthetic(),
             ExprNode::Var { id: VarId(0), name: binding.record_var.clone() },
@@ -292,15 +359,22 @@ fn emit_check_box(
                 false,
             )
         };
-        let cond = Expr::new(
-            Span::synthetic(),
-            ExprNode::BoolOp {
-                op: crate::expr::BoolOpKind::Or,
-                surface: crate::expr::BoolOpSurface::Symbol,
-                left: eq("1"),
-                right: eq("true"),
-            },
-        );
+        let cond = match (checked_str.as_deref(), checked_value) {
+            (Some(custom), _) if custom != "1" => eq(custom),
+            // A checked value known only at render is compared as it renders, not as the default "1".
+            (None, Some(given)) if !matches!(&*given.node, ExprNode::Hash { .. }) => {
+                send(Some(to_s(value_read.clone())), "==", vec![to_s(given.clone())], None, false)
+            }
+            _ => Expr::new(
+                Span::synthetic(),
+                ExprNode::BoolOp {
+                    op: crate::expr::BoolOpKind::Or,
+                    surface: crate::expr::BoolOpSurface::Symbol,
+                    left: eq("1"),
+                    right: eq("true"),
+                },
+            ),
+        };
         Expr::new(
             Span::synthetic(),
             ExprNode::If {
@@ -312,7 +386,60 @@ fn emit_check_box(
     };
     parts.push(InterpPart::Expr { expr: checked_expr });
     parts.push(InterpPart::Text { value: format!("{} />", name_id_attrs_for(binding, field_str, opts)) });
-    vec![accumulator_append_call(hidden, ctx), accumulator_append_call(string_interp(parts), ctx)]
+    let input = accumulator_append_call(string_interp(parts), ctx);
+    if !include_hidden {
+        return vec![input];
+    }
+    let hidden = match hidden_when {
+        Some(flag) => Expr::new(Span::synthetic(), ExprNode::If {
+            cond: flag,
+            then_branch: hidden,
+            else_branch: lit_str(String::new()),
+        }),
+        None => hidden,
+    };
+    vec![accumulator_append_call(hidden, ctx), input]
+}
+
+/// A check box value as Rails' `tag_option` writes it. A Hash literal is written as `safe_join` writes one, its pairs
+/// flattened one level and joined by spaces (`aria {describedby: "hint"}`), the nested Hash as Ruby 3.4+ inspects it.
+fn check_box_value(v: &Expr) -> Expr {
+    if let ExprNode::Hash { entries, .. } = &*v.node
+        && let Some(text) = hash_tag_value(entries)
+    {
+        return lit_str(text);
+    }
+    v.clone()
+}
+
+fn hash_tag_value(entries: &[(Expr, Expr)]) -> Option<String> {
+    fn inspect(e: &Expr) -> Option<String> {
+        match &*e.node {
+            ExprNode::Lit { value: Literal::Str { value } } => Some(format!("{value:?}")),
+            ExprNode::Lit { value: Literal::Int { value } } => Some(value.to_string()),
+            ExprNode::Hash { entries, .. } => {
+                let pairs: Option<Vec<String>> = entries
+                    .iter()
+                    .map(|(k, v)| match &*k.node {
+                        ExprNode::Lit { value: Literal::Sym { value } } => Some(format!("{}: {}", value.as_str(), inspect(v)?)),
+                        _ => None,
+                    })
+                    .collect();
+                Some(format!("{{{}}}", pairs?.join(", ")))
+            }
+            _ => None,
+        }
+    }
+    let mut words = Vec::new();
+    for (k, v) in entries {
+        let ExprNode::Lit { value: Literal::Sym { value } } = &*k.node else { return None };
+        words.push(value.as_str().to_string());
+        words.push(match &*v.node {
+            ExprNode::Lit { value: Literal::Str { value } } => value.clone(),
+            _ => inspect(v)?,
+        });
+    }
+    Some(words.join(" "))
 }
 
 /// `<input type="radio" value="V"[ checked] name="user[f]" id="user_f_v">`
@@ -416,6 +543,7 @@ fn emit_select(
             if value.as_str() == "include_blank")
             && matches!(&*v.node, ExprNode::Lit { value: Literal::Bool { value: true } })
     });
+    let required_blank = placeholder_required(opts);
     // `multiple: true` is select BEHAVIOR too: Rails renders
     // ` multiple="multiple"` (not multiple="true") and marks EVERY
     // option whose value the selected ARRAY includes.
@@ -428,35 +556,145 @@ fn emit_select(
         .iter()
         .filter(|(k, _)| {
             !matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { value } }
-                if value.as_str() == "include_blank" || value.as_str() == "multiple")
+                if matches!(value.as_str(), "include_blank" | "multiple" | "include_hidden"))
         })
         .cloned()
         .collect();
+    let mut name_id = name_id_attrs_for(binding, field_str, opts);
+    // Rails' `Tags::Select` names a `multiple` select `field[]` and writes a hidden empty value of that name ahead of it,
+    // so a submit with nothing chosen still sends the field (`include_hidden: false` drops it).
+    let opt = |key: &str| {
+        opts.iter()
+            .find(|(k, _)| matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { value } } if value.as_str() == key))
+            .map(|(_, v)| v.clone())
+    };
+    let mut multiple_hidden: Option<Expr> = None;
+    if multiple {
+        // An explicit `name:` is used as written, `[]` and all; only the generated one gains the suffix.
+        let name = match (opt("name"), name_id.find(" name=\"")) {
+            (Some(given), _) => Some(given),
+            (None, Some(start)) => {
+                let end = name_id[start + 7..].find('"').map(|i| start + 7 + i).unwrap_or(name_id.len());
+                let name = format!("{}[]", &name_id[start + 7..end]);
+                name_id = format!("{} name=\"{name}\"{}", &name_id[..start], &name_id[end + 1..]);
+                Some(lit_str(name))
+            }
+            (None, None) => None,
+        };
+        let include_hidden = opt("include_hidden");
+        let dropped = include_hidden
+            .as_ref()
+            .is_some_and(|v| matches!(&*v.node, ExprNode::Lit { value: Literal::Bool { value: false } | Literal::Nil }));
+        if let (Some(name), false) = (name, dropped) {
+            // Rails' `tag("input", disabled: html_options["disabled"], name:, type: "hidden", value: "", autocomplete: "off")`.
+            let sym = |s: &str| lit_sym(Symbol::from(s));
+            let mut hidden_opts: Vec<(Expr, Expr)> = opt("disabled").map(|d| (sym("disabled"), d)).into_iter().collect();
+            hidden_opts.push((sym("name"), name));
+            hidden_opts.push((sym("type"), lit_str("hidden".to_string())));
+            hidden_opts.push((sym("value"), lit_str(String::new())));
+            if ctx.hidden_autocomplete {
+                hidden_opts.push((sym("autocomplete"), lit_str("off".to_string())));
+            }
+            let mut hidden = vec![InterpPart::Text { value: "<input".to_string() }];
+            append_attr_parts(&mut hidden, &hidden_opts);
+            hidden.push(InterpPart::Text { value: " />".to_string() });
+            let hidden = Expr::new(Span::synthetic(), ExprNode::StringInterp { parts: hidden });
+            multiple_hidden = Some(match include_hidden {
+                Some(flag) if !matches!(&*flag.node, ExprNode::Lit { .. }) => Expr::new(
+                    Span::synthetic(),
+                    ExprNode::If { cond: flag, then_branch: hidden, else_branch: lit_str(String::new()) },
+                ),
+                _ => hidden,
+            });
+        }
+    }
     let mut parts: Vec<InterpPart> = Vec::new();
-    parts.push(InterpPart::Text {
-        value: format!("<select{}", name_id_attrs_for(binding, field_str, opts)),
-    });
+    if let Some(hidden) = multiple_hidden {
+        parts.push(InterpPart::Expr { expr: hidden });
+    }
+    parts.push(InterpPart::Text { value: format!("<select{name_id}") });
     if multiple {
         parts.push(InterpPart::Text { value: " multiple=\"multiple\"".to_string() });
     }
     append_attr_parts(&mut parts, &attr_opts);
     parts.push(InterpPart::Text { value: ">".to_string() });
+    let blank = match (include_blank, required_blank) {
+        (true, _) | (false, Placeholder::Always) => blank_option_prefix(true),
+        // `required: flag`: Rails adds the blank on the renders where the flag holds.
+        (false, Placeholder::When(flag)) => vec![InterpPart::Expr {
+            expr: Expr::new(Span::synthetic(), ExprNode::If {
+                cond: flag,
+                then_branch: lit_str("<option value=\"\" label=\" \"></option>".to_string()),
+                else_branch: lit_str(String::new()),
+            }),
+        }],
+        (false, Placeholder::Never) => Vec::new(),
+    };
     let (setup, options_expr) =
-        match emit_select_options(choices, value_read.clone(), include_blank, multiple, field_str, ctx) {
+        match emit_select_options(choices, value_read.clone(), &blank, multiple, field_str, ctx) {
             Some(pair) => pair,
             // Unclassified choices shape — keep the runtime seam (the
             // CRuby overlay's select_options_for). Honest residue: the
             // strict trees will refuse it, naming the site.
-            None => (
-                Vec::new(),
-                view_helpers_call("select_options_for", vec![choices.clone(), value_read]),
-            ),
+            None => {
+                let mut options = blank.clone();
+                options.push(InterpPart::Expr {
+                    expr: view_helpers_call("select_options_for", vec![choices.clone(), value_read]),
+                });
+                (Vec::new(), string_interp(options))
+            }
         };
     parts.push(InterpPart::Expr { expr: options_expr });
     parts.push(InterpPart::Text { value: "</select>".to_string() });
     let mut out = setup;
     out.push(accumulator_append_call(string_interp(parts), ctx));
     out
+}
+
+/// Rails' `placeholder_required?`: a `required: true` select that is not `multiple`, shows one row and names no
+/// `prompt:` or `include_blank:` gets the blank option, so the browser's required check has an empty choice to refuse.
+enum Placeholder {
+    Never,
+    Always,
+    When(Expr),
+}
+
+fn placeholder_required(opts: &[(Expr, Expr)]) -> Placeholder {
+    let value_of = |name: &str| {
+        opts.iter().find_map(|(k, v)| match &*k.node {
+            ExprNode::Lit { value: Literal::Sym { value } } if value.as_str() == name => Some(v),
+            _ => None,
+        })
+    };
+    let truthy = |v: &Expr| match &*v.node {
+        ExprNode::Lit { value: Literal::Bool { value } } => Some(*value),
+        ExprNode::Lit { value: Literal::Nil } => Some(false),
+        ExprNode::Lit { value: Literal::Str { .. } | Literal::Int { .. } | Literal::Sym { .. } } => Some(true),
+        _ => None,
+    };
+    // The other options decide at compile time only when literal: a non-literal one leaves the select as written.
+    let inactive = |name: &str| value_of(name).is_none_or(|v| truthy(v) == Some(false));
+    // `html_options.fetch("size", 1).to_i == 1`.
+    let one_row = value_of("size").is_none_or(|v| match &*v.node {
+        ExprNode::Lit { value: Literal::Int { value } } => *value == 1,
+        ExprNode::Lit { value: Literal::Str { value } } => {
+            value.trim_start().chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<u64>() == Ok(1)
+        }
+        _ => false,
+    });
+    // `include_blank: false` on a required select raises in Rails; it stays without the blank here.
+    let others = inactive("multiple")
+        && one_row
+        && inactive("prompt")
+        && value_of("include_blank").is_none_or(|v| matches!(&*v.node, ExprNode::Lit { value: Literal::Nil }));
+    match value_of("required") {
+        Some(v) if others => match truthy(v) {
+            Some(true) => Placeholder::Always,
+            Some(false) => Placeholder::Never,
+            None => Placeholder::When(v.clone()),
+        },
+        _ => Placeholder::Never,
+    }
 }
 
 /// Compile-time select-option rendering — replaces the runtime
@@ -491,7 +729,7 @@ fn emit_select(
 fn emit_select_options(
     choices: &Expr,
     field_current: Expr,
-    include_blank: bool,
+    blank: &[InterpPart],
     multiple: bool,
     field_str: &str,
     ctx: &ViewCtx,
@@ -515,7 +753,7 @@ fn emit_select_options(
                 &v,
                 &t,
                 args.get(3).cloned(),
-                include_blank,
+                blank,
                 multiple,
                 field_str,
                 ctx,
@@ -526,7 +764,7 @@ fn emit_select_options(
         _ => (choices.clone(), Some(field_current)),
     };
 
-    let blank = blank_option_prefix(include_blank);
+    let blank = blank.to_vec();
     match &*container.node {
         // Fully literal array — static options.
         ExprNode::Array { elements, .. }
@@ -658,6 +896,9 @@ fn push_dynamic_option(
         // `"data-title" => raw(html)`) — splice unescaped.
         if let Some(inner) = raw_call_arg(v) {
             parts.push(InterpPart::Expr { expr: to_s(inner.clone()) });
+        } else if is_escape_call(v) {
+            // `ERB::Util.html_escape(html)` / `h(html)` answers a safe buffer, which Rails' `tag_option` writes as is.
+            parts.push(InterpPart::Expr { expr: to_s(v.clone()) });
         } else {
             parts.push(InterpPart::Expr {
                 expr: view_helpers_call("html_escape", vec![lit_str_coerce(v.clone())]),
@@ -668,6 +909,21 @@ fn push_dynamic_option(
     parts.push(InterpPart::Text { value: ">".to_string() });
     parts.push(InterpPart::Expr { expr: view_helpers_call("html_escape", vec![text]) });
     parts.push(InterpPart::Text { value: "</option>".to_string() });
+}
+
+fn is_escape_call(e: &Expr) -> bool {
+    match &*e.node {
+        ExprNode::Send { recv: None, method, args, block: None, .. } => {
+            matches!(method.as_str(), "h" | "html_escape") && args.len() == 1
+        }
+        ExprNode::Send { recv: Some(r), method, args, block: None, .. } => {
+            matches!(method.as_str(), "h" | "html_escape")
+                && args.len() == 1
+                && matches!(&*r.node, ExprNode::Const { path }
+                    if matches!(path.iter().map(|s| s.as_str()).collect::<Vec<_>>().as_slice(), ["ERB", "Util"] | ["ActionView", "ViewHelpers"]))
+        }
+        _ => false,
+    }
 }
 
 /// ` selected="selected"` when `sel.to_s == value.to_s` — or, for a
@@ -701,7 +957,7 @@ fn collection_options(
     value_method: &str,
     text_method: &str,
     selected: Option<Expr>,
-    include_blank: bool,
+    blank: &[InterpPart],
     multiple: bool,
     field_str: &str,
     ctx: &ViewCtx,
@@ -718,7 +974,7 @@ fn collection_options(
         el,
         string_interp(option),
         field_str,
-        blank_option_prefix(include_blank),
+        blank.to_vec(),
         ctx,
     );
     Some((setup, var))
@@ -760,7 +1016,23 @@ fn scalar_select_loop(
     let el = Symbol::from("_choice");
     let el_ref = Expr::new(Span::synthetic(), ExprNode::Var { id: VarId(0), name: el.clone() });
     let mut option = Vec::new();
-    push_dynamic_option(&mut option, to_s(el_ref.clone()), to_s(el_ref), &[], selected, multiple);
+    // Rails' `option_text_and_value` takes an element's first and last as text and value; a pair typed as such (a
+    // Hash's `to_a`, lobsters' `User::AVATAR_SOURCES.to_a`) is split here, as the runtime can't ask it `first`.
+    let pairs = matches!(container.ty.as_ref(), Some(crate::ty::Ty::Array { elem })
+        if matches!(&**elem, crate::ty::Ty::Tuple { elems } if elems.len() == 2));
+    let (text, value) = if pairs {
+        let at = |i: i64| Expr::new(Span::synthetic(), ExprNode::Send {
+            recv: Some(el_ref.clone()),
+            method: Symbol::from("[]"),
+            args: vec![Expr::new(Span::synthetic(), ExprNode::Lit { value: Literal::Int { value: i } })],
+            block: None,
+            parenthesized: false,
+        });
+        (to_s(at(0)), to_s(at(1)))
+    } else {
+        (to_s(el_ref.clone()), to_s(el_ref))
+    };
+    push_dynamic_option(&mut option, text, value, &[], selected, multiple);
     each_loop(container, el, string_interp(option), field_str, blank, ctx)
 }
 
@@ -906,6 +1178,7 @@ fn each_loop_with_body(
         ExprNode::Lambda { extra_params: Vec::new(), rest_param: None,
             params: vec![el],
             block_param: None,
+            block_locals: Vec::new(),
             body: loop_body,
             block_style: crate::expr::BlockStyle::Do,
         },
@@ -1498,6 +1771,7 @@ fn emit_nested_collection_fields(
             rest_param: None,
             params: vec![record_var],
             block_param: None,
+            block_locals: Vec::new(),
             body: super::seq(loop_body),
             block_style: crate::expr::BlockStyle::Do,
         },

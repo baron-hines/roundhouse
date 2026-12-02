@@ -2640,6 +2640,7 @@ mod tests {
         let lambda = Expr::new(crate::span::Span::synthetic(), ExprNode::Lambda { extra_params: Vec::new(), rest_param: None,
             params: params.iter().map(|p| Symbol::from(*p)).collect(),
             block_param: None,
+            block_locals: Vec::new(),
             body,
             block_style: Default::default(),
         });

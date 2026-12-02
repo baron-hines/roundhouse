@@ -1157,6 +1157,7 @@ fn each_array_block_shape() {
         ExprNode::Lambda { extra_params: Vec::new(), rest_param: None,
             params: vec![Symbol::from("x")],
             block_param: None,
+            block_locals: Vec::new(),
             body: Expr::new(
                 Span::synthetic(),
                 ExprNode::Var { id: VarId(0), name: Symbol::from("x") },
@@ -1247,6 +1248,7 @@ fn each_hash_block_shape() {
         ExprNode::Lambda { extra_params: Vec::new(), rest_param: None,
             params: vec![Symbol::from("k"), Symbol::from("v")],
             block_param: None,
+            block_locals: Vec::new(),
             body: Expr::new(
                 Span::synthetic(),
                 ExprNode::Var { id: VarId(0), name: Symbol::from("v") },
@@ -1334,6 +1336,7 @@ fn map_array_block_shape() {
         ExprNode::Lambda { extra_params: Vec::new(), rest_param: None,
             params: vec![Symbol::from("x")],
             block_param: None,
+            block_locals: Vec::new(),
             body: Expr::new(
                 Span::synthetic(),
                 ExprNode::Var { id: VarId(0), name: Symbol::from("x") },

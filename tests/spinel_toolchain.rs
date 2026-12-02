@@ -106,6 +106,10 @@ mod importmap_nonce;
 mod command_argument_parens_app;
 #[path = "spinel_toolchain/command_argument_parens.rs"]
 mod command_argument_parens;
+#[path = "support/helper_returned_tags_app.rs"]
+mod helper_returned_tags_app;
+#[path = "spinel_toolchain/helper_returned_tags.rs"]
+mod helper_returned_tags;
 #[path = "support/extension_gem_package_app.rs"]
 mod extension_gem_package_app;
 #[path = "spinel_toolchain/extension_gem_package.rs"]
@@ -158,6 +162,10 @@ fn ordinary_class_body_calls_run_natively() {
         .run_spinel_with_rbs(class_body_calls_contract::ASSERTIONS)
         .assert_passes();
 }
+#[path = "support/select_pairs_required_app.rs"]
+mod select_pairs_required_app;
+#[path = "spinel_toolchain/select_pairs_required.rs"]
+mod select_pairs_required;
 #[path = "support/dry_initializer.rs"]
 mod dry_initializer;
 #[path = "support/data_factory.rs"]
@@ -212,6 +220,10 @@ mod cable_broadcast_json;
 mod encrypted_session_cookie_contract;
 #[path = "spinel_toolchain/encrypted_session_cookie.rs"]
 mod encrypted_session_cookie;
+#[path = "support/each_with_index.rs"]
+mod each_with_index_contract;
+#[path = "spinel_toolchain/each_with_index.rs"]
+mod each_with_index;
 #[path = "support/index_with.rs"]
 mod index_with_contract;
 #[path = "spinel_toolchain/index_with.rs"]

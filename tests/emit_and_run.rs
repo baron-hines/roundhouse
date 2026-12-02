@@ -492,6 +492,14 @@ mod cable_broadcast_json;
 mod encrypted_session_cookie_contract;
 #[path = "emit_and_run/encrypted_session_cookie.rs"]
 mod encrypted_session_cookie;
+#[path = "support/select_pairs_required_app.rs"]
+mod select_pairs_required_app;
+#[path = "emit_and_run/select_pairs_required.rs"]
+mod select_pairs_required;
+#[path = "support/each_with_index.rs"]
+mod each_with_index_contract;
+#[path = "emit_and_run/each_with_index.rs"]
+mod each_with_index;
 #[path = "support/index_with.rs"]
 mod index_with_contract;
 #[path = "emit_and_run/index_with.rs"]
@@ -21575,6 +21583,10 @@ mod concern_with_options;
 #[path = "emit_and_run/content_tag_block.rs"]
 mod content_tag_block;
 
+#[path = "support/helper_returned_tags_app.rs"]
+mod helper_returned_tags_app;
+#[path = "emit_and_run/helper_returned_tags.rs"]
+mod helper_returned_tags;
 #[path = "support/html_safe_method_owner.rs"]
 mod html_safe_method_owner;
 

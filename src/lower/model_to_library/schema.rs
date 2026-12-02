@@ -6083,7 +6083,7 @@ fn synth_update_hash(
         let case = Expr::new(Span::synthetic(), ExprNode::Case { scrutinee: key_ref, arms: typed_store_arms });
         let block = Expr::new(
             Span::synthetic(),
-            ExprNode::Lambda { params: vec![key], rest_param: None, extra_params: Vec::new(), block_param: None, body: case, block_style: Default::default() },
+            ExprNode::Lambda { params: vec![key], rest_param: None, extra_params: Vec::new(), block_param: None, block_locals: Vec::new(), body: case, block_style: Default::default() },
         );
         stmts.push(Expr::new(
             Span::synthetic(),
