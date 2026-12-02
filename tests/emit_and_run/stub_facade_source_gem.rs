@@ -56,7 +56,7 @@ fn spinel_int_overflow_reaches_every_compile_the_makefile_runs() {
         overlay().write("roundhouse.yml", "spinel:\n  int_overflow: promote\n").emit(BuildTarget::Spinel);
     assert!(errors.is_empty(), "{errors:#?}");
     let makefile = std::fs::read_to_string(emitted.join("Makefile")).expect("Makefile");
-    assert!(makefile.contains("build -- --int-overflow=promote\n"), "{makefile}");
+    assert!(makefile.contains("build -- --int-overflow=promote $(SPINEL_BUILD_FLAGS)\n"), "{makefile}");
     assert!(makefile.contains("$(SPINEL_TEST_FLAGS) --int-overflow=promote $< -o $@"), "{makefile}");
 
     let tree: std::collections::HashMap<std::path::PathBuf, Vec<u8>> = [

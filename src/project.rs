@@ -2624,10 +2624,10 @@ fn report_array_columns(app: &App, target: BuildTarget) {
 /// verifies the token (`runtime/ruby/action_controller/authenticity_token.rb`).
 /// Elsewhere the check passes every request, so the gap is named once.
 /// `store :col, coder: JSON` reads its Hash by a Symbol as well, through the ruby overlay's
-/// HashWithIndifferentAccess; the other runtimes have none, so a Symbol key would read nothing.
+/// HashWithIndifferentAccess or Spinel's `runtime/json_store.rb`; the other runtimes have none.
 fn report_json_store(app: &App, target: BuildTarget) {
     // Not Blog's: it writes the app's own Rails source, whose store is Rails'.
-    if matches!(target, BuildTarget::Ruby | BuildTarget::Jruby | BuildTarget::Blog) {
+    if matches!(target, BuildTarget::Ruby | BuildTarget::Jruby | BuildTarget::Spinel | BuildTarget::Blog) {
         return;
     }
     for model in &app.models {
@@ -4863,6 +4863,21 @@ fn baked_propshaft_name(app: &App, rel: &str) -> Option<String> {
     })
 }
 
+fn propshaft_compiled(app: &App, rel: &str) -> Option<String> {
+    let (_, bytes) = app.binary_assets.iter().find(|(path, _)| path.strip_prefix("static/assets/") == Some(rel))?;
+    String::from_utf8(bytes.clone()).ok()
+}
+
+fn propshaft_logical_name(app: &App, rel: &str) -> Option<String> {
+    if !app.binary_assets.iter().any(|(path, _)| path.strip_prefix("static/assets/") == Some(rel)) {
+        return None;
+    }
+    let dot = rel.rfind('.').filter(|&dot| !rel[dot..].contains('/'))?;
+    let (stem, ext) = rel.split_at(dot);
+    let (name, digest) = stem.rsplit_once('-')?;
+    (digest.len() == 8 && digest.bytes().all(|b| b.is_ascii_hexdigit())).then(|| format!("{name}{ext}"))
+}
+
 fn ensure_static_assets(
     mut files: Vec<(String, String)>,
     target: BuildTarget,
@@ -4905,6 +4920,20 @@ fn ensure_static_assets(
         // hashed at ingest, or the archive serves CSS that does not match
         // its fingerprint.
         place_baked_stylesheet(&mut files, app, &rel, &content);
+    }
+    // Not the baked logical file: Propshaft's compile rewrote its RAILS_ASSET_URL calls into the fingerprinted bytes.
+    for pin in app.importmap.iter().flat_map(|m| &m.pins) {
+        let Some(rel) = pin.path.strip_prefix("/assets/") else { continue };
+        let path = format!("static/assets/{rel}");
+        if files.iter().any(|(p, _)| p == &path) {
+            continue;
+        }
+        if propshaft_logical_name(app, rel).is_none() {
+            continue;
+        }
+        if let Some(content) = propshaft_compiled(app, rel) {
+            files.push((path, content));
+        }
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
     files
@@ -6238,6 +6267,8 @@ fn ruby_family_runtime_files(
         inject_cruby_date_calendar_boot_requires(&mut files)?;
     }
     inject_array_column_require(&mut files, app)?;
+    // The overlay's json_column carries the store codec over ActiveSupport's own indifferent Hash.
+    files.retain(|(p, _)| p != "runtime/json_store.rb");
     // Re-apply after the gem_facades rewrite above: the CRuby/JRuby
     // content replaces the spinel-tree file that `apply_pay_demand`
     // already annotated in `spinel_files`.
@@ -11895,6 +11926,21 @@ fn spinel_files(app: &App, fixture: &Path, param_binds: bool) -> Result<(Vec<(St
     files.retain(|(p, _)| p != "runtime/array_column_pg.rb");
     inject_array_column_require(&mut files, app)?;
 
+    // `store :col, coder: JSON`'s indifferent Hash and codec, only for an app that declares one.
+    if app.models.iter().any(|m| !crate::lower::serialize::json_store_columns(m).is_empty()) {
+        let rbs = crate::runtime_files::read_to_string("runtime/spinel/json_store.rbs")
+            .map_err(|e| format!("read runtime/spinel/json_store.rbs: {e}"))?;
+        files.push(("sig/runtime/json_store.rbs".to_string(), rbs));
+        let anchor = "require_relative \"runtime/json_column\"\n";
+        let boot = files.iter_mut().find(|(p, _)| p == "boot.rb").ok_or("boot.rb missing for the json_store require")?;
+        let at = boot.1.find(anchor).ok_or("boot.rb missing the json_column require (json_store anchor)")?;
+        boot.1.insert_str(at + anchor.len(), "require_relative \"runtime/json_store\"\n");
+    }
+    files.retain(|(p, _)| p != "runtime/json_store.rbs");
+    if !files.iter().any(|(p, text)| p == "boot.rb" && text.contains("require_relative \"runtime/json_store\"")) {
+        files.retain(|(p, _)| p != "runtime/json_store.rb");
+    }
+
     // ActiveJob payload codecs. Same reason as the JSON-column sidecar:
     // the readers take parsed JSON, which only the sidecar can type.
     {
@@ -13875,7 +13921,7 @@ const RAILS_JS: &str = "app/assets/javascripts";
 ///     tree that cannot build its assets at all because one pin is
 ///     unresolvable); naming it keeps the gap readable to whoever unpacks
 ///     the archive, which a silent drop would not.
-fn apply_makefile_asset_list(files: &mut [(String, String)], app: &App) {
+fn apply_makefile_asset_list(files: &mut Vec<(String, String)>, app: &App) {
     const BLOG_LIST: &str = "ASSET_JS := $(ASSETS)/turbo.min.js \\\n\
                              \x20           $(ASSETS)/stimulus.min.js \\\n\
                              \x20           $(ASSETS)/stimulus-loading.js \\\n\
@@ -13907,9 +13953,27 @@ fn apply_makefile_asset_list(files: &mut [(String, String)], app: &App) {
     let mut targets: Vec<String> = Vec::new();
     let mut gems: Vec<(String, String, String)> = Vec::new();
     let mut unsourced: Vec<String> = Vec::new();
+    let mut digested: Vec<(String, String)> = Vec::new();
+    let mut compiled_js: Vec<(String, String)> = Vec::new();
     for rel in &rels {
         if has(&format!("app/javascript/{rel}")) || has(&format!("vendor/javascript/{rel}")) {
             targets.push(rel.clone());
+        } else if let Some(source) = propshaft_logical_name(app, rel)
+            .into_iter()
+            .flat_map(|logical| [format!("app/javascript/{logical}"), format!("vendor/javascript/{logical}")])
+            .find(|source| has(source))
+        {
+            targets.push(rel.clone());
+            let source_text = files.iter().find(|(p, _)| p == &source).map(|(_, c)| c.as_str());
+            match propshaft_compiled(app, rel) {
+                // Not the logical source: Propshaft's compile rewrote its RAILS_ASSET_URL calls.
+                Some(compiled) if source_text != Some(compiled.as_str()) => {
+                    let built = format!("app/assets/builds/{rel}");
+                    compiled_js.push((built.clone(), compiled));
+                    digested.push((rel.clone(), built));
+                }
+                _ => digested.push((rel.clone(), source)),
+            }
         } else if let Some((_, gem, gem_dir)) = GEM_JS_BUNDLES.iter().find(|(file, _, _)| file == rel) {
             targets.push(rel.clone());
             gems.push((rel.clone(), (*gem).to_string(), (*gem_dir).to_string()));
@@ -13941,15 +14005,16 @@ fn apply_makefile_asset_list(files: &mut [(String, String)], app: &App) {
         list.push_str(&joined);
     }
 
-    let mut rules = gems
+    let mut rules = digested
         .iter()
-        .map(|(file, gem, gem_dir)| {
+        .map(|(file, source)| format!("$(ASSETS)/{file}: {source}\n\t@mkdir -p $(dir $@)\n\tcp $< $@"))
+        .chain(gems.iter().map(|(file, gem, gem_dir)| {
             format!(
                 "$(ASSETS)/{file}:\n\
                  \t@mkdir -p $(dir $@)\n\
                  \tcp \"$$(bundle exec ruby -e 'puts Gem::Specification.find_by_name(%q({gem})).gem_dir')/{gem_dir}/{file}\" $@"
             )
-        })
+        }))
         .collect::<Vec<_>>()
         .join("\n\n");
 
@@ -13984,6 +14049,7 @@ fn apply_makefile_asset_list(files: &mut [(String, String)], app: &App) {
     }
 
     apply_makefile_asset_blocks(files, BLOG_LIST, &list, &rules);
+    files.extend(compiled_js);
 
     // The rules above shell out to `bundle exec ruby -e ...find_by_name`,
     // which answers only for a gem IN THE BUNDLE. The scaffold's
@@ -15148,7 +15214,10 @@ fn apply_spinel_int_overflow(files: &mut [(String, String)], app: &App) {
     let flag = format!("--int-overflow={mode}");
     let Some((_, makefile)) = files.iter_mut().find(|(p, _)| p == "Makefile") else { return };
     for (from, to) in [
-        ("\t$(SPIN) build\n".to_string(), format!("\t$(SPIN) build -- {flag}\n")),
+        (
+            "\t$(SPIN) build -- $(SPINEL_BUILD_FLAGS)\n".to_string(),
+            format!("\t$(SPIN) build -- {flag} $(SPINEL_BUILD_FLAGS)\n"),
+        ),
         ("\t$(SPINEL) main.rb $(RBS_FLAG) -o $@".to_string(), format!("\t$(SPINEL) main.rb $(RBS_FLAG) {flag} -o $@")),
         ("$(SPINEL_TEST_FLAGS) $< -o $@".to_string(), format!("$(SPINEL_TEST_FLAGS) {flag} $< -o $@")),
     ] {
@@ -15787,11 +15856,11 @@ fn spin_shape(files: Vec<(String, String)>) -> Result<Vec<(String, String)>, Str
         let dep_patches: [(&str, &str); 3] = [
             (
                 "SPINEL ?= spinel",
-                "SPINEL ?= spinel\nSPIN   ?= spin\n\n# Package deps for the per-test compiles, from spin itself.\n# `--strict-require` is stripped: the app binary wants an\n# unresolvable require to be fatal, a test tree requires\n# gems with no spinel surface (vips, mocha, webmock) and\n# must still compile far enough to report its type errors.\nSPIN_TEST_FLAGS = $(shell $(SPIN) flags 2>/dev/null | sed -e 's/--strict-require //' -e 's/--require-gate //')",
+                "SPINEL ?= spinel\nSPIN   ?= spin\n\n# `make build SPINEL_INCREMENTAL=1` reuses the C units of the last build that did not\n# change. Not by default: no inlining across units, so the binary is slower.\nSPINEL_BUILD_FLAGS ?= $(if $(SPINEL_INCREMENTAL),--incremental)\n\n# Package deps for the per-test compiles, from spin itself.\n# `--strict-require` is stripped: the app binary wants an\n# unresolvable require to be fatal, a test tree requires\n# gems with no spinel surface (vips, mocha, webmock) and\n# must still compile far enough to report its type errors.\nSPIN_TEST_FLAGS = $(shell $(SPIN) flags 2>/dev/null | sed -e 's/--strict-require //' -e 's/--require-gate //')",
             ),
             (
                 "\t$(SPINEL) main.rb $(RBS_FLAG) -o $@",
-                "\t$(SPIN) build\n\tcp build/bin/blog $@",
+                "\t$(SPIN) build -- $(SPINEL_BUILD_FLAGS)\n\tcp build/bin/blog $@",
             ),
             (
                 "\t$(SPINEL) $(RBS_FLAG) $(SPINEL_TEST_FLAGS) $< -o $@",
@@ -15812,7 +15881,14 @@ fn spin_shape(files: Vec<(String, String)>) -> Result<Vec<(String, String)>, Str
             // not in $(RUBY_SRC) (main.rb, runtime, app, config), and it
             // holds the call that starts the server: an edit of it alone
             // left `make build` with nothing to do.
-            makefile.1 = makefile.1.replacen("$(BUILD)/blog: $(RUBY_SRC)", "$(BUILD)/blog: bin/blog.rb $(RUBY_SRC)", 1);
+            // The flags of the last build are one too, rewritten only when they differ: a plain
+            // `make build` after `SPINEL_INCREMENTAL=1` otherwise kept the unit-built binary.
+            // Through the environment: a quoted literal broke on a flag with an apostrophe.
+            makefile.1 = makefile.1.replacen(
+                "$(BUILD)/blog: $(RUBY_SRC)",
+                "$(BUILD)/spinel-build-flags: export SPINEL_BUILD_FLAGS_NOW = $(SPINEL_BUILD_FLAGS)\n$(BUILD)/spinel-build-flags: FORCE\n\t@mkdir -p $(BUILD)\n\t@printf '%s\\n' \"$$SPINEL_BUILD_FLAGS_NOW\" | cmp -s - $@ || printf '%s\\n' \"$$SPINEL_BUILD_FLAGS_NOW\" > $@\n.PHONY: FORCE\nFORCE:\n\n$(BUILD)/blog: bin/blog.rb $(BUILD)/spinel-build-flags $(RUBY_SRC)",
+                1,
+            );
         } else if needs_bcrypt || needs_vips || needs_rqrcode || needs_nokogiri || needs_webauthn || needs_commonmarker || needs_redis || !extension_packages.is_empty() {
             return Err(
                 "spin_shape: Makefile dep-patch anchors not found (scaffold \
@@ -17460,6 +17536,40 @@ mod tests {
         assert!(mk.contains("NOT BUILT — `nowhere.js`"), "unsourceable pin went unnamed:\n{mk}");
     }
 
+    /// A pin Propshaft fingerprinted is built from its logical source, as the stylesheets are.
+    #[test]
+    fn a_digested_pin_is_built_from_its_logical_source() {
+        let makefile = crate::runtime_files::read_to_string("runtime/spinel/scaffold/Makefile").unwrap();
+        let gemfile = crate::runtime_files::read_to_string("runtime/spinel/scaffold/Gemfile").unwrap();
+        let mut app = App::new();
+        app.importmap = Some(crate::app::Importmap {
+            pins: ["/assets/application-bfcdf840.js", "/assets/controllers/index-ee64e1f1.js", "/assets/stray-0123abcd.js"]
+                .iter()
+                .map(|p| crate::app::ImportmapPin { name: p.to_string(), path: p.to_string() })
+                .collect(),
+        });
+        // application's compiled bytes differ from its source (a rewritten RAILS_ASSET_URL); index's do not.
+        app.binary_assets = vec![
+            ("static/assets/application-bfcdf840.js".to_string(), b"import \"/assets/logo-1234abcd.svg\"".to_vec()),
+            ("static/assets/controllers/index-ee64e1f1.js".to_string(), Vec::new()),
+        ];
+        let mut files = vec![
+            ("Makefile".to_string(), makefile),
+            ("Gemfile".to_string(), gemfile),
+            ("app/javascript/application.js".to_string(), String::new()),
+            ("app/javascript/controllers/index.js".to_string(), String::new()),
+            ("app/javascript/stray.js".to_string(), String::new()),
+        ];
+        apply_makefile_asset_list(&mut files, &app);
+        let mk = &files.iter().find(|(p, _)| p == "Makefile").unwrap().1.clone();
+        assert!(mk.contains("$(ASSETS)/application-bfcdf840.js: app/assets/builds/application-bfcdf840.js\n"), "{mk}");
+        let built = files.iter().find(|(p, _)| p == "app/assets/builds/application-bfcdf840.js").map(|(_, c)| c.as_str());
+        assert_eq!(built, Some("import \"/assets/logo-1234abcd.svg\""));
+        assert!(mk.contains("$(ASSETS)/controllers/index-ee64e1f1.js: app/javascript/controllers/index.js\n"), "{mk}");
+        // Not an asset ingest compiled: a name that only looks fingerprinted stays unbuilt.
+        assert!(mk.contains("NOT BUILT — `stray-0123abcd.js`"), "{mk}");
+    }
+
     /// An app with no Tailwind gets neither the build rule nor the npm
     /// install behind it — `make assets` there needs no Node at all.
     /// campfire writes twenty-six plain stylesheets and used to build a
@@ -18353,10 +18463,14 @@ mod tests {
 
         let mk = get("Makefile");
         assert!(mk.contains("SPIN   ?= spin"), "{mk}");
-        assert!(mk.contains("\t$(SPIN) build\n\tcp build/bin/blog $@"), "{mk}");
+        assert!(mk.contains("\t$(SPIN) build -- $(SPINEL_BUILD_FLAGS)\n\tcp build/bin/blog $@"), "{mk}");
+        // A development rebuild opts in to spinel's unit cache; the default build stays whole.
+        assert!(mk.contains("SPINEL_BUILD_FLAGS ?= $(if $(SPINEL_INCREMENTAL),--incremental)\n"), "{mk}");
         assert!(!mk.contains("$(SPINEL) main.rb"), "{mk}");
         // The root `spin build` compiles is a prerequisite of the binary.
-        assert!(mk.contains("$(BUILD)/blog: bin/blog.rb $(RUBY_SRC) $(RBS_SRC)\n"), "{mk}");
+        assert!(mk.contains("$(BUILD)/blog: bin/blog.rb $(BUILD)/spinel-build-flags $(RUBY_SRC) $(RBS_SRC)\n"), "{mk}");
+        assert!(mk.contains("$(BUILD)/spinel-build-flags: FORCE\n"), "{mk}");
+        assert!(mk.contains(".PHONY: FORCE\nFORCE:\n"), "{mk}");
     }
 
     /// An app that names RQRCode (a QR code rendered as SVG) gets the
@@ -18457,7 +18571,7 @@ mod tests {
         let lock = get(&with, "spin.lock");
         assert!(lock.contains("[lock.webauthn]") && lock.contains(&format!("ref = \"{WEBAUTHN_PACKAGE_SHA}\"")), "{lock}");
         let mk = get(&with, "Makefile");
-        assert!(mk.contains("\t$(SPIN) build\n\tcp build/bin/blog $@"), "{mk}");
+        assert!(mk.contains("\t$(SPIN) build -- $(SPINEL_BUILD_FLAGS)\n\tcp build/bin/blog $@"), "{mk}");
 
         for model in [
             "class Credential\nend\n",

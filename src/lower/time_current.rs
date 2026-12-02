@@ -150,11 +150,9 @@ fn rewrite_node_inner(expr: &mut Expr, formats: &TimeFormats) {
     // Shape-directed on the zero-arg name; `httpdate` is
     // Time-specific vocabulary.
     //
-    // `t.rfc822` / `t.rfc2822` the same way. On Rails' app times (a
-    // TimeWithZone) it is `to_fs(:rfc822)` —
-    // `"%a, %d %b %Y %H:%M:%S %z"` in the app's zone, which is UTC for
-    // the corpus (the premise `Time.current` above rests on), so
-    // `+0000`. lobsters stamps every RSS item's `pubDate` this way.
+    // `t.rfc822` / `t.rfc2822` the same way, without the `getutc`: on Rails' app times (a TimeWithZone) it is
+    // `to_fs(:rfc822)`, `"%a, %d %b %Y %H:%M:%S %z"` in the app's zone, and the runtime presents a record's time in
+    // that zone already. lobsters (Central Time) stamps every RSS item's `pubDate` this way.
     let format = match &*expr.node {
         ExprNode::Send { recv: Some(_), method, args, block: None, .. } if args.is_empty() => {
             match method.as_str() {
@@ -168,7 +166,11 @@ fn rewrite_node_inner(expr: &mut Expr, formats: &TimeFormats) {
     if let Some(format) = format {
         let span = expr.span;
         let node = std::mem::replace(&mut *expr.node, ExprNode::Seq { exprs: vec![] });
-        let ExprNode::Send { recv: Some(t), .. } = node else { unreachable!() };
+        let ExprNode::Send { recv: Some(t), method, .. } = node else { unreachable!() };
+        if method.as_str() != "httpdate" {
+            *expr.node = strftime_call(t, format, span);
+            return;
+        }
         // Built after analysis, so typed here: `getutc` answers a Time
         // for any time the receiver is, and stays gradual on an untyped
         // receiver (`1.hour.from_now`). Untyped, it read to the

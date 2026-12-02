@@ -2819,6 +2819,7 @@ end
     );
     let mut walked: Vec<super::view_paths::WalkedRoot> = Vec::new();
     let mut ingested: HashMap<PathBuf, crate::dialect::View> = HashMap::default();
+    let mut lone_segments = Vec::new();
     for root in view_lookup.roots() {
         let views_dir = dir.join(root);
         if !vfs.is_dir(&views_dir) {
@@ -2833,7 +2834,8 @@ end
             continue;
         }
         let mut files = Vec::new();
-        let erb_files = read_erb_files(vfs, &views_dir)?;
+        let (erb_files, lone) = read_view_templates(vfs, &views_dir)?;
+        lone_segments.extend(lone);
         for (erb_path, engine) in erb_files {
             files.push(erb_path.clone());
             if ingested.contains_key(&erb_path) {
@@ -3384,6 +3386,16 @@ end
     // on a large app the catalog is hundreds of megabytes.
     app.i18n = std::sync::Arc::new(catalog);
     crate::i18n::stamp_models(&mut app);
+    // Now that the locales are known: `show.de.html.erb` is `show`'s text in `de`.
+    // Unset, `available_locales` is every locale I18n's load path names:
+    // the gems' files and Rails' own `en` besides the app's.
+    let implicit = configured.is_none().then(|| {
+        let mut locales = crate::i18n::Catalog::file_locales(&gem_files);
+        locales.push("en".to_string());
+        locales
+    });
+    skip_non_locale_segments(&mut app, &lone_segments, implicit.as_deref())?;
+    super::locale_templates::merge(&mut app, implicit.as_deref());
 
     // `sig/**/*.rbs` — user-authored RBS sidecars for app code the
     // Rails conventions can't fully type on their own. Recursively
@@ -6334,6 +6346,11 @@ impl Ancestry<'_> {
     }
 }
 
+/// `alias_method …`, which the controller splice carries only from a hook that ran on the controller (#2349).
+fn is_alias_method(call: &crate::expr::Expr) -> bool {
+    matches!(&*call.node, crate::expr::ExprNode::Send { recv: None, method, .. } if method.as_str() == "alias_method")
+}
+
 fn splice_concerns_into_controllers(app: &mut App, resolver: &crate::analyze::ConstResolver) {
     use crate::dialect::{Action, ControllerBodyItem, MethodReceiver, RenderTarget};
     use crate::ty::{Row, Ty};
@@ -6352,7 +6369,9 @@ fn splice_concerns_into_controllers(app: &mut App, resolver: &crate::analyze::Co
     let mut module_includes: HashMap<crate::ident::ClassId, Vec<crate::ident::ClassId>> =
         HashMap::default();
     // An `included do … delegate … end` runs in the includer: its forwarders are the controller's (`controller_delegates`).
-    let module_delegates: HashMap<crate::ident::ClassId, Vec<crate::expr::Expr>> = app
+    // So does its `alias_method :to, :from` of two literal symbols (#2349): lowering copies the controller's `from`.
+    // One block's calls keep their source order.
+    let mut module_delegates: HashMap<crate::ident::ClassId, Vec<crate::expr::Expr>> = app
         .concern_model_items
         .iter()
         .map(|(module, items)| {
@@ -6371,6 +6390,11 @@ fn splice_concerns_into_controllers(app: &mut App, resolver: &crate::analyze::Co
         })
         .filter(|(_, calls)| !calls.is_empty())
         .collect();
+    for (module, aliases) in &app.concern_hook_aliases {
+        let calls = module_delegates.entry(module.clone()).or_default();
+        calls.extend(aliases.iter().cloned());
+        calls.sort_by_key(|call| (call.span.file.0, call.span.start));
+    }
     // A module opened more than once (a source gem's, reopened by the
     // app in `lib/` or an initializer) has every opening's methods, read
     // in load order: Bundler loads the gem before the app's code runs, so
@@ -6707,14 +6731,86 @@ fn splice_concerns_into_controllers(app: &mut App, resolver: &crate::analyze::Co
             }
             wrapped.extend(carried.get(module).into_iter().flatten().copied());
         }
+        // A hook's `alias_method :to, :from` copies `from` as Ruby finds it when the hook runs on the controller, and
+        // lowering copies the controller's final `from`. They differ where anything after the `include` that ran
+        // the hook defines `from`: a def of the controller's own, or a module a later `include` (or a `prepend`, or
+        // an argument of the same `include`, which Ruby includes first) brings. The alias is left out there, as
+        // before (#2349). So it is where something besides the alias defines `to`: the controller after the
+        // `include` (a def, or its own `alias`, `delegate`, reader or writer), or another hook's or this hook's other
+        // statements, whose order lowering doesn't keep. A hook statement is read only where its form is known
+        // (`hook_statement_definers`); any other may define `to`.
+        // A hook that ran on a module the controller includes (`wrapped`) aliases there: none is carried.
+        let first_include = included_statements.first().map(|(at, _)| *at);
+        let defines = |module: &crate::ident::ClassId, name: &Symbol| {
+            [&module_methods, &hook_methods].iter().any(|methods| methods.get(module).is_some_and(|defs| defs.iter().any(|m| m.name == *name)))
+        };
+        let call_defines = |call: &crate::expr::Expr, name: &Symbol| {
+            let crate::expr::ExprNode::Send { method, args, .. } = &*call.node else { return false };
+            let sym = |arg: &crate::expr::Expr| match &*arg.node {
+                crate::expr::ExprNode::Lit { value: crate::expr::Literal::Sym { value } } => Some(value.clone()),
+                _ => None,
+            };
+            match method.as_str() {
+                // (a `prefix:` names other methods: taken as naming any)
+                "delegate" => args.iter().any(|arg| {
+                    sym(arg).as_ref() == Some(name)
+                        || matches!(&*arg.node, crate::expr::ExprNode::Hash { entries, .. }
+                            if entries.iter().any(|(key, _)| sym(key).is_some_and(|k| k.as_str() == "prefix")))
+                }),
+                "alias_method" | "define_method" => args.first().and_then(sym).as_ref() == Some(name),
+                // (a reader defines `x`, a writer `x=`, an accessor both)
+                "attr_reader" | "attr_writer" | "attr_accessor" => args.iter().filter_map(sym).any(|attr| {
+                    let reader = method.as_str() != "attr_writer" && attr == *name;
+                    let writer = method.as_str() != "attr_reader" && name.as_str().strip_suffix('=') == Some(attr.as_str());
+                    reader || writer
+                }),
+                _ => false,
+            }
+        };
+        let alias_runs_here = |module: &crate::ident::ClassId, call: &crate::expr::Expr| {
+            let crate::expr::ExprNode::Send { method, args, .. } = &*call.node else { return true };
+            if method.as_str() != "alias_method" {
+                return true;
+            }
+            let name = |at: usize| match args.get(at).map(|arg| &*arg.node) {
+                Some(crate::expr::ExprNode::Lit { value: crate::expr::Literal::Sym { value } }) => Some(value.clone()),
+                _ => None,
+            };
+            let (Some(to), Some(from)) = (name(0), name(1)) else { return false };
+            let Some(at) = filter_order.iter().find(|(_, m)| m == module).map(|(at, _)| *at).or(first_include) else { return false };
+            // (a def, or a call that defines one: the keyword `alias` is ingested as `alias_method`)
+            if controller.body[at..].iter().any(|item| match item {
+                ControllerBodyItem::Action { action, .. } => action.name == from || action.name == to,
+                ControllerBodyItem::Unknown { expr, .. } => call_defines(expr, &from) || call_defines(expr, &to),
+                _ => false,
+            }) {
+                return false;
+            }
+            let own_chain = ancestry.of_statements(&[vec![module.clone()]], &inherited);
+            let later = statements.iter().filter(|(stmt_at, _)| *stmt_at > at || is_prepend(&controller.body[*stmt_at]));
+            let same = statements.iter().filter(|(stmt_at, group)| *stmt_at == at && group.contains(module));
+            if later.chain(same).any(|(_, group)| {
+                ancestry.of_statements(&[group.clone()], &inherited).iter().any(|m| !own_chain.contains(m) && defines(m, &from))
+            }) {
+                return false;
+            }
+            // (a hook statement this can't read may define `to`: the alias is left out, as on main)
+            !hooks.iter().any(|other| {
+                hook_methods.get(other).is_some_and(|defs| defs.iter().any(|m| m.name == to))
+                    || module_delegates.get(other).into_iter().flatten().any(|other_call| !std::ptr::eq(other_call, call) && call_defines(other_call, &to))
+                    || app.concern_hook_definers.get(other).into_iter().flatten().any(|(name, at)| {
+                        (at.file, at.start) != (call.span.file, call.span.start) && name.as_ref().is_none_or(|name| *name == to)
+                    })
+            })
+        };
         for module in wrapped {
-            for call in module_delegates.get(module).into_iter().flatten() {
+            for call in module_delegates.get(module).into_iter().flatten().filter(|call| !is_alias_method(call)) {
                 methods.push(ControllerBodyItem::Unknown { expr: call.clone(), leading_comments: Vec::new(), leading_blank_line: false });
             }
         }
         // Then the hooks that ran here, in the order they ran.
         for module in &hooks {
-            for call in module_delegates.get(module).into_iter().flatten() {
+            for call in module_delegates.get(module).into_iter().flatten().filter(|call| alias_runs_here(module, call)) {
                 methods.push(ControllerBodyItem::Unknown { expr: call.clone(), leading_comments: Vec::new(), leading_blank_line: false });
             }
         }
@@ -9978,7 +10074,7 @@ fn block_filter_from_macro_stmt(stmt: &crate::expr::Expr) -> Option<crate::expr:
     if !super::controller::is_lambda_filter_macro(method.as_str()) {
         return None;
     }
-    let ExprNode::Lambda { params, rest_param, block_param, extra_params, body, block_style } = &*blk.node
+    let ExprNode::Lambda { params, rest_param, block_param, extra_params, block_locals, body, block_style } = &*blk.node
     else {
         return None;
     };
@@ -10081,6 +10177,7 @@ fn block_filter_from_macro_stmt(stmt: &crate::expr::Expr) -> Option<crate::expr:
                     rest_param: None,
                     block_param: None,
                     extra_params: Vec::new(),
+                    block_locals: block_locals.clone(),
                     body,
                     block_style: block_style.clone(),
                 },
@@ -11088,20 +11185,63 @@ pub(super) fn read_erb_files<V: Vfs + ?Sized>(
     vfs: &V,
     dir: &Path,
 ) -> IngestResult<Vec<(PathBuf, ViewEngine)>> {
+    Ok(read_view_templates(vfs, dir)?.0)
+}
+
+/// [`read_erb_files`], and the templates among them taken for a lone
+/// segment that may be a locale, which [`skip_non_locale_segments`]
+/// decides once the app's locales are read.
+pub(super) fn read_view_templates<V: Vfs + ?Sized>(
+    vfs: &V,
+    dir: &Path,
+) -> IngestResult<(Vec<(PathBuf, ViewEngine)>, Vec<LoneSegment>)> {
     let mut out = Vec::new();
-    walk_erb(vfs, dir, &mut out)?;
+    let mut lone = Vec::new();
+    walk_erb(vfs, dir, &mut out, &mut lone)?;
     out.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(out)
+    lone.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok((out, lone))
+}
+
+/// A template whose one segment before its handler is no format the
+/// walker takes but may be a locale (`show.zh-Hans.erb`).
+pub(super) struct LoneSegment {
+    path: PathBuf,
+    handler: String,
+    segment: String,
+}
+
+/// The [`LoneSegment`] templates, once the app's locales are read: one
+/// whose segment no available locale names and is not shaped like one
+/// (`show.foo.erb`, or `show.zh-Hans.erb` without `zh-Hans`) is skipped
+/// as the walker skips a format it does not take, and leaves no view.
+/// `implicit`, with `available_locales` unset, is the locales the gems'
+/// files make available besides the app's.
+pub(super) fn skip_non_locale_segments(app: &mut App, lone: &[LoneSegment], implicit: Option<&[String]>) -> IngestResult<()> {
+    let mut available = app.i18n.locales();
+    available.extend(implicit.unwrap_or_default().iter().cloned());
+    let mut skipped: HashSet<String> = HashSet::default();
+    for t in lone.iter().filter(|t| !super::locale_templates::names_locale(&t.segment, &available)) {
+        record_skipped_view(&t.path, &format!("{} (non-html format)", t.handler))?;
+        skipped.insert(t.path.display().to_string());
+    }
+    if !skipped.is_empty() {
+        let skipped_file = |file| super::sources::path_of(file).is_some_and(|p| skipped.contains(&p));
+        app.views.retain(|v| !skipped_file(v.body.span.file));
+        super::prism::retain(|d| !skipped_file(d.span.file));
+    }
+    Ok(())
 }
 
 fn walk_erb<V: Vfs + ?Sized>(
     vfs: &V,
     dir: &Path,
     out: &mut Vec<(PathBuf, ViewEngine)>,
+    lone: &mut Vec<LoneSegment>,
 ) -> IngestResult<()> {
     for path in vfs.read_dir(dir)? {
         if vfs.is_dir(&path) {
-            walk_erb(vfs, &path, out)?;
+            walk_erb(vfs, &path, out, lone)?;
             continue;
         }
         let ext = path.extension().and_then(|e| e.to_str());
@@ -11180,6 +11320,13 @@ fn walk_erb<V: Vfs + ?Sized>(
                     // not a different engine concern.
                     || matches!(format, Some("rss" | "atom" | "xml" | "xls"))
                 {
+                    out.push((path, engine));
+                } else if let Some(segment) = format.filter(|f| super::locale_templates::lone_segment(f)) {
+                    // `show.de.erb`, `show.zh-Hans.erb`: a lone segment
+                    // that may be a locale, which `locale_templates` reads
+                    // as Rails does once the app's locales are read
+                    // (`skip_non_locale_segments`).
+                    lone.push(LoneSegment { path: path.clone(), handler: e.to_string(), segment: segment.to_string() });
                     out.push((path, engine));
                 } else {
                     record_skipped_view(&path, &format!("{e} (non-html format)"))?;
@@ -11585,7 +11732,7 @@ pub(super) fn append_concern_items(
     keep: impl Fn(&crate::ident::ClassId) -> bool,
 ) -> Vec<(crate::ident::ClassId, Vec<super::library_class::ConcernEnumDecl>)> {
     use super::library_class::ConcernModelScan;
-    let ConcernModelScan { items, enums, guarded, class_attrs, prepended } = scan;
+    let ConcernModelScan { items, enums, guarded, class_attrs, prepended, hook_aliases, hook_definers } = scan;
     // A guarded item's `at` counts the unconditional items before it in
     // its own file; offset it by what earlier files already hold.
     for (id, items) in guarded.into_iter().filter(|(id, _)| keep(id)) {
@@ -11599,6 +11746,12 @@ pub(super) fn append_concern_items(
     }
     for (id, items) in prepended.into_iter().filter(|(id, _)| keep(id)) {
         app.concern_prepended_items.entry(id).or_default().extend(items);
+    }
+    for (id, calls) in hook_aliases.into_iter().filter(|(id, _)| keep(id)) {
+        app.concern_hook_aliases.entry(id).or_default().extend(calls);
+    }
+    for (id, definers) in hook_definers.into_iter().filter(|(id, _)| keep(id)) {
+        app.concern_hook_definers.entry(id).or_default().extend(definers);
     }
     // A reopened module's second `cattr_accessor` seed for a name the
     // first already holds is the same declaration; the first stands.

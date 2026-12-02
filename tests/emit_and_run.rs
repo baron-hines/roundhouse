@@ -411,6 +411,10 @@ mod erb_template_contract;
 mod bare_permit_contract;
 #[path = "support/data_paths.rs"]
 mod data_paths_contract;
+#[path = "support/rfc822_zone_app.rs"]
+mod rfc822_zone_app;
+#[path = "emit_and_run/rfc822_zone.rs"]
+mod rfc822_zone;
 #[path = "support/eager_load_filter.rs"]
 mod eager_load_filter_contract;
 #[path = "emit_and_run/data_paths.rs"]
@@ -488,6 +492,14 @@ mod cable_broadcast_json;
 mod encrypted_session_cookie_contract;
 #[path = "emit_and_run/encrypted_session_cookie.rs"]
 mod encrypted_session_cookie;
+#[path = "support/select_pairs_required_app.rs"]
+mod select_pairs_required_app;
+#[path = "emit_and_run/select_pairs_required.rs"]
+mod select_pairs_required;
+#[path = "support/each_with_index.rs"]
+mod each_with_index_contract;
+#[path = "emit_and_run/each_with_index.rs"]
+mod each_with_index;
 #[path = "support/index_with.rs"]
 mod index_with_contract;
 #[path = "emit_and_run/index_with.rs"]
@@ -21217,6 +21229,10 @@ mod nil_operand;
 mod descendant_ivar;
 #[path = "emit_and_run/spin_test_missing_file.rs"]
 mod spin_test_missing_file;
+#[path = "support/importmap_nonce_app.rs"]
+mod importmap_nonce_app;
+#[path = "emit_and_run/importmap_nonce.rs"]
+mod importmap_nonce;
 #[path = "emit_and_run/initializer_top_level_def.rs"]
 mod initializer_top_level_def;
 #[path = "emit_and_run/initializer_nested_class.rs"]
@@ -21563,6 +21579,10 @@ mod concern_with_options;
 #[path = "emit_and_run/content_tag_block.rs"]
 mod content_tag_block;
 
+#[path = "support/helper_returned_tags_app.rs"]
+mod helper_returned_tags_app;
+#[path = "emit_and_run/helper_returned_tags.rs"]
+mod helper_returned_tags;
 #[path = "support/html_safe_method_owner.rs"]
 mod html_safe_method_owner;
 
