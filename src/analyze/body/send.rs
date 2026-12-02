@@ -1480,6 +1480,11 @@ impl<'a> BodyTyper<'a> {
         false
     }
 
+    /// Whether the receiver's class writes `method` itself (a source `def`), whose return need not be the value assigned.
+    pub(super) fn defines_writer_body(&self, recv: Option<&Ty>, method: &Symbol) -> bool {
+        matches!(recv, Some(Ty::Class { id, .. }) if self.declares_instance_method(id, method))
+    }
+
     fn defines_instance_method(&self, of: &ClassId, method: &Symbol) -> bool {
         let mut current = Some(of.clone());
         for _ in 0..32 {

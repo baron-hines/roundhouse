@@ -23678,3 +23678,7 @@ raise "root_path: #{RouteHelpers.root_path.inspect}" unless RouteHelpers.root_pa
         )
         .assert_passes();
 }
+#[path = "support/setter_assignment_value_app.rs"]
+mod setter_assignment_value_app;
+#[path = "emit_and_run/setter_assignment_value.rs"]
+mod setter_assignment_value;

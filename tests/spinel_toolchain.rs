@@ -1092,3 +1092,7 @@ mod template_iteration;
 mod new_record_nil_id_app;
 #[path = "spinel_toolchain/new_record_nil_id.rs"]
 mod new_record_nil_id;
+#[path = "support/setter_assignment_value_app.rs"]
+mod setter_assignment_value_app;
+#[path = "spinel_toolchain/setter_assignment_value.rs"]
+mod setter_assignment_value;
