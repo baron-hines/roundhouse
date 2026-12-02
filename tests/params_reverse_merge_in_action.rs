@@ -159,3 +159,33 @@ fn a_defaults_local_the_fold_would_change_stays_a_local() {
         assert!(controller.contains("defaults = { price: 7 }"), "{body}\n{controller}");
     }
 }
+
+/// A default that reads a variable keeps the value it had where the
+/// source builds the Hash, though an earlier argument of the call
+/// holding the merge changes the variable (#2445 review): the default is
+/// read into a fresh local before that argument runs.
+#[test]
+fn a_folded_default_is_evaluated_where_the_source_builds_it() {
+    let controller = emitted_create(
+        "    price = 7\n    defaults = { price: price, role: :owner }\n    attrs = Array(price = 8).push(params.require(:widget).permit(:name, :price).reverse_merge(defaults))\n    render json: { n: attrs.size }\n",
+    );
+    let hoist = controller.find("__defaults_price = price").unwrap_or_else(|| panic!("{controller}"));
+    let later = controller.find("price = 8").unwrap_or_else(|| panic!("{controller}"));
+    assert!(hoist < later, "{controller}");
+}
+
+/// A computed default is evaluated once, before the merge, whether or
+/// not the request provides its key: it goes into a fresh local at the
+/// Hash's place, and the folded Hash reads that local. A literal stays
+/// in place.
+#[test]
+fn a_computed_default_is_hoisted_before_the_merge() {
+    let controller = emitted_create(
+        "    defaults = { price: Widget.count + 7, role: :owner }\n    attrs = params.require(:widget).permit(:name, :price).reverse_merge(defaults)\n    render json: attrs\n",
+    );
+    let hoist = controller.find("__defaults_price = ").unwrap_or_else(|| panic!("{controller}"));
+    let merge = controller.find("from_raw").unwrap_or_else(|| panic!("{controller}"));
+    assert!(hoist < merge, "{controller}");
+    assert!(controller.contains("_p.price = __defaults_price"), "{controller}");
+    assert!(!controller.contains("__defaults_role"), "{controller}");
+}

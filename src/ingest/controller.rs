@@ -2163,17 +2163,55 @@ fn fold_reverse_merge_defaults_local(mut body: Expr) -> Expr {
         };
         let reads: usize = exprs.iter().map(|e| local_reads(e, &name)).sum();
         if reads == 1 && !assigns_local(&exprs[i + 1], &name) && has_reverse_merge_of(&exprs[i + 1], &name) {
-            let ExprNode::Assign { value, .. } = *exprs.remove(i).node else { unreachable!() };
+            let assign = exprs.remove(i);
+            let span = assign.span;
+            let ExprNode::Assign { value, .. } = *assign.node else { unreachable!() };
             let mut hash = value;
-            if let ExprNode::Hash { kwargs, .. } = &mut *hash.node {
+            // Each value that could run code or read a variable is
+            // evaluated where the source evaluates it, once, into a
+            // fresh local the folded Hash reads: the merge may sit after
+            // other arguments that change what it would compute, and the
+            // lowering assigns a default only for a key the request left
+            // out.
+            let mut hoisted = Vec::new();
+            if let ExprNode::Hash { entries, kwargs } = &mut *hash.node {
                 *kwargs = false;
+                for (key, value) in entries.iter_mut() {
+                    if is_inert_literal(value) {
+                        continue;
+                    }
+                    let ExprNode::Lit { value: Literal::Sym { value: key } } = &*key.node else { unreachable!() };
+                    let temp = Symbol::from(format!("__{}_{}", name.as_str(), key.as_str()));
+                    let read = Expr::new(value.span, ExprNode::Var { id: crate::ident::VarId(0), name: temp.clone() });
+                    let computed = std::mem::replace(value, read);
+                    hoisted.push(Expr::new(
+                        span,
+                        ExprNode::Assign { target: LValue::Var { id: crate::ident::VarId(0), name: temp }, value: computed },
+                    ));
+                }
             }
+            let n = hoisted.len();
+            for (k, h) in hoisted.into_iter().enumerate() {
+                exprs.insert(i + k, h);
+            }
+            i += n;
             replace_reverse_merge_receiver(&mut exprs[i], &name, &mut Some(hash));
             continue;
         }
         i += 1;
     }
     body
+}
+
+/// A value with nothing to evaluate: a literal, or an Array or Hash of
+/// them. Moving it changes nothing.
+fn is_inert_literal(e: &Expr) -> bool {
+    match &*e.node {
+        ExprNode::Lit { .. } => true,
+        ExprNode::Array { elements, .. } => elements.iter().all(is_inert_literal),
+        ExprNode::Hash { entries, .. } => entries.iter().all(|(k, v)| is_inert_literal(k) && is_inert_literal(v)),
+        _ => false,
+    }
 }
 
 /// How often `e` reads the local `name`: a `Var` of it, a compound write
