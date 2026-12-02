@@ -128,7 +128,7 @@ fn emitted_ruby_boot_loads_the_fast_header_predicates() {
   file, = ActionController.method(name).source_location
   raise "portable fallback loaded for #{name}: #{file}" unless file.end_with?("/runtime/header_validation_cruby.rb")
 end
-[ActionController::HeaderStore.instance_method(:index_of), ActionDispatch::ContentSecurityPolicy.instance_method(:build)].each do |m|
+[ActionController::HeaderStore.instance_method(:index_of), ActionDispatch::ContentSecurityPolicy.instance_method(:join_sources)].each do |m|
   file, = m.source_location
   raise "shared #{m.name} loaded: #{file}" unless file.end_with?("/runtime/response_headers_cruby.rb")
 end

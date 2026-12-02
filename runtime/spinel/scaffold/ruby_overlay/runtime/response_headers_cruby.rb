@@ -42,21 +42,7 @@ end
 
 module ActionDispatch
   module ContentSecurityPolicyBuffer
-    def build
-      names = @names
-      n = names.length
-      return "" if n == 0
-      out = +""
-      i = 0
-      while i < n
-        out << "; " if i > 0
-        name = names[i].to_s
-        out << (name.is_a?(String) ? name : +"" + name) << " " << join_sources(@values[i])
-        i += 1
-      end
-      out
-    end
-
+    # Not `build` too: the shared `build_in` resolves a request's dynamic sources and nonce around this join.
     def join_sources(list)
       return super unless list.is_a?(Array)
       n = list.length
