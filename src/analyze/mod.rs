@@ -12588,7 +12588,8 @@ pub(crate) fn typed_store_default_is_nil(args: &[Expr]) -> bool {
     !args.iter().any(|a| {
         let ExprNode::Hash { entries, .. } = &*a.node else { return false };
         entries.iter().any(|(k, v)| {
-            matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { value } } if value.as_str() == "default")
+            (matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { value } } if value.as_str() == "default")
+                || matches!(&*k.node, ExprNode::Lit { value: Literal::Str { value } } if value == "default"))
                 && !matches!(&*v.node, ExprNode::Lit { value: Literal::Nil })
         })
     })
@@ -12651,8 +12652,10 @@ mod typed_store_tests {
 
         // string → getter + setter + presence predicate (typedstore
         // generates `name?` for every column, like a schema column).
-        assert_eq!(methods.get(&Symbol::from("twitter_username")), Some(&Ty::Str));
-        assert_eq!(methods.get(&Symbol::from("twitter_username=")), Some(&Ty::Str));
+        // No default: the reader answers nil until written.
+        let nilable_str = Ty::Union { variants: vec![Ty::Str, Ty::Nil].into() };
+        assert_eq!(methods.get(&Symbol::from("twitter_username")), Some(&nilable_str));
+        assert_eq!(methods.get(&Symbol::from("twitter_username=")), Some(&nilable_str));
         assert_eq!(methods.get(&Symbol::from("twitter_username?")), Some(&Ty::Bool));
         // boolean → getter + setter + predicate
         assert_eq!(methods.get(&Symbol::from("email_replies")), Some(&Ty::Bool));
