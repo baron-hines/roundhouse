@@ -39,6 +39,9 @@ fn register_connection_surface(classes: &mut HashMap<ClassId, ClassInfo>) {
         "ActiveRecord::SchemaCache",
         "ActiveRecord::Column",
         "ActiveRecord::ConnectionAdapters::ConnectionHandler",
+        // `raw_connection`'s: the pg gem's `exec_params` and the sqlite3
+        // gem's `transaction` (#2168).
+        "ActiveRecord::RawConnection",
     ] {
         let id = ClassId(Symbol::from(name));
         let Some(methods) = parsed.get(&id) else { continue };

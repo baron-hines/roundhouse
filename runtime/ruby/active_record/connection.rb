@@ -367,6 +367,47 @@ module ActiveRecord
       nil
     end
 
+    # The pg gem's `exec_params(sql, params)`: SQL with `$1`, `$2`…
+    # placeholders, each param bound as text (nil binds NULL), answering
+    # the rows as Hashes of column name to text, or nil for NULL, as
+    # PG::Result yields them without a type map. Callers write it on
+    # `connection.raw_connection` to drop below the query layer
+    # (`SELECT pgp_sym_decrypt($1, $2)`). The statement skips the cache,
+    # since its SQL is the caller's, and is finalized in an `ensure`.
+    # On SQLite, `$1` is a named parameter, bound in the order the
+    # names first appear.
+    def exec_params(sql, params = [])
+      stmt = Db.prepare_uncached(sql)
+      rows = []
+      begin
+        i = 0
+        while i < params.length
+          v = params[i]
+          Db.bind_text_opt(stmt, i + 1, v.nil? ? nil : v.to_s)
+          i += 1
+        end
+        ncols = Db.column_count(stmt)
+        names = []
+        j = 0
+        while j < ncols
+          names.push(Db.column_name(stmt, j))
+          j += 1
+        end
+        while Db.step?(stmt)
+          row = {}
+          j = 0
+          while j < ncols
+            row[names[j]] = Db.column_text_opt(stmt, j)
+            j += 1
+          end
+          rows << row
+        end
+      ensure
+        Db.finalize(stmt)
+      end
+      rows
+    end
+
     def transaction(mode = :deferred)
       if Db.transaction_open?
         name = "rh_raw_#{Db._txn_depth}"

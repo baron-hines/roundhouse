@@ -740,7 +740,12 @@ fn untyped_subexpressions_baseline() {
     // `changes_to_save` / `__track_saved_changes` pass the block's `key`
     // to the forced list's `include?` (+2), vars on this RBS-less probe;
     // with connection.rbs the RBS-paired gate stays fully typed.
-    const CEILING: usize = 1528;
+    // MEASURED 1544 on `RawConnection#exec_params` (1528): the pg gem's
+    // `$n` query binds each param and reads each row through `Db`'s
+    // statement calls, whose results (the handle, the column count and
+    // names, each cell) and the untyped `params` read as untyped on this
+    // RBS-less probe (+16 in active_record/connection.rb, #2168).
+    const CEILING: usize = 1544;
     assert!(
         existing_untyped <= CEILING && like_untyped <= LIKE_CEILING,
         "{} untyped sub-expressions on spinel-blog runtime — exceeds ledger: \

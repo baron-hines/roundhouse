@@ -1433,7 +1433,11 @@ fn every_runtime_method_body_concretely_typed() {
     // MEASURED 1038 on an Integer bound value's early answer (1037):
     // `column_bound_value` answers its untyped value before the two boolean
     // tests when it is an Integer (+1 in active_record/relation.rb).
-    const CEILING: usize = 1038;
+    // MEASURED 1039 on `RawConnection#exec_params` (1038): each param it
+    // binds is an element of the caller's mixed-type `params`, which
+    // connection.rbs declares `Array[untyped]`, as the pg gem takes any
+    // value (+1 in active_record/connection.rb, #2168).
+    const CEILING: usize = 1039;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"
