@@ -141,6 +141,8 @@ fn go_fixtures_name_a_namespaced_model_by_its_go_type() {
         "r := NewAdminTag()",
         "func TagsOne() *AdminTag {",
         "r := AdminTagFind(id)",
+        // A presence-validated integer is held in its Raw slot, found by the model's full name.
+        "r.RankRaw = OptInt64(",
     ] {
         assert!(fixtures.contains(want), "{want}: {fixtures}");
     }
