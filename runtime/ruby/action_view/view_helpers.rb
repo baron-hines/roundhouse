@@ -1930,25 +1930,29 @@ module ActionView
         # later words as attributes. Rails writes a blank Symbol key that
         # way; this is stricter on purpose.
         unless v.nil? || name == ""
-          # Rails' `build_tag_values`: a `class:` Hash is the classes whose condition holds, not `class-<key>` attributes.
-          if v.is_a?(Hash) && name == "class"
-            tokens = []
-            v.each do |class_k, class_v|
-              tokens << class_k.to_s if class_v && class_k.to_s != ""
-            end
-            out = out + " class=\"#{html_escape(tokens.join(" "))}\""
-          elsif v.is_a?(Hash)
-            v.each do |inner_k, inner_v|
-              # Rails escapes the whole `data-<inner>` name, prefix
-              # included, after the dasherize.
-              inner_name = xml_name_escape(k.to_s + "-" + inner_k.to_s.tr("_", "-"))
-              unless inner_v.nil? || inner_name == ""
-                # Coerce untyped Hash values to String before
-                # html_escape; html_escape's contract is
-                # `(String) -> String` and the untyped values flowing
-                # through Hash[String, untyped] need explicit
-                # stringification.
-                out = out + " #{inner_name}=\"#{html_escape(inner_v.to_s)}\""
+          # Not `v.is_a?(Hash) && name == "class"`: the typed targets narrow `v` to a Hash only under a test of its own.
+          if v.is_a?(Hash)
+            if name == "class"
+              # Rails' `build_tag_values`: a `class:` Hash is the classes whose condition holds, not `class-<key>` attributes.
+              # Not `class_v &&`: C# has no `object && bool`; `to_s == "false"` is the boolean attribute's test below.
+              tokens = []
+              v.each do |class_k, class_v|
+                tokens.push(class_k.to_s) unless class_v.nil? || class_v.to_s == "false" || class_k.to_s == ""
+              end
+              out = out + " class=\"#{html_escape(tokens.join(" "))}\""
+            else
+              v.each do |inner_k, inner_v|
+                # Rails escapes the whole `data-<inner>` name, prefix
+                # included, after the dasherize.
+                inner_name = xml_name_escape(k.to_s + "-" + inner_k.to_s.tr("_", "-"))
+                unless inner_v.nil? || inner_name == ""
+                  # Coerce untyped Hash values to String before
+                  # html_escape; html_escape's contract is
+                  # `(String) -> String` and the untyped values flowing
+                  # through Hash[String, untyped] need explicit
+                  # stringification.
+                  out = out + " #{inner_name}=\"#{html_escape(inner_v.to_s)}\""
+                end
               end
             end
           elsif boolean_attr?(name)
