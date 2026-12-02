@@ -130,6 +130,10 @@ mod rfc822_zone;
 mod json_held_values_app;
 #[path = "spinel_toolchain/json_held_values.rs"]
 mod json_held_values;
+#[path = "support/helper_super_tag_app.rs"]
+mod helper_super_tag_app;
+#[path = "spinel_toolchain/helper_super_tag.rs"]
+mod helper_super_tag;
 #[path = "support/json_update_columns_app.rs"]
 mod json_update_columns_app;
 #[path = "spinel_toolchain/json_update_columns.rs"]

@@ -4501,6 +4501,9 @@ pub(crate) fn apply_helper_lowering(lcs: &mut [LibraryClass], app: &App) {
         crate::lower::view_to_library::view_context_helpers(app).into_iter().map(|n| Symbol::from(n.as_str())).collect();
     let no_view_context = crate::det::HashSet::default();
     let controller_names: crate::det::HashSet<&ClassId> = app.controllers.iter().map(|c| &c.name).collect();
+    let view_helper_methods = runtime_view_helper_methods();
+    // A helper whose `super` would carry a caller's block: the grounded call can't take it, so such a helper is left out.
+    let called_with_block = helpers_called_with_block(lcs, app);
     for lc in lcs.iter_mut() {
         // CONTROLLERS in the index provide `helper_method`s to views:
         // only the call-site rewrite applies to them — their methods
@@ -4673,6 +4676,10 @@ pub(crate) fn apply_helper_lowering(lcs: &mut [LibraryClass], app: &App) {
                 if defines {
                     own_methods.insert(Symbol::from(url));
                 }
+            }
+            if is_helper_module && view_helper_methods.contains(&m.name) && m.block_param.is_none() && !called_with_block.contains(&m.name) {
+                let params = m.params.clone();
+                ground_helper_super(&mut m.body, &m.name, &params);
             }
             for default in m.params.iter_mut().filter_map(|p| p.default.as_mut()) {
                 rewrite_url_helpers_absolute(default);
@@ -5642,6 +5649,66 @@ fn is_html_safe_text(e: &Expr, index: &HashMap<Symbol, ClassId>) -> bool {
         _ => return false,
     };
     ELEMENT_HELPERS.with(|h| h.borrow().contains(&(module, method.as_str().to_string())))
+}
+
+/// The class methods the runtime's `ActionView::ViewHelpers` declares, read from its RBS as the analyzer reads them.
+/// Every method name some call sends with a block, in these classes or in a template: the templates are lowered in
+/// slices of their own, after this one.
+fn helpers_called_with_block(lcs: &[LibraryClass], app: &App) -> crate::det::HashSet<Symbol> {
+    fn walk(e: &Expr, out: &mut crate::det::HashSet<Symbol>) {
+        if let ExprNode::Send { recv, method, block: Some(_), .. } = &*e.node
+            && recv.as_ref().is_none_or(|r| matches!(&*r.node, ExprNode::SelfRef))
+        {
+            out.insert(method.clone());
+        }
+        e.node.for_each_child(&mut |c| walk(c, out));
+    }
+    let mut out = crate::det::HashSet::default();
+    for lc in lcs {
+        for m in &lc.methods {
+            walk(&m.body, &mut out);
+        }
+    }
+    for view in &app.views {
+        walk(&view.body, &mut out);
+    }
+    out
+}
+
+fn runtime_view_helper_methods() -> crate::det::HashSet<Symbol> {
+    const RBS: &str = include_str!("../../../runtime/ruby/action_view/view_helpers.rbs");
+    crate::rbs::parse_app_signatures(RBS)
+        .ok()
+        .and_then(|parsed| parsed.get(&ClassId(Symbol::from("ActionView::ViewHelpers"))).map(|ms| ms.keys().cloned().collect()))
+        .unwrap_or_default()
+}
+
+/// A helper's `super` reaches the framework helper of its name (lobsters' `def tag(name = nil, options = nil, open =
+/// true, escape = true) = super`): a helper module is module functions here, which have no superclass to send it to.
+/// A bare `super` passes the method's own positionals; one with a rest or keyword parameter is left as written, and
+/// a method taking a `&block`, or one the app calls with a block, is not grounded at all (`super` would pass the
+/// block, which this call would drop).
+fn ground_helper_super(body: &mut Expr, name: &Symbol, params: &[crate::dialect::Param]) {
+    let simple = params.iter().all(|p| !p.keyword && !p.rest && !p.forwarding && !p.name.as_str().is_empty());
+    fn walk(e: &mut Expr, name: &Symbol, params: &[crate::dialect::Param], simple: bool) {
+        e.node.for_each_child_mut(&mut |c| walk(c, name, params, simple));
+        let args = match &*e.node {
+            ExprNode::Super { args: Some(args) } => args.clone(),
+            ExprNode::Super { args: None } if simple => params
+                .iter()
+                .map(|p| Expr::new(e.span, ExprNode::Var { id: crate::ident::VarId(0), name: p.name.clone() }))
+                .collect(),
+            _ => return,
+        };
+        *e.node = ExprNode::Send {
+            recv: Some(Expr::new(e.span, ExprNode::Const { path: vec![Symbol::from("ActionView"), Symbol::from("ViewHelpers")] })),
+            method: name.clone(),
+            args,
+            block: None,
+            parenthesized: true,
+        };
+    }
+    walk(body, name, params, simple);
 }
 
 /// `<Const ending in Base>.helpers` — the Rails idiom

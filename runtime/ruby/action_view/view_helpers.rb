@@ -1320,6 +1320,15 @@ module ActionView
     # content default is nil, NOT "" — `content` is untyped, which
     # lands as C# `object`, and C# rejects any non-null default on a
     # reference-typed parameter (CS1763); `to_s` maps nil → "".
+    # Rails' legacy `tag(name, options, open, escape)` (TagHelper#tag given a name): one empty element, left open when
+    # `open` is true. What an app helper's `def tag(…) = super` reaches. Not `escape: false`: attribute values are always
+    # escaped here, which only a caller passing raw markup in an attribute would notice.
+    def self.tag(name, opts = EMPTY_HTML_OPTS, open = false, escape = true)
+      n = content_tag_name(name.to_s)
+      close = open ? ">" : " />"
+      "<#{n}#{render_attrs(opts.to_h)}#{close}"
+    end
+
     def self.content_tag(name, content = nil, opts = EMPTY_HTML_OPTS)
       n = content_tag_name(name.to_s)
       "<#{n}#{render_attrs(opts.to_h)}>#{content_tag_pre(n)}#{html_escape(content.to_s)}</#{n}>"
@@ -1921,7 +1930,14 @@ module ActionView
         # later words as attributes. Rails writes a blank Symbol key that
         # way; this is stricter on purpose.
         unless v.nil? || name == ""
-          if v.is_a?(Hash)
+          # Rails' `build_tag_values`: a `class:` Hash is the classes whose condition holds, not `class-<key>` attributes.
+          if v.is_a?(Hash) && name == "class"
+            tokens = []
+            v.each do |class_k, class_v|
+              tokens << class_k.to_s if class_v && class_k.to_s != ""
+            end
+            out = out + " class=\"#{html_escape(tokens.join(" "))}\""
+          elsif v.is_a?(Hash)
             v.each do |inner_k, inner_v|
               # Rails escapes the whole `data-<inner>` name, prefix
               # included, after the dasherize.
