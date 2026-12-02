@@ -297,6 +297,7 @@ fn tiny_blog_round_trips() {
         active_job_retry_jitter: 0.0,
         ports_active_model_validator: false,
         each_validator_calls: Vec::new(),
+        setter_macro_calls: Vec::new(),
         // Derived from `sources` and `serde(skip)`, like `binary_assets`.
         const_resolver: Default::default(),
         source_index_required: false,

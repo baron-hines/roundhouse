@@ -95,8 +95,25 @@ pub fn analyze_and_lower_for(app: &mut App, target: crate::build_target::BuildTa
     for column in app.schema.tables.values_mut().flat_map(|table| &mut table.columns) {
         column.legacy_default_persistence = !target.supports_generated_column_insert_returning();
     }
+    // A setter macro's call is replayed by the targets that write a class body as code, its String frozen
+    // where its file froze it; any other keeps main's unmodelled call (`ingest::app_extension_calls`).
+    let replays = matches!(target, crate::build_target::BuildTarget::Ruby | crate::build_target::BuildTarget::Jruby | crate::build_target::BuildTarget::Spinel);
+    let setter_calls: crate::det::HashMap<crate::span::Span, bool> = std::mem::take(&mut app.setter_macro_calls).into_iter().collect();
+    if !setter_calls.is_empty() {
+        crate::lower::for_each_hook_body(app, &mut |expr| {
+            let Some(&frozen) = setter_calls.get(&expr.span) else { return };
+            let crate::expr::ExprNode::Send { args, .. } = &mut *expr.node else { return };
+            if !replays {
+                expr.decisions &= !crate::expr::REPLAYED_CLASS_BODY;
+            } else if frozen && let [arg] = args.as_mut_slice() {
+                let literal = arg.clone();
+                let freeze = crate::expr::ExprNode::Send { recv: Some(literal.clone()), method: crate::ident::Symbol::from("freeze"), args: Vec::new(), block: None, parenthesized: false };
+                *arg = crate::expr::Expr::new(literal.span, freeze);
+            }
+        });
+    }
     // Rails' `Model.new.id` is nil; a strict target keeps the `0` sentinel its Integer slot holds instead.
-    let ruby_family = matches!(target, crate::build_target::BuildTarget::Ruby | crate::build_target::BuildTarget::Jruby | crate::build_target::BuildTarget::Spinel);
+    let ruby_family = replays;
     for column in app.schema.tables.values_mut().flat_map(|table| &mut table.columns) {
         column.nil_until_saved = ruby_family && column.primary_key;
     }
