@@ -134,3 +134,28 @@ end
     assert!(controller.contains("defaults = { price: 7, role: :owner }"), "{controller}");
     assert!(controller.contains("defaults.merge("), "{controller}");
 }
+
+/// The action's emit, from an app whose `create` is `body`.
+fn emitted_create(body: &str) -> String {
+    let (emitted, _errors) = app(&format!("class WidgetsController < ApplicationController\n  def create\n{body}  end\nend\n"))
+        .emit(roundhouse::project::BuildTarget::Ruby);
+    std::fs::read_to_string(emitted.join("app/controllers/widgets_controller.rb")).unwrap()
+}
+
+/// Shapes where moving the Hash into the merge would change what Ruby
+/// answers keep the local, as main does: a `defined?` that reads it, a
+/// merge in a branch (its default would no longer be evaluated when the
+/// branch is not taken), the merge's statement assigning the local
+/// first, and a merge of a plain Hash rather than a permit chain.
+#[test]
+fn a_defaults_local_the_fold_would_change_stays_a_local() {
+    for body in [
+        "    defaults = { price: 7 }\n    attrs = params.require(:widget).permit(:name, :price).reverse_merge(defaults)\n    render json: { d: defined?(defaults) }\n",
+        "    defaults = { price: 7 }\n    attrs = params[:widget] && params.require(:widget).permit(:name, :price).reverse_merge(defaults)\n    render json: { a: attrs.nil? }\n",
+        "    defaults = { price: 7 }\n    pair = [defaults = { price: 8 }, params.require(:widget).permit(:name, :price).reverse_merge(defaults)]\n    render json: { n: pair.size }\n",
+        "    defaults = { price: 7 }\n    attrs = {}.reverse_merge(defaults)\n    render json: attrs\n",
+    ] {
+        let controller = emitted_create(body);
+        assert!(controller.contains("defaults = { price: 7 }"), "{body}\n{controller}");
+    }
+}
