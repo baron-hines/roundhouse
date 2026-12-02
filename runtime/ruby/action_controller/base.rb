@@ -267,8 +267,10 @@ module ActionController
   end
 
   # `host:port` → `host`. A bracketed IPv6 literal keeps its colons;
-  # only a run of digits after the last one is a port.
+  # only a run of digits after the last one is a port, and an empty one
+  # (`host:`) is no port, as `URI` reads it.
   def self.url_host_without_port(hostport)
+    return hostport[0, hostport.length - 1].to_s if hostport.end_with?(":")
     port = url_port_of(hostport)
     return hostport if port == ""
     hostport[0, hostport.length - port.length - 1].to_s

@@ -181,7 +181,7 @@ module ActionDispatch
 
     # Host (with port when the client sent one), as Rails reports it.
     # The shared `ActionDispatch::Request` has always carried this; the
-    # overlay twin did not, and `Rails.application.domain` — the
+    # overlay twin did not, and `Rails.application.request_url_host` — the
     # framework default every `_url` helper grounds against — reads it.
     # So an app with no `domain` of its own raised NoMethodError on its
     # first absolute URL: campfire's message row, which links each
@@ -261,11 +261,19 @@ module ActionDispatch
 
     # See the shared twin: HTTPS=on, or a TLS-terminating proxy's
     # X-Forwarded-Proto, which Rack honors unconfigured.
+    # A request with no proxy header and a plain scheme, the common one,
+    # is answered from the env's own Strings.
     def ssl?
       return true if @env["HTTPS"] == "on"
-      forwarded = @env["HTTP_X_FORWARDED_PROTO"].to_s.split(",").first.to_s.strip.downcase
-      return forwarded == "https" unless forwarded.empty?
-      @env["rack.url_scheme"].to_s.downcase == "https"
+      forwarded = @env["HTTP_X_FORWARDED_PROTO"].to_s
+      unless forwarded.empty?
+        forwarded = forwarded.split(",").first.to_s.strip.downcase
+        return forwarded == "https" unless forwarded.empty?
+      end
+      scheme = @env["rack.url_scheme"].to_s
+      return true if scheme == "https"
+      return false if scheme == "http"
+      scheme.downcase == "https"
     end
 
     # Memoized, as Rails' `ActionDispatch::Request#protocol` is: the env

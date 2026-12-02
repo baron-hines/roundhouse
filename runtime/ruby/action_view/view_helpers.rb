@@ -1320,6 +1320,17 @@ module ActionView
     # content default is nil, NOT "" — `content` is untyped, which
     # lands as C# `object`, and C# rejects any non-null default on a
     # reference-typed parameter (CS1763); `to_s` maps nil → "".
+    # Rails' legacy `tag(name, options, open, escape)` (TagHelper#tag given a name): one empty element, left open when
+    # `open` is true. What an app helper's `def tag(…) = super` reaches. Not `escape: false`: attribute values are always
+    # escaped here, which only a caller passing raw markup in an attribute would notice.
+    def self.tag(name, opts = EMPTY_HTML_OPTS, open = false, escape = true)
+      n = content_tag_name(name.to_s)
+      close = open ? ">" : " />"
+      # Not `opts.to_h` alone: Swift and Kotlin have no `to_h` on a Hash that may be nil.
+      return "<#{n}#{close}" if opts.nil?
+      "<#{n}#{render_attrs(opts.to_h)}#{close}"
+    end
+
     def self.content_tag(name, content = nil, opts = EMPTY_HTML_OPTS)
       n = content_tag_name(name.to_s)
       "<#{n}#{render_attrs(opts.to_h)}>#{content_tag_pre(n)}#{html_escape(content.to_s)}</#{n}>"
@@ -1921,18 +1932,32 @@ module ActionView
         # later words as attributes. Rails writes a blank Symbol key that
         # way; this is stricter on purpose.
         unless v.nil? || name == ""
+          # Not `v.is_a?(Hash) && name == "class"`: the typed targets narrow `v` to a Hash only under a test of its own.
           if v.is_a?(Hash)
-            v.each do |inner_k, inner_v|
-              # Rails escapes the whole `data-<inner>` name, prefix
-              # included, after the dasherize.
-              inner_name = xml_name_escape(k.to_s + "-" + inner_k.to_s.tr("_", "-"))
-              unless inner_v.nil? || inner_name == ""
-                # Coerce untyped Hash values to String before
-                # html_escape; html_escape's contract is
-                # `(String) -> String` and the untyped values flowing
-                # through Hash[String, untyped] need explicit
-                # stringification.
-                out = out + " #{inner_name}=\"#{html_escape(inner_v.to_s)}\""
+            if name == "class"
+              # Rails' `build_tag_values`: a `class:` Hash is the classes whose condition holds, not `class-<key>` attributes.
+              # Not `class_v &&`: C# has no `object && bool`; `to_s == "false"` is the boolean attribute's test below.
+              # Not a list built in the block: Elixir carries out of it only `out = out + …`, as the data- loop below writes.
+              out = out + " class=\""
+              v.each do |class_k, class_v|
+                unless class_v.nil? || class_v.to_s == "false" || class_k.to_s == ""
+                  out = out + (out.end_with?(" class=\"") ? "" : " ") + html_escape(class_k.to_s)
+                end
+              end
+              out = out + "\""
+            else
+              v.each do |inner_k, inner_v|
+                # Rails escapes the whole `data-<inner>` name, prefix
+                # included, after the dasherize.
+                inner_name = xml_name_escape(k.to_s + "-" + inner_k.to_s.tr("_", "-"))
+                unless inner_v.nil? || inner_name == ""
+                  # Coerce untyped Hash values to String before
+                  # html_escape; html_escape's contract is
+                  # `(String) -> String` and the untyped values flowing
+                  # through Hash[String, untyped] need explicit
+                  # stringification.
+                  out = out + " #{inner_name}=\"#{html_escape(inner_v.to_s)}\""
+                end
               end
             end
           elsif boolean_attr?(name)

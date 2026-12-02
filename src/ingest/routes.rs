@@ -251,6 +251,7 @@ fn ingest_route_file_in_frame(
         mounted_engines: RefCell::new(HashSet::default()),
         mounted_rack_apps: RefCell::new(HashSet::default()),
         strict: false,
+        hash_loops: Cell::new(!names_using(source)),
     };
 
     // Every `Rails.application.routes.draw do … end` in the file: Rails
@@ -430,6 +431,9 @@ struct Ctx<'a> {
     mounted_rack_apps: RefCell<HashSet<String>>,
     /// A mounted engine's route set: a statement the host walk drops quietly fails it instead.
     strict: bool,
+    /// Whether a literal Hash loop may be written out (`literal_hash_each_calls`): not in an engine's walk, nor once a
+    /// route file names `using`, where a refinement could change what `each` yields.
+    hash_loops: Cell<bool>,
 }
 
 impl Ctx<'_> {
@@ -846,6 +850,7 @@ fn walk_engine_body(body: Node<'_>, file: &str) -> IngestResult<EngineWalk> {
         mounted_engines: RefCell::new(HashSet::default()),
         mounted_rack_apps: RefCell::new(HashSet::default()),
         strict: true,
+        hash_loops: Cell::new(false),
     };
     // Not the survey's recovery: a route it records and skips would leave the engine's table short.
     let mark = super::survey::mark();
@@ -1351,6 +1356,17 @@ fn ingest_route_stmts<'pr>(
                 return Err(receiver_block_route_stmt(&call, file));
             };
             entries.extend(ingest_route_stmts(std::iter::once(merged), file, parent, cx)?);
+            continue;
+        }
+
+        // `{ open: "open_order" }.each do |path, action| post path, to: … end`: each pair's call, written out by hand.
+        if let Some(calls) = literal_hash_each_calls(&call).filter(|_| cx.hash_loops.get()) {
+            for source in calls {
+                let result = super::prism::parse(source.as_bytes(), file);
+                let root = result.node();
+                let unrolled = root.as_program_node().and_then(|p| p.statements().body().iter().next());
+                entries.extend(ingest_route_stmts(unrolled.into_iter(), file, parent, cx)?);
+            }
             continue;
         }
 
@@ -2178,6 +2194,95 @@ fn splat_merged_call(call: &ruby_prism::CallNode<'_>) -> Option<String> {
     let mut source = " ".repeat(start);
     source.push_str(&format!("{name}({})", pairs.into_iter().map(|(_, t)| t).collect::<Vec<_>>().join(", ")));
     Some(source)
+}
+
+/// A literal Hash loop's one route call for each pair, as source padded to the call's line and offset, each block
+/// variable replaced by the pair's literal: the loop written out by hand, which Rails draws the same
+/// (`{ open: "open_order" }.each do |path, action| post path, to: "orders##{action}" end` is
+/// `post :open, to: "orders#open_order"`). Only this shape: a non-empty Hash literal written in place with unique keys
+/// and plain literal keys and values (`plain_literal`); `each` with no arguments and two distinct ordinary block
+/// parameters; a body of one `get`, `post`, `put`, `patch` or `delete` with a path and `to:` alone, a variable being
+/// the whole path or a `#{…}` of a `"…"` path or `to:` (`variable_slots`), with no backslash or heredoc in the call.
+/// `None` for anything else, which stays the gap it is.
+fn literal_hash_each_calls(call: &ruby_prism::CallNode<'_>) -> Option<Vec<String>> {
+    let hash = call.receiver()?.as_hash_node()?;
+    (constant_id_str(&call.name()) == "each" && call.arguments().is_none() && hash.elements().iter().next().is_some()).then_some(())?;
+    let declared = call.block()?.as_block_node()?.parameters()?.as_block_parameters_node()?;
+    let params = declared.parameters()?;
+    let names: Vec<&str> =
+        params.requireds().iter().map(|p| p.as_required_parameter_node().map(|p| constant_id_str(&p.name()))).collect::<Option<_>>()?;
+    (names.len() == 2 && names[0] != names[1] && declared.locals().iter().next().is_none() && params.optionals().iter().next().is_none()
+        && params.rest().is_none() && params.posts().iter().next().is_none() && params.keywords().iter().next().is_none()
+        && params.keyword_rest().is_none() && params.block().is_none()).then_some(())?;
+    let body = flatten_statements(call.block()?.as_block_node()?.body()?);
+    let route = body.first().filter(|_| body.len() == 1)?.as_call_node()?;
+    // No backslash or heredoc in the call: a substitution next to an escape (`"/\x6#{p}"`) could change what it
+    // means, and a heredoc's body lies outside the call's source.
+    let call_text = route.location().as_slice();
+    (route.receiver().is_none() && route.block().is_none() && !call_text.contains(&b'\\') && !call_text.windows(2).any(|w| w == b"<<")
+        && matches!(constant_id_str(&route.name()), "get" | "post" | "put" | "patch" | "delete")).then_some(())?;
+    let args: Vec<Node<'_>> = route.arguments()?.arguments().iter().collect();
+    let [path, options] = args.as_slice() else { return None };
+    let options: Vec<Node<'_>> = options.as_keyword_hash_node()?.elements().iter().collect();
+    let [to] = options.as_slice() else { return None };
+    let to = to.as_assoc_node()?;
+    (to.key().as_symbol_node().is_some() && symbol_value(&to.key()).as_deref() == Some("to")).then_some(())?;
+    let mut slots = Vec::new();
+    variable_slots(path, &names, true, &mut slots)?;
+    variable_slots(&to.value(), &names, false, &mut slots)?;
+    let pairs: Vec<[(bool, String); 2]> = hash.elements().iter()
+        .map(|e| e.as_assoc_node().and_then(|a| Some([plain_literal(&a.key())?, plain_literal(&a.value())?]))).collect::<Option<_>>()?;
+    (pairs.iter().map(|p| &p[0]).collect::<HashSet<_>>().len() == pairs.len()).then_some(())?;
+    let (start, text) = (route.location().start_offset(), call_text);
+    let line = super::sources::line_at_parse(&route.location()).unwrap_or(1) as usize;
+    Some(pairs.iter().map(|pair| {
+        let (mut source, mut at) = ("\n".repeat(line - 1) + &" ".repeat(start - (line - 1)), start);
+        for &(from, end, index, inside) in &slots {
+            let (symbol, value) = &pair[index];
+            source.push_str(&String::from_utf8_lossy(&text[at - start..from - start]));
+            source.push_str(&if inside { value.clone() } else if *symbol { format!(":{value}") } else { format!("\"{value}\"") });
+            at = end;
+        }
+        source.push_str(&String::from_utf8_lossy(&text[at - start..]));
+        source
+    }).collect())
+}
+
+/// Whether `source` names `using` anywhere, as a refinement's activation must.
+fn names_using(source: &[u8]) -> bool {
+    source.split(|b| !b.is_ascii_alphanumeric() && *b != b'_').any(|word| word == b"using")
+}
+
+/// Where a route call's path (`whole`) or `to:` holds a block variable, as (start, end, which parameter, inside a
+/// String): the bare variable as the whole path, or each `#{variable}` of a `"…"` String whose other parts are text.
+/// A String literal holds none. `None` for anything else.
+fn variable_slots(node: &Node<'_>, names: &[&str], whole: bool, slots: &mut Vec<(usize, usize, usize, bool)>) -> Option<()> {
+    let index = |n: &Node<'_>| n.as_local_variable_read_node().and_then(|r| names.iter().position(|name| *name == constant_id_str(&r.name())));
+    if let Some(i) = index(node).filter(|_| whole) {
+        slots.push((node.location().start_offset(), node.location().end_offset(), i, false));
+    } else if node.as_string_node().is_none() {
+        let string = node.as_interpolated_string_node().filter(|s| s.opening_loc().is_some_and(|o| o.as_slice() == b"\""))?;
+        for part in string.parts().iter().filter(|part| part.as_string_node().is_none()) {
+            let inner = flatten_statements(part.as_embedded_statements_node()?.statements()?.as_node());
+            let [variable] = inner.as_slice() else { return None };
+            slots.push((part.location().start_offset(), part.location().end_offset(), index(variable)?, true));
+        }
+    }
+    Some(())
+}
+
+/// A Symbol or String literal written plainly (`:a`, `a:`, `"a/b"`), as (a Symbol, its text): a word, or for a String
+/// words joined by `/` or `-`, so it reads back the same written anywhere. `None` for anything else.
+fn plain_literal(node: &Node<'_>) -> Option<(bool, String)> {
+    let (symbol, raw, text) = match (node.as_symbol_node(), node.as_string_node()) {
+        (Some(s), _) => (true, s.content_loc().as_slice(), s.unescaped().to_vec()),
+        (_, Some(s)) => (false, s.content_loc().as_slice(), s.unescaped().to_vec()),
+        _ => return None,
+    };
+    let word = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
+    (raw == text.as_slice() && text.first().is_some_and(|b| word(b) && !(symbol && b.is_ascii_digit()))
+        && text.iter().all(|b| word(b) || (!symbol && matches!(b, b'/' | b'-'))))
+    .then(|| (symbol, String::from_utf8_lossy(&text).into_owned()))
 }
 
 /// The elements of `[…].each { |x| … }` when the receiver is an Array
@@ -3172,6 +3277,7 @@ fn ingest_route_file_include(
     }
     super::sources::register(path, &String::from_utf8_lossy(source));
     let result = super::prism::parse(source, path);
+    cx.hash_loops.set(cx.hash_loops.get() && !names_using(source));
     let root = result.node();
     let Some(program) = root.as_program_node() else {
         return Err(IngestError::Parse {
@@ -3713,6 +3819,7 @@ fn ingest_routes_file_entries(
 ) -> IngestResult<Vec<RouteSpec>> {
     super::sources::register(path, &String::from_utf8_lossy(source));
     let result = super::prism::parse(source, path);
+    cx.hash_loops.set(cx.hash_loops.get() && !names_using(source));
     let root = result.node();
     let Some(program) = root.as_program_node() else {
         return Err(IngestError::Parse {

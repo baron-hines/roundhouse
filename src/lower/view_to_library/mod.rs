@@ -6739,7 +6739,7 @@ pub(crate) fn view_helpers_call(method: &str, args: Vec<Expr>) -> Expr {
 /// `ActionView::ViewHelpers.url_for_path(RouteHelpers.<stem>_path(args))`
 /// — the grounding for bare `<x>_url` helpers in ERB views.
 /// `url_for_path` is the shared URL seam used by jbuilder too: Ruby-family
-/// views preserve `Rails.application.domain` overrides and normalize the
+/// views take the request's host (not an app's `Rails.application.domain`) and normalize the
 /// scheme's standard port, while strict targets keep the path because
 /// their views have no request context. Shared by ERB helper rewriting,
 /// the form-action resolver, and the URL-position classifier.

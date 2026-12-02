@@ -4365,7 +4365,11 @@ module ActiveRecord
     # other value, and a column of another table, binds as given. The
     # boolean test comes first: `schema_column_types` builds its hash on
     # each call, and every `where(id: ids)` element passes through here.
+    # An Integer, the usual value, returns before it: it is never `true`
+    # or `false`, and comparing it with them is a YJIT side exit per
+    # value (`Integer#==` is compiled only for two fixnums).
     def column_bound_value(col, val)
+      return val if val.is_a?(Integer)
       return 1 if val == true && integer_column?(col)
       return 0 if val == false && integer_column?(col)
       val
@@ -4514,7 +4518,9 @@ module ActiveRecord
       index = 0
       while index < parts.length - 1
         if index < args.length
-          result = result + bound_text(args[index])
+          value = args[index]
+          # Rails' `quote_bound_value`: an Array is its quoted elements joined, an empty one NULL, as the named binds do.
+          result = result + (value.is_a?(Array) ? bound_list(value) : bound_text(value))
         else
           result = result + "?"
         end
@@ -4574,10 +4580,16 @@ module ActiveRecord
       named_bind_start?(ch) || (ch >= "0" && ch <= "9")
     end
 
-    def escape_list(vals)
+    # `quote_bound_value`'s list: joined by "," with no space, which `to_sql` shows.
+    def bound_list(vals)
+      return "NULL" if vals.empty?
+      escape_list(vals, ",")
+    end
+
+    def escape_list(vals, separator = ", ")
       out = []
       vals.each { |v| out << ActiveRecord.adapter.escape_value(v) }
-      out.join(", ")
+      out.join(separator)
     end
 
     # ---- bound values -----------------------------------------------

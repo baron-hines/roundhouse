@@ -130,6 +130,10 @@ mod rfc822_zone;
 mod json_held_values_app;
 #[path = "spinel_toolchain/json_held_values.rs"]
 mod json_held_values;
+#[path = "support/helper_super_tag_app.rs"]
+mod helper_super_tag_app;
+#[path = "spinel_toolchain/helper_super_tag.rs"]
+mod helper_super_tag;
 #[path = "support/json_update_columns_app.rs"]
 mod json_update_columns_app;
 #[path = "spinel_toolchain/json_update_columns.rs"]
@@ -162,6 +166,10 @@ fn ordinary_class_body_calls_run_natively() {
         .run_spinel_with_rbs(class_body_calls_contract::ASSERTIONS)
         .assert_passes();
 }
+#[path = "support/select_pairs_required_app.rs"]
+mod select_pairs_required_app;
+#[path = "spinel_toolchain/select_pairs_required.rs"]
+mod select_pairs_required;
 #[path = "support/dry_initializer.rs"]
 mod dry_initializer;
 #[path = "support/data_factory.rs"]
@@ -184,6 +192,10 @@ mod dry_struct;
 mod dry_validation;
 #[path = "support/dry_monads.rs"]
 mod dry_monads;
+#[path = "support/bind_record_id_app.rs"]
+mod bind_record_id_app;
+#[path = "spinel_toolchain/bind_record_id.rs"]
+mod bind_record_id;
 #[path = "support/rails_root_join.rs"]
 mod rails_root_join;
 #[path = "support/cable_allowed_origins.rs"]
@@ -220,6 +232,10 @@ mod each_with_index;
 mod index_with_contract;
 #[path = "spinel_toolchain/index_with.rs"]
 mod index_with;
+#[path = "support/redirect_back_host_app.rs"]
+mod redirect_back_host_app;
+#[path = "spinel_toolchain/redirect_back_host.rs"]
+mod redirect_back_host;
 #[path = "support/send_data_filename.rs"]
 mod send_data_filename_contract;
 #[path = "spinel_toolchain/send_data_filename.rs"]
@@ -296,6 +312,10 @@ mod io_process_constants;
 mod backticks_contract;
 #[path = "spinel_toolchain/backticks.rs"]
 mod backticks;
+#[path = "support/string_setbyte.rs"]
+mod string_setbyte_contract;
+#[path = "spinel_toolchain/string_setbyte.rs"]
+mod string_setbyte;
 #[path = "support/class_side_default.rs"]
 mod class_side_default_contract;
 #[path = "spinel_toolchain/class_side_default.rs"]
@@ -1058,6 +1078,8 @@ mod keyword_splat_beside_keywords;
 mod forwarding_spinel_native;
 #[path = "spinel_toolchain/forwarding_spinel_native.rs"]
 mod forwarding_spinel_native_tests;
+#[path = "spinel_toolchain/view_url_request_host.rs"]
+mod view_url_request_host;
 #[path = "support/template_iteration_app.rs"]
 mod template_iteration_app;
 #[path = "spinel_toolchain/template_iteration.rs"]
