@@ -288,6 +288,18 @@ fn emitted_controller(files: &[(&str, &str)], include_lines: &str, target: Build
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
+/// Whether the controller `target` emits, rendering `self.class.label`,
+/// carries a spliced `def self.label`. A build that refuses the call
+/// because the class has no `label` carries none.
+fn splices_class_label(files: &[(&str, &str)], include_lines: &str, target: BuildTarget) -> bool {
+    let (emitted, errors) = single_app(files, include_lines, "self.class.label").emit(target);
+    if !errors.is_empty() {
+        return false;
+    }
+    let path = emitted.join("app/controllers/single_controller.rb");
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())).contains("def self.label")
+}
+
 /// The modules each `include` of the ingested controller names, as the
 /// splice and the analyzer read them: after a hook's includes are carried
 /// onto the controller's own `include`.
@@ -1401,6 +1413,7 @@ fn an_included_hooks_class_method_is_the_includers() {
 fn a_loop_strings_included_class_method_is_the_includers() {
     let source = "module ClassHookLoopHost\n  extend ActiveSupport::Concern\n\n  %w[x].each { |m| class_eval \"included do\\n  def self.label\\n    \\\"class hooked\\\"\\n  end\\nend\" }\nend\n";
     single_case(&[("class_hook_loop_host", source)], "  include ClassHookLoopHost\n", "self.class.label", "class hooked");
+    assert!(splices_class_label(&[("class_hook_loop_host", source)], "  include ClassHookLoopHost\n", BuildTarget::Ruby));
 }
 
 /// The loop string's `included do` that opens `class << self`: its `def`
@@ -1416,8 +1429,7 @@ fn a_loop_strings_included_singleton_class_method_is_the_includers() {
 #[test]
 fn a_loop_strings_own_class_method_is_not_the_includers() {
     let source = "module ClassOwnLoopHost\n  extend ActiveSupport::Concern\n\n  %w[x].each { |m| class_eval \"def self.label\\n  \\\"module own\\\"\\nend\" }\nend\n";
-    let controller = emitted_controller(&[("class_own_loop_host", source)], "  include ClassOwnLoopHost\n", BuildTarget::Ruby);
-    assert!(!controller.contains("def self.label"), "{controller}");
+    assert!(!splices_class_label(&[("class_own_loop_host", source)], "  include ClassOwnLoopHost\n", BuildTarget::Ruby));
 }
 
 /// The same where the loop string also defines `included_items` and writes
@@ -1426,8 +1438,7 @@ fn a_loop_strings_own_class_method_is_not_the_includers() {
 #[test]
 fn a_loop_strings_included_named_def_is_not_a_hook() {
     let source = "module ClassIncludedNameLoopHost\n  extend ActiveSupport::Concern\n\n  %w[x].each { |m| class_eval \"def self.label\\n  \\\"module own\\\"\\nend\\n\\ndef included_items\\n  []\\nend\" }\nend\n";
-    let controller = emitted_controller(&[("class_included_name_loop_host", source)], "  include ClassIncludedNameLoopHost\n", BuildTarget::Ruby);
-    assert!(!controller.contains("def self.label"), "{controller}");
+    assert!(!splices_class_label(&[("class_included_name_loop_host", source)], "  include ClassIncludedNameLoopHost\n", BuildTarget::Ruby));
 }
 
 /// A concern's `included do` that aliases the concern's own method: the hook
