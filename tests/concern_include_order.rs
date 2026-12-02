@@ -290,10 +290,11 @@ fn emitted_controller(files: &[(&str, &str)], include_lines: &str, target: Build
 
 /// Whether the controller `target` emits, rendering `self.class.label`,
 /// carries a spliced `def self.label`. A build that refuses the call
-/// because the class has no `label` carries none.
+/// because the class has no `label` carries none; any other error fails.
 fn splices_class_label(files: &[(&str, &str)], include_lines: &str, target: BuildTarget) -> bool {
     let (emitted, errors) = single_app(files, include_lines, "self.class.label").emit(target);
     if !errors.is_empty() {
+        assert!(errors.iter().all(|e| format!("{e:?}").contains("no known method `label`")), "{errors:#?}");
         return false;
     }
     let path = emitted.join("app/controllers/single_controller.rb");
