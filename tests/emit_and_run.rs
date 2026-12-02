@@ -23638,3 +23638,24 @@ fn model_classes_sort_by_their_model_name() {
 mod template_iteration_app;
 #[path = "emit_and_run/template_iteration.rs"]
 mod template_iteration;
+
+#[test]
+fn a_root_with_controller_and_action_keywords_answers_slash() {
+    emit_and_run::real_blog()
+        .edit(
+            "config/routes.rb",
+            "  root \"articles#index\"\n",
+            "  root controller: :articles, action: :index\n",
+        )
+        .run_ruby(
+            r##"require "rack"
+require "rack/mock"
+builder = Rack::Builder.new
+builder.instance_eval(File.read("config.ru"), "config.ru")
+response = Rack::MockRequest.new(builder.to_app).get("/")
+raise "GET /: #{response.status} #{response.body[0, 200].inspect}" unless response.status == 200 && response.body.include?("Articles")
+raise "root_path: #{RouteHelpers.root_path.inspect}" unless RouteHelpers.root_path == "/"
+"##,
+        )
+        .assert_passes();
+}
