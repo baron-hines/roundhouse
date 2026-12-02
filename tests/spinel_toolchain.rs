@@ -1080,6 +1080,10 @@ mod forwarding_spinel_native;
 mod forwarding_spinel_native_tests;
 #[path = "spinel_toolchain/view_url_request_host.rs"]
 mod view_url_request_host;
+#[path = "support/form_field_empty_value_app.rs"]
+mod form_field_empty_value_app;
+#[path = "spinel_toolchain/form_field_empty_value.rs"]
+mod form_field_empty_value;
 #[path = "support/template_iteration_app.rs"]
 mod template_iteration_app;
 #[path = "spinel_toolchain/template_iteration.rs"]

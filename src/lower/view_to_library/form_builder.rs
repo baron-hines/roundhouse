@@ -2094,7 +2094,7 @@ fn emit_typed_input_field(
     let Some(field_sym) = field_symbol(field) else {
         return vec![accumulator_append_call(lit_str(String::new()), ctx)];
     };
-    let value = view_helpers_call("optional_value_attr", vec![field_value_read(binding, field_sym.clone(), ctx)]);
+    let value = record_value_attr(binding, &field_sym, ctx);
     let parts = text_field_parts(ty, opts, Some(value), binding, field_sym.as_str());
     vec![accumulator_append_call(string_interp(parts), ctx)]
 }
@@ -2261,7 +2261,7 @@ fn emit_hidden_field(
         let autocomplete = super::attr_parts::take_opt(&mut opts, "autocomplete").unwrap_or_else(|| lit_str("off".to_string()));
         opts.insert(0, (lit_sym(Symbol::from("autocomplete")), autocomplete));
     }
-    let value = view_helpers_call("optional_value_attr", vec![field_value_read(binding, field_sym.clone(), ctx)]);
+    let value = record_value_attr(binding, &field_sym, ctx);
     let parts = text_field_parts("hidden", &opts, Some(value), binding, field_sym.as_str());
     vec![accumulator_append_call(string_interp(parts), ctx)]
 }
@@ -2431,6 +2431,14 @@ fn label_for_attr(binding: &FormBuilderBinding, field: &str) -> String {
     )
 }
 
+/// The ` value="…"` part of a field the record fills. Rails writes `value=""` for a `""` and nothing for nil; a column
+/// whose `""` may stand for a new record's nil (`kept_empty_column_names`) writes neither, as before.
+fn record_value_attr(binding: &FormBuilderBinding, field: &Symbol, ctx: &ViewCtx) -> Expr {
+    let kept = binding.metadata_class(ctx).and_then(|class| ctx.kept_empty_columns.get(class)).is_some_and(|s| s.contains(field.as_str()));
+    let helper = if kept && !binding.model_name.is_empty() && !binding.recordless { "value_attr" } else { "optional_value_attr" };
+    view_helpers_call(helper, vec![field_value_read(binding, field.clone(), ctx)])
+}
+
 /// The value expression a field reads: the record's attribute for a
 /// resource form, or `nil` for a non-resource form (no record to read —
 /// `optional_value_attr(nil)` then omits the `value=` attr, matching Rails
@@ -2513,7 +2521,7 @@ fn emit_text_field(
     let Some(field_sym) = field_symbol(field) else {
         return vec![accumulator_append_call(lit_str(String::new()), ctx)];
     };
-    let value = view_helpers_call("optional_value_attr", vec![field_value_read(binding, field_sym.clone(), ctx)]);
+    let value = record_value_attr(binding, &field_sym, ctx);
     let parts = text_field_parts("text", opts, Some(value), binding, field_sym.as_str());
     vec![accumulator_append_call(string_interp(parts), ctx)]
 }
@@ -3096,14 +3104,33 @@ fn emit_submit_input(label_expr: Expr, opts: &[(Expr, Expr)], ctx: &ViewCtx) -> 
     // result to Str so the surrounding StringInterp stays uniform.
     let escaped_label = view_helpers_call("html_escape", vec![label_expr.clone()]);
     let escaped_data_disable = view_helpers_call("html_escape", vec![label_expr]);
-    let mut parts: Vec<InterpPart> = Vec::new();
-    parts.push(InterpPart::Text {
-        value: "<input type=\"submit\" name=\"commit\" value=\"".to_string(),
-    });
-    parts.push(InterpPart::Expr { expr: escaped_label });
-    parts.push(InterpPart::Text { value: "\"".to_string() });
+    // Rails' `{ "type" => "submit", "name" => "commit", "value" => value }.update(options)`: an option of one of those
+    // names takes its place, where the rest follow.
+    // Not a String key too: `append_attr_parts` writes Symbol keys only, so one taken here would drop the default.
+    let key_of = |k: &Expr| match &*k.node {
+        ExprNode::Lit { value: Literal::Sym { value } } => Some(value.as_str().to_string()),
+        _ => None,
+    };
+    let given = |name: &str| opts.iter().find(|(k, _)| key_of(k).as_deref() == Some(name));
+    let mut parts: Vec<InterpPart> = vec![InterpPart::Text { value: "<input".to_string() }];
+    for (name, default) in [("type", "submit"), ("name", "commit")] {
+        match given(name) {
+            Some(pair) => append_attr_parts(&mut parts, std::slice::from_ref(pair)),
+            None => parts.push(InterpPart::Text { value: format!(" {name}=\"{default}\"") }),
+        }
+    }
+    match given("value") {
+        Some(pair) => append_attr_parts(&mut parts, std::slice::from_ref(pair)),
+        None => {
+            parts.push(InterpPart::Text { value: " value=\"".to_string() });
+            parts.push(InterpPart::Expr { expr: escaped_label });
+            parts.push(InterpPart::Text { value: "\"".to_string() });
+        }
+    }
+    let rest: Vec<(Expr, Expr)> =
+        opts.iter().filter(|(k, _)| !matches!(key_of(k).as_deref(), Some("type" | "name" | "value"))).cloned().collect();
     // Not before the options: `set_default_disable_with` adds the key after `{ type, name, value }.update(options)`.
-    append_attr_parts(&mut parts, opts);
+    append_attr_parts(&mut parts, &rest);
     parts.push(InterpPart::Text { value: " data-disable-with=\"".to_string() });
     parts.push(InterpPart::Expr { expr: escaped_data_disable });
     parts.push(InterpPart::Text { value: "\" />".to_string() });

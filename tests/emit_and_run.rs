@@ -2461,7 +2461,7 @@ fn localized_form_labels_and_submit_text() {
 const FORM_ERROR_CLASSES: &str = r#"a = Article.new(title: "", body: "long enough body")
 a.valid?
 html = Views::Articles.form(a)
-raise html unless html.include?("<input class=\"block shadow-sm rounded-md border px-3 py-2 mt-2 w-full border-red-400 focus:outline-red-600\" type=\"text\" name=\"article[title]\" id=\"article_title\" />")
+raise html unless html.include?("<input class=\"block shadow-sm rounded-md border px-3 py-2 mt-2 w-full border-red-400 focus:outline-red-600\" type=\"text\" value=\"\" name=\"article[title]\" id=\"article_title\" />")
 raise html unless html.include?("<textarea rows=\"4\" class=\"block shadow-sm rounded-md border px-3 py-2 mt-2 w-full border-gray-400 focus:outline-blue-600\" name=\"article[body]\" id=\"article_body\">")
 "#;
 
@@ -2493,7 +2493,7 @@ html = Views::Articles.form(a)
 raise html unless html.include?("<div class=\"field_with_errors\"><label for=\"article_title\">Title</label></div>")
 raise html unless html.include?("<input name=\"article[title]\" type=\"hidden\" value=\"0\" /><div class=\"field_with_errors\"><input type=\"checkbox\" value=\"1\" name=\"article[title]\" id=\"article_title\" /></div>")
 raise html unless html.include?("<div class=\"field_with_errors\"><input class=\"")
-raise html unless html.include?(" type=\"text\" name=\"article[title]\" id=\"article_title\" /></div>")
+raise html unless html.include?(" type=\"text\" value=\"\" name=\"article[title]\" id=\"article_title\" /></div>")
 raise html unless html.include?("<label for=\"article_body\">Body</label>\n")
 raise html unless html.include?(" name=\"article[body]\" id=\"article_body\">\n")
 raise html if html.include?("<div class=\"field_with_errors\"><textarea")
@@ -4237,6 +4237,14 @@ builder.instance_eval(File.read("config.ru"), "config.ru")
 client = Rack::MockRequest.new(builder.to_app)
 check = ->(cond, what) { raise "FAILED: #{what}" unless cond }
 walked = 0
+handed = nil
+Main.singleton_class.prepend(Module.new {
+  define_method(:rack_response) { |env, answer| handed = answer[5]; super(env, answer) }
+})
+stores = []
+ActionController::Base.prepend(Module.new {
+  define_method(:headers) { store = super(); stores << store; store }
+})
 ActionController::HeaderStore.prepend(Module.new {
   define_method(:key_at) { |i|
     walked += 1 if caller_locations(1, 1).first.path.end_with?("/main.rb")
@@ -4247,6 +4255,8 @@ defaults = { "x-frame-options" => "SAMEORIGIN", "x-xss-protection" => "0", "x-co
              "x-permitted-cross-domain-policies" => "none", "referrer-policy" => "strict-origin-when-cross-origin" }
 ["/articles/new", "/no-such-page"].each do |path|
   walked = 0
+  handed = nil
+  stores.clear
   response = client.get(path)
   check.(response.status == (path == "/articles/new" ? 200 : 404), "#{path} answers #{response.status}")
   next unless response.status == 200
@@ -4255,6 +4265,7 @@ defaults = { "x-frame-options" => "SAMEORIGIN", "x-xss-protection" => "0", "x-co
   check.(names.first == "content-type", "#{path}: the first header is #{names.first.inspect}")
   check.((names & defaults.keys) == defaults.keys, "#{path}: the default headers come in the order #{(names & defaults.keys).inspect}")
   check.(walked == 0, "#{path}: the dispatcher walked the header store by index #{walked} times")
+  check.(stores.any? { |store| store.equal?(handed) }, "#{path}: Main.rack_response is handed a #{handed.class} that is not the controller's header store")
 end
 puts "header store contract passed"
 "##)
@@ -23634,6 +23645,10 @@ fn model_classes_sort_by_their_model_name() {
         ))
         .assert_passes();
 }
+#[path = "support/form_field_empty_value_app.rs"]
+mod form_field_empty_value_app;
+#[path = "emit_and_run/form_field_empty_value.rs"]
+mod form_field_empty_value;
 #[path = "support/template_iteration_app.rs"]
 mod template_iteration_app;
 #[path = "emit_and_run/template_iteration.rs"]
@@ -23642,3 +23657,24 @@ mod template_iteration;
 mod new_record_nil_id_app;
 #[path = "emit_and_run/new_record_nil_id.rs"]
 mod new_record_nil_id;
+
+#[test]
+fn a_root_with_controller_and_action_keywords_answers_slash() {
+    emit_and_run::real_blog()
+        .edit(
+            "config/routes.rb",
+            "  root \"articles#index\"\n",
+            "  root controller: :articles, action: :index\n",
+        )
+        .run_ruby(
+            r##"require "rack"
+require "rack/mock"
+builder = Rack::Builder.new
+builder.instance_eval(File.read("config.ru"), "config.ru")
+response = Rack::MockRequest.new(builder.to_app).get("/")
+raise "GET /: #{response.status} #{response.body[0, 200].inspect}" unless response.status == 200 && response.body.include?("Articles")
+raise "root_path: #{RouteHelpers.root_path.inspect}" unless RouteHelpers.root_path == "/"
+"##,
+        )
+        .assert_passes();
+}

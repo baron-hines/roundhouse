@@ -1660,6 +1660,15 @@ module ActionView
     # Wraps the nil-or-empty check + html_escape so the macro-inline
     # form.text_field expansion calls one typed helper instead of
     # reconstructing the conditional at each call site.
+    # Rails' `tag` skips a nil value and writes any other, `""` included.
+    def self.value_attr(value)
+      if value.nil?
+        ""
+      else
+        %( value="#{html_escape(value.to_s)}")
+      end
+    end
+
     def self.optional_value_attr(value)
       if value.nil? || value.to_s.empty?
         ""

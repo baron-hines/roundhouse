@@ -2,12 +2,15 @@
 # A request's cookie round trip, once per distinct input, on CRuby/JRuby.
 #
 # A browser resends the same Cookie header on every request, and
-# CgiIo.parse_cookies splits, strips and url-decodes it each time. Each
-# thread keeps the last header it parsed with the answer; a request that
-# carries the same header gets a new Hash of new Strings with the same
-# contents (encodings included), so no caller ever holds what another
-# request holds, and a caller that mutates its Hash or a value changes
-# nothing for the next one.
+# CgiIo.parse_cookies splits, strips and url-decodes it each time. The
+# last header parsed is kept with its answer in `Thread.current[]`, which
+# is local to the fiber: one memo per thread where a request runs on its
+# thread's own fiber, one per fiber where a server runs requests in
+# fibers (a new fiber starts with none and parses as the shared code
+# does). A request that carries the kept header gets a new Hash of new
+# Strings with the same contents (encodings included), so no caller ever
+# holds what another request holds, and a caller that mutates its Hash or
+# a value changes nothing for the next one.
 #
 # A permanent cookie's Expires (CookieJar.permanent_expires) is
 # `20.years.from_now` at second resolution: every write within one second

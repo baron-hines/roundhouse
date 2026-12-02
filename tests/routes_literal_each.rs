@@ -316,9 +316,12 @@ fn a_hash_loop_the_walker_cannot_read_stays_a_located_gap() {
 }
 
 /// The files `routes` emits for `target`, from an app of just those routes, ingested and emitted on a thread of its
-/// own (the source registry is per thread). Futamura also copies the route file itself, which is left out.
+/// own (the source registry is per thread). The app is also written to a scratch directory of its own, the fixture
+/// a target copies from: Futamura copies the whole fixture tree, so the checkout as fixture made the output follow
+/// whatever other tests wrote there meanwhile. Futamura's copy of the route file itself is left out.
 fn emitted(routes: String, target: BuildTarget) -> Result<Vec<(String, String)>, String> {
     std::thread::spawn(move || {
+        let root = scratch::dir("routes-literal-each-fixture");
         let mut tree: std::collections::HashMap<std::path::PathBuf, Vec<u8>> = std::collections::HashMap::new();
         for (path, source) in [
             ("config/routes.rb", routes.as_str()),
@@ -326,14 +329,64 @@ fn emitted(routes: String, target: BuildTarget) -> Result<Vec<(String, String)>,
             ("app/controllers/application_controller.rb", "class ApplicationController < ActionController::API\nend\n"),
             ("app/controllers/pages_controller.rb", "class PagesController < ApplicationController\n  def show = head(:ok)\n  def seen = head(:ok)\nend\n"),
         ] {
+            std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            std::fs::write(root.join(path), source).unwrap();
             tree.insert(path.into(), source.as_bytes().to_vec());
         }
-        let app = roundhouse::ingest::ingest_app_from_tree(tree).map_err(|e| e.to_string())?;
-        let files = roundhouse::project::target_files(&app, std::path::Path::new("."), target)?;
-        Ok(files.into_iter().filter(|(path, _)| !(target == BuildTarget::Futamura && path == "config/routes.rb")).collect())
+        let app = roundhouse::ingest::ingest_app_from_tree(tree).map_err(|e| e.to_string());
+        let files = app.and_then(|app| roundhouse::project::target_files(&app, &root, target));
+        let _ = std::fs::remove_dir_all(&root);
+        Ok(files?.into_iter().filter(|(path, _)| !(target == BuildTarget::Futamura && path == "config/routes.rb")).collect())
     })
     .join()
     .expect("emit thread")
+}
+
+/// What differs between two emissions: an error on one side, the paths only one side has, and the first file whose
+/// text differs, with its first differing line from each.
+fn difference(from_loop: &Result<Vec<(String, String)>, String>, by_hand: &Result<Vec<(String, String)>, String>) -> String {
+    let (Ok(left), Ok(right)) = (from_loop, by_hand) else {
+        return format!("loop: {:?}\nwritten: {:?}\n", from_loop.as_ref().err(), by_hand.as_ref().err());
+    };
+    let (left, right): (std::collections::BTreeMap<_, _>, std::collections::BTreeMap<_, _>) =
+        (left.iter().map(|(p, t)| (p, t)).collect(), right.iter().map(|(p, t)| (p, t)).collect());
+    let only = |a: &std::collections::BTreeMap<&String, &String>, b: &std::collections::BTreeMap<&String, &String>| {
+        a.keys().filter(|path| !b.contains_key(*path)).take(8).map(|path| path.as_str()).collect::<Vec<_>>().join(", ")
+    };
+    let mut out = format!("only from the loop: [{}]\nonly from the written routes: [{}]\n", only(&left, &right), only(&right, &left));
+    if let Some((path, text)) = left.iter().find(|(path, text)| right.get(*path).is_some_and(|other| other != *text)) {
+        let other = right[path];
+        // Texts equal once `\r\n` is folded to `\n` and trailing newlines are trimmed differ only in line endings or a
+        // final newline, which `lines()` can hide (`"body\n"` and `"body"`) or show as `<end>` (`""` and `"\n"`).
+        let fold = |t: &str| t.replace("\r\n", "\n").trim_end_matches('\n').to_string();
+        let first = (fold(text) != fold(other))
+            .then(|| text.lines().chain(["<end>"]).zip(other.lines().chain(["<end>"])).enumerate().find(|(_, (a, b))| a != b))
+            .flatten();
+        out += &match first {
+            Some((line, (a, b))) => format!("first differing file {path}, line {}:\n  loop:    {a:.200}\n  written: {b:.200}\n", line + 1),
+            None => format!(
+                "first differing file {path}: {} and {} bytes, the texts differ only in line endings or a final newline\n",
+                text.len(),
+                other.len()
+            ),
+        };
+    }
+    out
+}
+
+/// The mismatch message names what differs, including what `lines()` can't show (a final newline, `\r\n` against
+/// `\n`, an empty text against one newline), a differing line, and a path only one side emits.
+#[test]
+fn a_mismatch_message_names_what_differs() {
+    let file = |path: &str, text: &str| (path.to_string(), text.to_string());
+    for (loop_text, written, sizes) in [("body\n", "body", "5 and 4"), ("", "\n", "0 and 1"), ("a\r\nb", "a\nb", "4 and 3")] {
+        let message = difference(&Ok(vec![file("a.rb", loop_text)]), &Ok(vec![file("a.rb", written)]));
+        assert!(message.contains(&format!("a.rb: {sizes} bytes")) && message.contains("line endings or a final newline"), "{message}");
+    }
+    let line = difference(&Ok(vec![file("a.rb", "one\ntwo\n")]), &Ok(vec![file("a.rb", "one\nthree\n")]));
+    assert!(line.contains("a.rb, line 2:") && line.contains("loop:    two") && line.contains("written: three"), "{line}");
+    let one_sided = difference(&Ok(vec![file("a.rb", "x"), file("b.rb", "y")]), &Ok(vec![file("a.rb", "x")]));
+    assert!(one_sided.contains("only from the loop: [b.rb]") && one_sided.contains("only from the written routes: []"), "{one_sided}");
 }
 
 /// A literal Hash loop emits exactly what the same routes written out by hand emit, file for file, on every target.
@@ -362,8 +415,12 @@ fn a_hash_loop_emits_what_its_routes_written_out_emit() {
     for (looped, written) in pairs {
         for &target in BuildTarget::TRANSPILE {
             let (from_loop, by_hand) = (emitted(looped.clone(), target), emitted(written.clone(), target));
-            assert!(from_loop.is_ok() || by_hand.is_err(), "{target:?}: the loop failed where the written routes emit\n{looped}");
-            assert!(from_loop == by_hand, "{target:?}: the loop emits other files than the written routes\n{looped}");
+            if let (Err(error), Ok(_)) = (&from_loop, &by_hand) {
+                panic!("{target:?}: the loop failed where the written routes emit: {error}\n{looped}");
+            }
+            if from_loop != by_hand {
+                panic!("{target:?}: the loop emits other files than the written routes\n{}{looped}", difference(&from_loop, &by_hand));
+            }
         }
     }
 }

@@ -4434,6 +4434,7 @@ fn ingest_root_route(
     let mut redirect_target: Option<(String, u16, bool)> = None;
     let mut unmodeled: Option<&'static str> = None;
     let mut action_kwarg: Option<String> = None;
+    let mut controller_kwarg: Option<String> = None;
     let mut as_name: Option<Symbol> = None;
     if let Some(args_node) = call.arguments() {
         for arg in args_node.arguments().iter() {
@@ -4458,6 +4459,7 @@ fn ingest_root_route(
                         // `root action: "index", via: "get"` inside a
                         // `scope controller: …`: the scope names the class.
                         "action" => action_kwarg = rname(&assoc.value()),
+                        "controller" => controller_kwarg = rname(&assoc.value()),
                         "as" => {
                             as_name = symbol_or_string_value(&assoc.value())
                                 .map(|s| Symbol::from(s.as_str()));
@@ -4490,8 +4492,8 @@ fn ingest_root_route(
         }));
     }
     if target.is_none() && unmodeled.is_none() {
-        let scope_controller = cx.scope_controller.borrow().clone();
-        match (action_kwarg, scope_controller) {
+        let controller = controller_kwarg.or_else(|| cx.scope_controller.borrow().clone());
+        match (action_kwarg, controller) {
             (Some(action), Some(controller)) => target = Some(format!("{controller}#{action}")),
             // `namespace :search do root action: "new", via: "get" end`:
             // no controller of its own, so Rails takes the scope's module
