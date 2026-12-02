@@ -415,6 +415,21 @@ class ViewHelpersTest < Minitest::Test
       ViewHelpers.stylesheet_link_tag("app", "data-turbo-track": "reload")
   end
 
+  def test_stylesheet_link_tag_escapes_the_href
+    assert_includes ViewHelpers.stylesheet_link_tag("/a\"b.css"), %(href="/a&quot;b.css")
+  end
+
+  def test_stylesheet_link_tag_option_replaces_rel_and_href
+    rel = ViewHelpers.stylesheet_link_tag("app", rel: "preload")
+    assert_includes rel, %(rel="preload")
+    refute_includes rel, %(rel="stylesheet")
+    assert_includes rel, %(href="/assets/app.css")
+    href = ViewHelpers.stylesheet_link_tag("app", href: "/other.css")
+    assert_includes href, %(href="/other.css")
+    refute_includes href, %(href="/assets/app.css")
+    assert_includes href, %(rel="stylesheet")
+  end
+
   def test_javascript_importmap_tags_has_importmap_script
     assert_includes ViewHelpers.javascript_importmap_tags, %(<script type="importmap")
   end
@@ -771,5 +786,12 @@ class ViewHelpersTest < Minitest::Test
     merged = ViewHelpers.haml_class("g", %(<&">))
     assert_equal %(g <&">), merged
     assert_equal %( class="g &lt;&amp;&quot;&gt;"), ViewHelpers.render_attrs({ class: merged })
+  end
+
+  # Builder 3.3 replaces a character XML cannot carry with U+FFFD before escaping (`XChar.encode`).
+  def test_builder_escapes_replace_characters_xml_cannot_carry
+    assert_equal "t\uFFFDx\ty\n", ViewHelpers.builder_text("t\u0001x\ty\n")
+    assert_equal "v\uFFFD&quot;&lt;", ViewHelpers.builder_attr("v\u0002\"<")
+    assert_equal "plain", ViewHelpers.builder_text("plain")
   end
 end

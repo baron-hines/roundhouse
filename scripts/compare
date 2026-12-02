@@ -347,8 +347,14 @@ if (( SKIP_EMIT == 0 )); then
             # per-target /tmp/rh-*-pass2 dir. For go that includes the
             # v2 overlay (always on); the build step below builds the
             # v2 binary from cmd/v2/.
-            (cd "$REPO_ROOT" && cargo build --quiet --bin emit_preview)
-            (cd "$REPO_ROOT" && "$REPO_ROOT/target/debug/emit_preview" --target "$TARGET" "$FIXTURE" >/dev/null)
+            emit_preview="${ROUNDHOUSE_EMIT_PREVIEW:-}"
+            if [ -z "$emit_preview" ]; then
+                (cd "$REPO_ROOT" && cargo build --quiet --bin emit_preview)
+                emit_preview="$REPO_ROOT/target/debug/emit_preview"
+            elif [ ! -x "$emit_preview" ]; then
+                fail "ROUNDHOUSE_EMIT_PREVIEW=$emit_preview is not an executable"
+            fi
+            (cd "$REPO_ROOT" && "$emit_preview" --target "$TARGET" "$FIXTURE" >/dev/null)
             ;;
     esac
 fi
@@ -433,13 +439,12 @@ case "$TARGET" in
         (cd "$BUILD_DIR" && BUNDLE_GEMFILE="$BUILD_DIR/Gemfile" jruby -S bundle install >/dev/null)
         ;;
     spinel)
-        # Assets (same scaffold Makefile as ruby) + AOT-compile main.rb.
-        # `make build` invokes `spinel main.rb -o build/blog`; sphttp.o
-        # and the @TEP_SPHTTP_O@ substitution were already done in the
-        # spinel-transpile step above.
+        # Assets (same scaffold Makefile as ruby) + AOT-compile the app.
+        # `make build` runs `spin build` on bin/blog.rb, which requires
+        # main.rb and calls Main.start; main.rb alone starts no server.
         step "building spinel assets (tailwind + turbo.min.js)"
         (cd "$BUILD_DIR" && BUNDLE_GEMFILE="$REPO_ROOT/runtime/spinel/scaffold/Gemfile" make assets >/dev/null)
-        step "AOT-compiling main.rb → build/blog (spinel)"
+        step "AOT-compiling bin/blog.rb → build/blog (spinel)"
         spinel_link_path
         (cd "$BUILD_DIR" && make build >/dev/null)
         ;;

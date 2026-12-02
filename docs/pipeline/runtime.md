@@ -95,8 +95,9 @@ in `src/project.rs`. Shape notes worth knowing:
   PostgreSQL: on Spinel through the pure-Ruby spinel-pg driver (no
   libpq), on CRuby through the pg gem. The few places the two drivers
   differ go through `PgDriver` (`pg_driver.rb`, and
-  `pg_driver_cruby.rb`, which CRuby gets as `pg_driver.rb`). No target
-  selects it yet. `tests/spinel_pg_db.rs` compiles it with Spinel, and
+  `pg_driver_cruby.rb`, which CRuby gets as `pg_driver.rb`). The Ruby
+  and Spinel targets select it for an app whose `config/database.yml`
+  names postgresql (`project::apply_postgresql_tree`). `tests/spinel_pg_db.rs` compiles it with Spinel, and
   `tests/db_contract.rs` runs it on CRuby, each against a live server
   (`ROUNDHOUSE_PG_TEST_URL`).
   - `Db.exec_returning` answers the returned rows.
@@ -106,6 +107,10 @@ in `src/project.rs`. Shape notes worth knowing:
     class through `runtime/spinel/pg_errors.rb`.
   - A transaction keeps its connection, and a lease that ends inside
     one rolls it back.
+  - `Db.configure(url, schema_search_path: "a,b")` sets `search_path` on
+    every connection the pool opens, as Rails' `schema_search_path` does;
+    the Spinel tree's test helper puts each test process in its own schema
+    this way.
   - The pool is sharded per thread, as `runtime/spinel/db.rb`'s is.
     `Db.prepare` runs through a named statement cached per connection
     (at most 128, closed on the server when evicted); finalizing a read
@@ -477,6 +482,55 @@ The fix, when it is worth making, belongs in the writer — one cast per
 string column, at the one site that already knows the type — and it
 changes what every reader sees, so it is a change to make deliberately
 rather than as a side effect.
+
+### A `t.binary` column is bytes in a String, through its own Db pair
+
+A binary column reads through `Db.column_binary` (`_opt` when nullable)
+and writes through `Db.escape_binary`, and the Arel and adapter lowerings
+type its values `ValueType::Binary`. A digest such as
+`Digest::BLAKE3.digest(content)` is the usual tenant, and it can hold a
+NUL byte, which no quoted SQL literal carries.
+
+**Why a pair of its own.** In the Ruby family a String carries its
+encoding, so the SQLite shims' `escape_string` already writes an `X'…'`
+literal for a value that holds a NUL or is non-ASCII BINARY, and they
+alias the binary pair to the text pair. Rust's `String` is UTF-8 with no
+encoding tag. There the pair is real: a binary value is held one char
+per byte (U+0000–U+00FF), `escape_binary` writes `X'…'` for any NUL or
+high byte, and `column_binary` reads a BLOB back the same way. `find_by`
+on a binary column escapes through the same method, so a lookup by
+digest matches the bytes the INSERT stored. Spinel binds parameters, so
+`Binary` binds through `bind_text`.
+
+The other shims treat a value as its UTF-8 bytes (none of them emits
+`Digest::BLAKE3`). Crystal, C#, Elixir, Go, Kotlin and Python write
+`X'…'` when the value holds a NUL, since a NUL inside a quoted literal
+ends the SQL text (Python's sqlite3 refuses it outright), and the text
+literal otherwise. Go and Elixir, whose strings can hold bytes that are
+not UTF-8, also write `X'…'` for those, and Python for the surrogate
+escapes its reader decodes them to. Crystal, C# and Python decode a BLOB
+cell, which their drivers hand back as bytes, as UTF-8. On PostgreSQL
+(`db_pg.rb`) the column is `bytea`: `escape_binary` writes bytea's hex
+input format, `'\x…'`, and `column_binary` decodes the text result
+format, hex or (under `bytea_output = escape`) the escape format, into
+an ASCII-8BIT string, as Rails reads it.
+
+**Known gaps.**
+- **JRuby** reads a binary column through JDBC `getString`, which
+  decodes the BLOB as UTF-8, so bytes that are not valid UTF-8 (most
+  digests) do not round-trip. Writes are correct (`X'…'`).
+- **Rust `Digest::BLAKE3`** hashes its argument's UTF-8 bytes. A value
+  read back from a binary column is one char per byte, so one holding a
+  byte at or above 0x80 hashes differently from CRuby, which hashes the
+  raw bytes. Hashing text, the usual case and what the pinned test
+  exercises, agrees.
+
+**`Digest::BLAKE3`** is typed in the stdlib registry next to MD5/SHA1/
+SHA256, and it exists only where a runtime has it: CRuby, from the digest
+gem 3.3.0 or later (an emitted Gemfile that uses it declares the gem), and
+Rust, from the `blake3` crate (declared in Cargo.toml only when a body
+calls it). Every other target refuses the call with an error
+(`project.rs::report_digest_blake3`). Pinned by `tests/binary_digest.rs`.
 
 ### An absent UNSIGNED cookie reads as `""`, not `nil`
 
@@ -1354,6 +1408,76 @@ What is still not on the wire from that endpoint is the `Cache-Control`
 header — `expires_in` records it and emits nothing, the entry below —
 which the suite's test reads through the harness rather than the wire.
 
+### A passkey is the webauthn gem's check, on Ruby, JRuby and Spinel
+
+`WebAuthn::Credential.options_for_create` / `options_for_get`, their
+`as_json`, `from_create` / `from_get` and `verify` (passkey registration
+and sign-in, the webauthn gem's relying-party half) were refused on
+spinel: `WebAuthn` was a constant of an unknown gem, and `as_json` on the
+options was read as ActiveSupport's Object extension. The gem is now in
+the catalog, so the options type as the gem's classes and `as_json` is
+their own method (the browser's options JSON, Symbol keys in camelCase).
+Ruby and JRuby declare and require the real gem. On spinel the façade
+file (`runtime/ruby/webauthn_facade.rb`, raising, the write-path rule
+every gem façade follows) is swapped by `spin_shape` for
+`require "webauthn"` when the app names `WebAuthn`, and the manifest
+declares the spinel-webauthn spin package
+(github.com/sology/spinel-webauthn), the same seam bcrypt and rqrcode use.
+Every other target refuses each reference (`lower::ruby_family_gems`).
+
+The package is the gem's code where the gem is pure Ruby, and writes out
+the parts of its dependencies a relying party needs (a CBOR decoder, COSE
+keys, the ES256 / PS256 / RS256 checks over spinel's openssl package).
+Its tests compare each answer with the gem's under CRuby. Attestation
+formats that need X.509 chains raise `AttestationStatementVerificationError`,
+which is what the gem answers for them without root certificates; a
+browser asked for the default `attestation: "none"` sends none.
+
+The package is pinned: spin's manifest `ref` takes a tag or branch only,
+so the tree also writes a `spin.lock` naming the package's commit, and
+spin checks what it fetches against it.
+
+An initializer's `WebAuthn.configure do |config| ... end` is run at boot
+as written (`ingest::boot_program`, listed in `gems::BOOT_CONFIGURED`):
+the real gem's configuration on Ruby and JRuby, the package's on Spinel.
+Without it the program would run with the gem's default relying party,
+whose `verify` raises "Unspecified expected origin". Not yet: `config`
+inside the block is untyped (the gem catalog types no block parameter),
+so a setting the package lacks fails when Spinel compiles the tree, not
+at `check`.
+
+### A gem with a C extension is carried as installed, and Spinel builds its C
+
+An installed gem the app names that nothing models or ports is compiled
+from source when it is plain Ruby (`ingest::auto_source_gems`). A gem
+with an `ext/` used to be refused there, so its constants were an
+unknown gem's on Spinel (and, without a Tapioca RBI, unknown constants
+on every target). Now one whose extension is C (an `extconf.rb` over
+`.c`/`.h` sources, no C++, Rust, Java or assembly) and that depends on
+no other gem is an extension gem (`App::extension_gems`):
+
+- **Spinel.** `carry_extension_gems` copies the installed gem into the
+  tree as a spin path package at `vendor/cext/<gem>/`: its `lib/` at the
+  package root, where its `require`s resolve, and its `ext/` beside it,
+  less CRuby's build output (`Makefile`, objects, the built `.so` /
+  `.bundle`). `spin_shape` adds `<gem> = { path = "vendor/cext/<gem>" }`
+  to `spin.toml`, and spin builds the `ext/` through Spinel's C extension
+  layer (matz/spinel#7210), which runs the gem's `extconf.rb` under the
+  host CRuby for its flags. Each emitted file naming one of the gem's
+  constants requires it, as Bundler would.
+- **Analysis.** `ingest::extension_gem_surface` gives the analyzer the
+  gem's surface as a gem boundary: the classes, methods and constants its
+  `lib/` declares, read as an RBI (a method without a `sig` is untyped),
+  and the ones its C defines through `rb_define_*`. Each class is open
+  (`dynamic`), since a scan of C calls is not an enumeration.
+- **CRuby and JRuby** load the installed gem, as before.
+
+A gem whose C needs an API the layer does not have yet fails `spin build`
+naming the gem, rather than building a tree where the constant raises.
+A C++ or Rust extension keeps the unknown-gem error.
+`tests/emit_and_run/extension_gem_package.rs` builds a small C extension
+gem through `spin test` and pins the C++ case.
+
 ### `ActionCable.server` exists; the registry did not say so
 
 `runtime/spinel/action_cable.rb` has had `ActionCable.server`,
@@ -1473,13 +1597,15 @@ Two residues, both smaller than they look:
   touch each run inside `Model.transaction`, an exception from their
   callbacks rolls the whole write back, and a ROLLBACK drops the held
   commit callbacks.
-* **The update hook is unguarded.** Rails registers its touch with
-  `if: :saved_changes?` and skips the parent when the child's save
-  changed nothing. This runtime's `save` issues an unconditional
-  UPDATE, so there is no no-op save for the guard to catch and the
-  condition would never be false. A save that writes the same bytes
-  therefore moves the parent's `updated_at` where Rails leaves it —
-  which busts a cache entry early rather than serving a stale one.
+* **The update hook asks `_wrote_on_update?`.** Rails registers its
+  touch with `if: :saved_changes?` and skips the parent when the
+  child's save changed nothing. On the Ruby family a save with nothing
+  pending writes nothing, and `_wrote_on_update?` answers from
+  `saved_changes`, so the parent is left alone as in Rails. A strict
+  target's `save` writes the whole row every time and answers true, so
+  there a save that writes the same bytes still moves the parent's
+  `updated_at` — which busts a cache entry early rather than serving a
+  stale one.
 
 Rails also SKIPS the create and destroy registrations when the
 association carries a `counter_cache:` (the counter update touches on
@@ -1798,7 +1924,7 @@ broadcast had already gone out. `scripts/campfire-cable-walk` splices
 header. What this runtime does not have is the third option Rails
 actually uses: enqueue now, run elsewhere, later.
 
-### Queued jobs are serialized payloads, durable only under `:sidekiq`
+### Queued jobs are serialized payloads
 
 On the ruby, jruby and spinel lanes, a served app's `perform_later`
 queues an ActiveJob-format JSON payload: the `job.serialize` hash of
@@ -1809,10 +1935,27 @@ and a record deleted in between raises
 `ActiveJob::DeserializationError`, which `discard_on` drops. The codecs
 come from the job's `perform_later` call sites, and
 `tests/active_job_payload.rs` holds the format to Rails' own output.
+On the Ruby family (ruby, jruby, spinel), a `perform` with named
+keywords (`def perform(car, count:, label: "x")`) gets wrappers with
+the same parameter list, and its keywords go
+into one trailing Hash marked `_aj_ruby2_keywords`, as ActiveJob writes
+them, and come back by name. An optional keyword whose value equals
+its literal default is left out, as Rails leaves out a keyword the
+caller omits, and reads back as that default; with every keyword left
+out there is no Hash at all, as Rails writes none, and a missing key
+or Hash reads as the default (`keyword_given?`). Two known differences
+from Rails: the keys are written in `perform`'s order, not the call
+site's, and a caller that passes the default explicitly gets no key
+where Rails would write one; `perform` receives the same values either
+way. A `**` splat at a call site keeps the job's Proc (an error under
+`:sidekiq`). A `perform` with a `**rest` keyword, a block, `...`, or a
+keyword default that isn't a literal (which only `perform` can
+evaluate, at run time) gets no wrapper, and each call to its
+`perform_later` or `perform_now` is an error.
 
 **What is still missing.**
 
-- **Durability, unless the app is on Sidekiq.** By default the payloads
+- **Durability requires a durable adapter.** By default the payloads
   sit in a process-local Array. Nothing is retried (`retry_on` is
   inert), nothing is scheduled (`set(wait:)` is dropped), and nothing
   survives a restart. An app whose `ApplicationJob` sets
@@ -1821,11 +1964,26 @@ come from the job's `perform_later` call sites, and
   envelope (`runtime/spinel/sidekiq_push.rb`, `sidekiq_redis.rb`):
   `SADD queues` and `LPUSH queue:<name>`, or `ZADD schedule` for a
   literal `set(wait:)` or `set(wait_until:)` that lands in the future.
-  Redis comes from `Sidekiq.configure_client`'s `url:` and `password:`
-  only: an app on `:sidekiq` without a `url:` there is an error, with
-  no fallback to `REDIS_PROVIDER`, `REDIS_URL` or localhost. The connection is one per
-  process, with 1-second connect and read timeouts, and a refused or
-  dropped connection, the first one included, is retried once. A job
+  Redis comes from `Sidekiq.configure_client`'s `config.redis = { … }`:
+  an app on `:sidekiq` without a `url:` there is an error, with no
+  fallback to `REDIS_PROVIDER`, `REDIS_URL` or localhost. `password:`,
+  `username:` and `db:` override the URL's (each a String literal,
+  `ENV["NAME"]` or `ENV.fetch("NAME"[, "default"])`, `db:` an Integer
+  literal too). `timeout:` (or `network_timeout:`), `connect_timeout:`
+  and `read_timeout:` are literal seconds, 3 when the app gives none, as
+  Sidekiq passes it. `reconnect_attempts:` is an Integer or an Array of
+  delays, as redis-client reads it: a refused or dropped connection, the
+  first one included, is retried that many times, once without a wait
+  when the app gives none (or `false`, which Sidekiq's `||= 1` keeps).
+  On ruby and jruby redis-rb also retries once inside a command. The
+  connection is one per process. A key that would connect somewhere, or
+  some way, the app didn't ask for is an error on `:sidekiq`: TLS
+  (`ssl:`, `ssl_params:`), Sentinel (`sentinels:`, `role:`, `name:`),
+  `id:` (spinel-redis sends no `CLIENT SETNAME`; `id: nil` is fine),
+  `path:`, `host:`, `port:`, `namespace:`, `nodes:`, `protocol: 2`, and
+  a value of an honored key in a form ingest doesn't read. The pool's
+  `size:`, `pool_timeout:` and `pool_name:`, `driver:`, `write_timeout:`
+  and `logger:` change nothing here and are warnings. A job
   held for COMMIT is dropped when an `after_commit` callback raises, as
   Rails drops it, and the caller sees the callback's error. A non-literal `set(...)` is an error
   under `:sidekiq`, and `set(priority:)` is dropped with a warning.
@@ -1833,8 +1991,15 @@ come from the job's `perform_later` call sites, and
   (`sidekiq-adapter-not-honored`) and run the jobs in process. A pushed
   job carries `"retry":true`, or the job's literal `sidekiq_options`
   (`retry`, `retry_queue`, `retry_for`, `dead`), where Sidekiq writes
-  them. TLS (`rediss://`) and per-job adapters are still missing.
-- **The worker role has no heartbeat.** The same build runs the pushed
+  them. TLS (`rediss://`) and per-job durable adapters are still missing.
+  A literal Symbol or String `inline`/`test` setter on the exact job class
+  selects immediate/held dispatch, including that class's reopenings.
+  This exemption does not resolve inherited, constant, computed or runtime
+  adapter changes. It models dispatch, not Rails' inline/test serialization:
+  an Object argument can still execute/be held where Rails raises SerializationError.
+  An app carrying Solid Queue's record models uses its SQL runner:
+  payloads go to `solid_queue_jobs`, and the drain claims those records.
+- **The worker role writes no job metrics.** The same build runs the pushed
   jobs as `./app sidekiq` (spinel) or `ruby sidekiq.rb` (ruby, jruby),
   a Sidekiq 8.1 server process with BasicFetch
   (`runtime/spinel/sidekiq/sidekiq_worker.rb`); a Ruby Sidekiq process
@@ -1865,9 +2030,19 @@ come from the job's `perform_later` call sites, and
   error goes on to Sidekiq's rules. A handler with a block, a computed
   option or an exception class the tree doesn't define is an error
   (`job-handler-unsupported`) at its call; `after_discard` is dropped
-  with a warning. The heartbeat Sidekiq's Web UI
-  reads (and the process count the scheduler scales by) is still
-  missing. Under
+  with a warning. A heartbeat thread writes what a Sidekiq 8.1.7
+  process writes every 10 seconds, so the Web UI's Busy page and
+  `Sidekiq::ProcessSet` list the worker: the processed and failed
+  counts (`stat:processed`, `stat:failed`, per day too), its running
+  jobs in `<identity>:work`, and the process hash under `processes`
+  (`info` with Sidekiq's fields, its `version` `"8.1.7"` and its
+  `labels` holding `"roundhouse"`; `-g` sets its `tag`, the directory's
+  name by default). The Web UI's Quiet, Stop and thread-dump buttons
+  reach it through that beat, as TSTP, TERM and TTIN do; at shutdown
+  it leaves `processes`, and the scheduler drops processes whose
+  heartbeat expired, as Sidekiq's poller does, and counts Roundhouse
+  workers when it spaces its polls. Sidekiq 8's job metrics (the Web
+  UI's Metrics tab) are not written. Under
   config/cable.yml's `adapter: redis`, every process's broadcasts go
   out as `PUBLISH <channel_prefix>:<stream>`, as Action Cable's Redis
   adapter sends them, and each server process delivers what it
@@ -1884,7 +2059,16 @@ come from the job's `perform_later` call sites, and
   an untyped value, or nothing typed at all keeps its closure, with a
   `job-closure-fallback` warning naming the parameter. Lobsters'
   `ResticJob`, `WalCheckpointJob` and `MastodonSyncListJob` are the
-  corpus cases.
+  corpus cases. Under `:sidekiq` or Solid Queue's SQL runner, this is
+  an error instead: a closure cannot reach the durable store. It names
+  the job and unsupported payload at the enqueue call or a literal
+  recurring task's class declaration. Under SQL-backed Solid Queue an
+  unused enqueue wrapper, including a `perform_now`-only job, needs no
+  durable payload. Sidekiq still refuses it at the job declaration.
+  Omitted default arguments and mixed primitive types at one argument
+  position are also refused: the existing payload writer cannot encode
+  those shapes, although Rails can. The in-process adapter keeps its
+  closure behavior. No new serializers are supplied here.
 - **One queue in process.** `queue_name` is recorded, but every entry
   drains in arrival order. Under `:sidekiq` it names the Redis queue.
 - **The test adapter keeps closures.** `assert_enqueued_with` still
@@ -2299,7 +2483,18 @@ keeps `count:`, `format`, `inclusion` and `numericality` keep
 picks the details on that attribute and answers their messages, so the
 read is exact under any `errors.format`, and `:base` is an attribute
 like any other. The form builder's `field_with_errors` wrapper asks the
-same question with `any?`.
+same question with `any?`. A field known only at run time — a block
+parameter, a method's parameter, a local — reads the same when its type
+is a Symbol or a String: `errors[field]` and `errors.messages_for(field)`
+are `error_messages_for(...)` and `errors.full_messages_for(field)` is
+`error_full_messages_for(...)`, a Symbol field turned into the String
+the reader takes (a String is passed as it is). Such a field, and a
+String literal, are read so only on a model's errors: an app's own
+`errors` (a Hash keyed by String, say) answers `[]` itself. A field of
+any other type, an untyped local say, is not grounded, because nothing
+proves which String it would read: `messages_for` and
+`full_messages_for` report an error, and `errors[field]` stays a dynamic
+`[]` with its residue warning.
 
 `errors.to_hash` groups the same details by attribute:
 `ActiveSupport.errors_to_hash(error_details)`, in the order of each
@@ -2311,13 +2506,24 @@ no detail, so `to_hash` leaves it out; Rails' Errors has no `<<`.
 `[:field]`, `key?` or the emptiness questions, is
 `ActiveSupport.errors_messages(error_details)`: the same Hash with
 Rails' `[]` default, frozen. `errors.attribute_names` is
-`errors_attribute_names`, each attribute once, frozen. Both are gaps on
-a strict target as `to_hash` is, except under `render json:`, which
+`errors_attribute_names`, each attribute once, frozen.
+`errors.group_by_attribute` is
+`ActiveSupport.errors_group_by_attribute(error_details)`: the same
+grouping, but a plain Hash with no default and not frozen, as
+`Enumerable#group_by` answers it. Each of those helpers is a gap on a
+strict target as `to_hash` is, except under `render json:`, which
 writes `Base#errors_json` on every target. `errors.include?`, `key?`
 and `has_key?` ask `error_messages_for(...).any?`, so they reach every
 target; a field that is not a Symbol or String literal is an error,
 because the accumulator's own `include?` would ask its full messages
 and answer false.
+
+`errors.to_a` is Rails' alias for `full_messages`, which is what
+`errors` already holds here, so every target reads a `dup` of the
+accumulator: Rails builds a new Array on each call, so a kept answer
+does not grow with later errors. `errors.objects` is the `ActiveModel::Error`s
+Rails collects, which is `error_details`: the lowering reads it as that
+field, and what it yields reads as an iteration's does.
 
 Iterating `errors` (`each`, `map`, `collect`, `select`, `filter`,
 `reject`, `find`, `detect`, `all?`, `first`, and `any?`, `none?` and
@@ -2332,9 +2538,13 @@ error on that field with that Symbol type, and with a String type asks
 the field's messages, as Rails does. `errors.where(:field, :type)` is
 the `error_details` on that field, of that type when one is given, so
 what it answers reads like an iteration's. `errors.delete(:field)` is
-`ActiveSupport.errors_delete(errors, error_details, "field")`, which
-drops the field's entries from both, index for index, and answers their
-messages or nil; like `to_hash`, it is a gap on a strict target. Without a block, `any?`, `none?` and `count` keep
+`ActiveSupport.errors_delete(errors, error_details, "field", false,
+nil)`, which drops the field's entries from both, index for index, and
+answers their messages or nil; given a type, `errors.delete(:field,
+:type)`, it drops only the entries of that type — a Symbol, or the
+String a message was added with, which Rails' `Error#type` answers for
+such an error — and answers their messages, or nil when none matched.
+Like `to_hash`, it is a gap on a strict target. Without a block, `any?`, `none?` and `count` keep
 asking the full messages, which answer the same.
 
 `errors.details` is `ActiveSupport.errors_details(error_details)`, the
@@ -2359,10 +2569,27 @@ attribute is humanized, as `human_attribute_name` falls back to.
 once each, or an `import` with options beyond a Symbol `attribute:`,
 is an error. Both helpers are gaps on a strict target.
 
+`errors.copy!(other)` drops the record's own errors and takes copies of
+the other's, its full messages named as the copying model names them,
+by the same rules: `ActiveSupport.errors_copy` clears both arrays and
+imports each of the other's details as `merge!` does, so what the record
+holds is its own, and dropping one from either leaves the other whole.
+Copying a record's own errors is a no-op, as Rails' `deep_dup` of them
+is, and `copy!` is a gap on a strict target as `merge!` is. Only
+another record's `errors` is grounded: Rails' `copy!` takes an `Errors`,
+and given a record it keeps that record's `Errors` where its Array goes.
+A copy keeps the message the other model's lookup chose; Rails looks it
+up again for the copying model, so a model-scoped locale message for
+the copier is not used.
+
 A `belongs_to` checks its record where it is declared, among the
 `validates`, so its error lists in Rails' order, and its type is
 `:blank`: Rails validates the association's presence with `message:
-:required`, which picks the text and leaves the type.
+:required`, which picks the text and leaves the type. The check reads
+the association, as Rails does, so a record assigned in memory counts
+once the writer has kept it; a polymorphic one is checked through its
+reader alone, since the class to query is the row's `<assoc>_type` and
+the runtime's unsaved key is 0 rather than nil.
 
 Every one of these rewrites matches an `errors` send as its receiver,
 which `&.` hides behind a local (`(t = record.errors) && t.m`).
@@ -2382,8 +2609,9 @@ compile in Rust or Go. The class sits in `active_record/base.rb` so
 `Base`'s own bodies type against it.
 
 **What it costs.** A message pushed by anything other than those two
-lowerings has no detail beside it. `errors.delete` with a type is not
-modeled, nor are the option values `details` would answer; an
+lowerings has no detail beside it. `errors.delete` with options
+(`delete(:field, :type, count: 2)`) is not modeled, nor are the option
+values `details` would answer; an
 `errors <<` written by hand pushes a message no field claims. A dotted
 attribute (`comments.body`) is named by humanizing it, where Rails
 looks under the association's namespace first. `errors.add` reads its record twice
@@ -3039,7 +3267,16 @@ Three gaps remain, all on spinel's side:
   literal prefix (`t("statuses.#{v}")`) folds every translation under
   the prefix into a `case` on the normalized key, falling back to the
   missing answer or `default:`. Where such a key names a subtree, Rails
-  answers a Hash; here it raises `NotImplementedError`. A key with no
+  answers a Hash; here it raises `NotImplementedError`. A literal key
+  that names a node of Strings, written `t("term.js").to_json` (a
+  template handing its strings to a script), folds to the JSON Rails
+  writes for that Hash, per locale: keys in the files' order, `<`, `>`
+  and `&` escaped, and U+2028 / U+2029 escaped as
+  `config.active_support.escape_js_separators_in_json` says (off under
+  `config.load_defaults` 8.1 or later, on before it, the app's own
+  setting winning). With options, or
+  over a node holding an Array, a number or a nil, it stays an error;
+  `escape_html_entities_in_json` is taken as Rails' default (on). A key with no
   literal prefix, or one reaching more than 400 translations, is an
   error rather than a guess. A `Rails::Engine` gem's `config/locales`
   load before the app's, read where Bundler installed the gem
@@ -3085,25 +3322,36 @@ Three gaps remain, all on spinel's side:
   each message was added on, as `errors[:field]`'s are (see above).
   A form over a record that is not one of the app's models (a form
   object, say) is not wrapped, even when it has errors.
-- **`config.after_initialize` blocks do not run at boot.** campfire has
-  two: `Room::MessagesCount.ensure!` (its counter triggers, which
-  `schema.rb` cannot dump) and starting the WAL checkpointer outside
-  tests. The test suite gets the first through its `load_fixtures`
-  override, which is read; a served tree gets neither.
+- **`config.after_initialize` blocks run at boot only in the spellings
+  `ingest::after_initialize` reads**: a block with no parameters that
+  reads no local around it, at the top of an initializer, in
+  `config/application.rb`'s class body, or inside
+  `Rails.application.configure`. Each entry runs them once it has opened
+  the database and set up the job drain, before it serves or works off a
+  job. campfire's two (`Room::MessagesCount.ensure!` and starting the WAL
+  checkpointer outside tests) run this way. Hooks inside an initializer's
+  top-level `if defined?(Rails::Server)`, with no `else` and nothing else
+  in its body, run from the entries that serve (the Spinel server and
+  `config.ru`), as Rails runs them under `rails server` only. A block
+  under any other guard or in any other spelling is not run, and the
+  initializer ledger reports it.
 - **`Rails.application.env_config` holds what is set and is consulted
   for nothing**: a forgery failure always renders the 422 that
   `action_dispatch.show_exceptions = :rescuable` asks for.
-- **`save` writes the whole row; only `touch` writes what changed.**
-  Rails' partial writes UPDATE the changed columns; this runtime's
-  `_adapter_update` writes every column the record loaded. A bare
-  `touch` (and so `belongs_to … touch: true`) UPDATEs `updated_at`
-  alone (`_adapter_touch`), which is what keeps campfire's
-  trigger-maintained `rooms.messages_count` correct when a message
-  touches its room. A `save`/`update` of a record loaded before a
-  trigger moved one of its columns still writes the stale value back. The
-  same goes for two jobs the Sidekiq worker runs at once on one
-  record: the later `save` writes back every column it loaded, so the
-  earlier job's change is lost where Rails would keep it.
+- **`save` writes what changed on ruby, jruby and spinel; the other
+  targets write the whole row.** On the ruby-family targets,
+  `_adapter_update` UPDATEs only the columns with a pending change, as
+  Rails' partial writes do, and a save with nothing pending runs no
+  UPDATE and leaves `updated_at` alone. `update_columns` and
+  `update_column` write only the columns they name. So two jobs the
+  Sidekiq worker runs at once on one record each keep their change when
+  they change different columns, and a column a database trigger moved
+  (campfire's `rooms.messages_count`) is written back only when the
+  record changed it too. A record with no Dirty baseline (one the
+  runtime didn't load or save) writes every column. The strict targets
+  track no pending changes, so their `_adapter_update` still writes every
+  column the record loaded; a bare `touch` UPDATEs `updated_at` alone
+  (`_adapter_touch`) everywhere.
 
 ### `HashWithIndifferentAccess` is a String-keyed Hash; a call converts its keys at the site
 
@@ -3488,6 +3736,63 @@ Rails with the gem installed and no `SENTRY_DSN` also transmits
 nothing, so the *delivery* half of this is not a divergence for an
 unconfigured deployment; the lost detail is.
 
+### A gem's Rack middleware: rack-attack on CRuby, and on Spinel once matz/spinel#11154 lands
+
+A gem compiled from source (`ingest::auto_source_gems`) that is a Rack
+middleware runs where Rails runs it. Four general pieces carry it, none of
+them about rack-attack itself:
+
+- **Its initializer settings run.** A `config/initializers/` statement
+  whose holder is an unknown gem (`Rack::Attack.throttle(...)`) names that
+  gem's constant, which brings the gem in from source
+  (`App::boot_gem_constants`); once it is in, the statement joins the boot
+  program (`ingest::boot_program`) on both ruby-family trees, as the app's
+  own statements do.
+- **Its Railtie's `app.middleware.use(Klass)` is read**
+  (`ingest::railtie_middleware`, `App::gem_middlewares`). `use` appends, so
+  the middleware sits inside Rails' RequestId and Runtime and before the
+  routes: a response it answers itself (rack-attack's 429) carries
+  `X-Request-Id` and `X-Runtime`. CRuby stacks the real gem's class in
+  `Main.run_rack` (`runtime/spinel/scaffold/ruby_overlay/runtime/gem_middleware.rb`, written over per app); Spinel
+  builds the request's Rack env (`project::spinel_gem_middleware`) and runs
+  the stack from `Main.dispatch_app`, with the routes at its bottom. The
+  Spinel stack is built per request where Rails builds it once: the app at
+  its bottom holds that request's objects. A middleware that keeps state in
+  its own instance would see a fresh one each time. An insertion with
+  arguments, or by `insert_before` / `insert_after`, is reported
+  unsupported.
+- **The Rack pieces Rails has loaded before any gem exist first.**
+  `ActionDispatch::Journey::Router::Utils.normalize_path`
+  (`runtime/spinel/action_dispatch_journey.rb`) is required ahead of the
+  gems on both trees, as rack-attack's `PathNormalizer` tests for it while
+  it loads. On Spinel, rack 3.2's `Rack::Request` (`runtime/spinel/rack_request.rb`:
+  `ip` with its trusted-proxy and `Forwarded` / `X-Forwarded-For` reading,
+  the path and method reads) and the holding half of `SimpleDelegator`
+  (`runtime/spinel/delegate_spinel.rb`) stand in; the ruby family loads
+  rack's and Ruby's own instead. SimpleDelegator's forwarding is not
+  there: it sends by a run-time name, which Spinel does not compile, so a
+  call that needs it stays a refusal.
+- **The Spinel server records the peer.** `REMOTE_ADDR`, and so
+  `Rack::Request#ip` and `request.remote_ip`, is the connection's address
+  (`sp_net_peer_ip`, matz/spinel#11147); a UNIX-socket connection has none.
+
+The rest is the gem's own code. `Forwardable`'s `def_delegators` becomes
+forwarding methods with the target's parameters (`ingest::forwardable`).
+A constant the gem reads that no locked gem could define is Ruby's
+NameError where it runs, and `defined?(C) && …` / `if defined?(C)` guard
+like `return unless defined?(C)` (`ingest::absence_guards`). A gem class
+whose class method answers false without such a constant
+(rack-attack's `DalliProxy.handle?`) and that nothing else names is never
+instantiated, so its instance methods are left out of the Spinel tree.
+
+**Not yet on Spinel:** `Rack::Attack::Cache#store=`'s `proxy.new(store)`
+reads a Class out of `BaseProxy`'s `@@proxies`, and Spinel's class sets
+cannot yet tell the nil an element read adds from a builtin Class object,
+so the call reaches `String.new` and refuses the store (matz/spinel#11154).
+With that, the rest of the app compiles. Integration tests of the emitted
+harness call the router directly, so the middleware is not in their path
+on either tree; Rails' integration tests go through it.
+
 ### rack-mini-profiler: the panel, request, SQL and render timings on Spinel, nothing on CRuby
 
 On the Spinel tree the gem is a package, `runtime/gems/rack_mini_profiler/`
@@ -3541,10 +3846,10 @@ What differs:
 - **Only the three files the panel loads are served** from
   `/mini-profiler-resources/`; the gem's other `html/` files (speedscope,
   the templates) are a 404.
-- **The user key is empty.** The gem keys unviewed results by
-  `Rack::Request#ip`, and the Spinel server does not record the peer
-  address (`request.remote_ip` is empty on this tree generally), so every
-  client shares one list.
+- **The user key over a UNIX socket is empty.** The gem keys unviewed
+  results by `Rack::Request#ip`, the address the Spinel server reads off
+  each connection (`sp_net_peer_ip`); a UNIX-socket connection has none,
+  so its clients share one list.
 - **A response the gem sends without a Content-Type** (the results 404)
   gets the server's `text/html; charset=utf-8`.
 - **The CSP nonce attribute is empty**, as on the CRuby tree; Rails fills
@@ -4101,7 +4406,7 @@ table it prints, and the gaps in it:
 | global_ids, sgids.generate | 4/4, 5/5 | |
 | sgids.verify | 19/24 | |
 | app_verifiers.blob_id / envelope / data | 8/8, 3/3, 7/7 | fixed with this entry: the blob verifier signed with signed-id's envelope |
-| encrypted_cookies.verify / generate | 20/20, 8/8 | `cookies.encrypted`; see "`cookies.encrypted` is Rails' encrypted cookie jar" below |
+| encrypted_cookies.verify / generate | 20/20, 8/8 | `cookies.encrypted` and the session store; see "`cookies.encrypted` is Rails' encrypted cookie jar" and "The session cookie is Rails' CookieStore" below |
 | csrf | 0/208 | not implemented |
 | passwords | 0/45 | not held |
 
@@ -4120,12 +4425,7 @@ path the runtime follows (`SignedGlobalId` unverified read), so a
 mention renders; any other attachable signed by an older install does
 not.
 
-**Not implemented.** The session cookie is SIGNED where Rails'
-`CookieStore` ENCRYPTS it (AES-256-GCM under
-`"authenticated encrypted cookie"`), so a Rails `_campfire_session` is
-not read after a migration — the flash and the CSRF secret start over,
-while the user stays signed in (the `session_token` cookie is signed and
-verifies). CSRF tokens are the session's own, unmasked (see
+**Not implemented.** CSRF tokens are the session's own, unmasked (see
 `runtime/spinel/request_forgery_protection.rb`'s header), so a form
 rendered by Rails does not post to the emit. Passwords: the ruby family
 runs the bcrypt gem; spinel's package is not yet held to these vectors.
@@ -4580,14 +4880,56 @@ pre-5.2 cookie without metadata), CRuby and the spinel binary alike.
   it. Rails records the expiry inside the encrypted envelope, so a
   copied short-lived cookie stops reading server-side. Only
   `.permanent` sets one. The signed jar has the same gap.
-- **The session cookie** is still the signed one (see "Not
-  implemented" in the vectors entry above): `cookies.encrypted[<session
-  key>]` reads nil in an emitted app until the session store writes
-  through this jar.
 - **Link cost (spinel):** AES-GCM comes from spinel's `packages/openssl`,
   which `runtime/spinel/message_digest.rb` requires, so every spinel web
   app now links libssl/libcrypto and a build host needs the OpenSSL
   headers.
+
+### The session cookie is Rails' CookieStore - CLOSED (ours, 2026-10-15)
+
+**Was:** the ruby family SIGNED the session (HMAC-SHA1 under
+"signed cookie") over its own `k=v` encoding and kept each flash message
+in a signed cookie of its own (`flash_notice`, `flash_alert`). Values
+came back as Strings, a session Rails wrote read as empty and Rails
+could not read ours, and an app whose Action Cable connection authorizes
+from `cookies.encrypted[session_options[:key]]` refused every handshake
+(401; the browser reconnects forever) while the same app worked under
+Puma.
+
+**Now (measured against Rails 8.1.4, `load_defaults 8.1`):** the
+session is `cookies.encrypted[<session key>]`'s value (see
+"`cookies.encrypted` is Rails' encrypted cookie jar" above for the
+format): the session as JSON, with the flash inside it as
+`"flash" => {"discard" => [], "flashes" => {...}}`
+(`runtime/spinel/cookie_store.rb`).
+`tests/emit_and_run/encrypted_session_cookie.rs` and its spinel twin
+run a sign-in, the `/cable` handshake and the flash through the emitted
+app, read a cookie Rails minted, and have Rails read the one the app
+wrote (the Rails half skips where the railties and actionpack gems are
+not installed).
+
+**Left as they are, each stated where it lives:**
+
+- **Not read:** `session_store` options other than `key:`
+  (`expire_after`, `domain`, `secure`), as before.
+- **`session_id`:** Rails gives a session its 32-hex `session_id` when
+  the session is first written in a request; here it is added when the
+  cookie is written, so `session[:session_id]` is nil during that first
+  request.
+- **`reset_session`** deletes the cookie; Rails writes one holding only
+  a fresh `session_id`. The app sees an empty session either way.
+- **Writes:** the cookie is written when the session's JSON changed;
+  Rails rewrites it (with a new IV) on every request that loaded the
+  session. A flash the request never read is dropped with the rest of
+  the shown ones, where Rails keeps it for the next request
+  (`Flash#to_persisted`, as before this change); flash keys other than
+  `notice` and `alert` are not read.
+- **The cookie name** defaults to `_session` when the app declares no
+  `session_store`; Rails derives `_<app>_session` from the application
+  name, so such an app's Rails cookie is not found under the default.
+- **Old cookies:** the signed `k=v` session and the `flash_notice` /
+  `flash_alert` cookies this runtime wrote before read as nothing: users
+  of an emitted app sign in once more after the upgrade.
 
 ### Signed cookies interoperate with Rails — CLOSED (ours)
 

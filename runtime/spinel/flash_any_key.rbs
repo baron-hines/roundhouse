@@ -8,12 +8,20 @@ module ActionDispatch
     @discard: Array[String]
 
     def initialize: (?Hash[String, untyped]? other) -> void
+    def begin_carry: () -> nil
+    def carry_other: (String key, untyped value) -> nil
+    def carried: (String key) -> nil
     def notice: () -> untyped
     def notice=: (untyped value) -> untyped
     def alert: () -> untyped
     def alert=: (untyped value) -> untyped
     def notice_was: () -> untyped
     def alert_was: () -> untyped
+    def keep: (?(String | Symbol)? key) -> untyped
+    def keep_all: () -> Flash
+    def discard: (?(String | Symbol)? key) -> untyped
+    def discard_all: () -> Flash
+    def discard_key: (String k) -> String
     def []: (String | Symbol key) -> untyped
     def []=: (String | Symbol key, untyped value) -> untyped
     def fetch: (String | Symbol key, ?untyped default) -> untyped
@@ -25,8 +33,6 @@ module ActionDispatch
     def to_session_value: () -> Hash[String, untyped]?
     def merge: (Hash[String, untyped] other) -> Flash
 
-    def self.signed_cookie: (untyped value, String name) -> String
-    def self.cookie_flashes: (String raw, String name) -> Hash[String, untyped]
   end
 
   class FlashNow

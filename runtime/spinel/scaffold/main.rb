@@ -23,8 +23,7 @@
 # `configure`); under spinel the FFI-backed shim only emits when
 # `runtime/sqlite_adapter` is in the require graph.
 # The whole require chain (see boot.rb). Kept in its own file so
-# `test/test_helper.rb` can load the app without loading this one,
-# which starts a server.
+# `test/test_helper.rb` can load the app without loading this one.
 require_relative "boot"
 require_relative "runtime/cgi_io"
 
@@ -164,7 +163,9 @@ module Main
   # setup).
   #
   # When `BLOG_DB` env var names a path, configure SqliteAdapter
-  # against that file. Otherwise default to the Rails-traditional
+  # against that file. Otherwise the database config/database.yml names
+  # for RAILS_ENV (development when unset), as Rails opens it, and failing
+  # that the Rails-traditional
   # `storage/development.sqlite3` — persisted across requests and
   # consistent with every other target's default. The archive ships
   # `storage/.keep`, so the directory exists for first-run open.
@@ -179,10 +180,17 @@ module Main
   # bans` from a file whose `bans` table is right there on disk.
   def self.default_db_path
     db_path = ENV["BLOG_DB"]
-    (!db_path.nil? && !db_path.empty?) ? db_path : "storage/development.sqlite3"
+    return db_path if !db_path.nil? && !db_path.empty?
+    # config/database.yml for RAILS_ENV, as Rails picks it (boot.rb's
+    # AppDatabase, generated from the file at transpile time).
+    env = ENV["RAILS_ENV"].to_s
+    configured = AppDatabase.path_for(env.empty? ? "development" : env)
+    configured.nil? ? "storage/development.sqlite3" : configured
   end
 
-  def self.configure_default_adapter!
+  # Open the database without touching its schema (db:migrate and
+  # db:prepare decide what to do with it).
+  def self.connect_default_adapter!
     return unless ActiveRecord.adapter.nil?
     path = Main.default_db_path
     # SqliteAdapter.configure delegates to Db.configure (single shared
@@ -190,7 +198,20 @@ module Main
     # Level-3 lowerer-emitted `_adapter_*` path read through one handle.
     SqliteAdapter.configure(path)
     ActiveRecord.adapter = SqliteAdapter
-    Schema.statements.each { |sql| SqliteAdapter.execute_ddl(sql) }
+  end
+
+  # Open the database for serving. A database that was never set up gets
+  # the schema and the versions it includes recorded (as db:prepare
+  # loads it); a set-up one is left alone, as Rails' server does not migrate, and its
+  # pending migrations are named on stderr.
+  def self.configure_default_adapter!
+    return unless ActiveRecord.adapter.nil?
+    Main.connect_default_adapter!
+    pending = ActiveRecord::Migrator.boot(Schema.statements, Migrations.schema_versions, Migrations.all, Rails.env.to_s)
+    if !pending.empty?
+      $stderr.puts pending.length.to_s + " pending migration(s): " + pending.join(", ") +
+        "; `" + $PROGRAM_NAME + " db:migrate` applies them"
+    end
   end
 
   # True for request paths that map to a file under static/: the
@@ -296,12 +317,11 @@ module Main
     @route_table ||= [RouteTable.root] + RouteTable.table + ActiveStorage::Routes.table
   end
 
-  # Tep::Server callback. Routes, runs the controller, copies
-  # status/body/location back, and persists per-request flash via
-  # cookies (one flash_<key> each) so a `redirect_to … notice:`
-  # shows once on the redirect target and is then swept — matching the
-  # cookie-backed Rack path in ruby_overlay/main.rb. Session is still a
-  # fresh per-request object (not yet cookie-persisted), same as Rack.
+  # Tep::Server callback. Routes, runs the controller and copies
+  # status/body/location back; the flash rides the session cookie
+  # (`persist_session`), so a `redirect_to … notice:` shows once on the
+  # redirect target and is then swept, as on the Rack path in
+  # ruby_overlay/main.rb.
   # How often the job fiber looks for work, in seconds. A cooperative
   # poll rather than a wakeup because there is nothing to wake on: the
   # queue is a plain Array and the enqueue happens on another fiber
@@ -368,7 +388,10 @@ module Main
     started = ActionDispatch::Runtime.clock_time
     request_obj = ActionDispatch::Request.new
     request_obj.request_id = ActionDispatch::RequestId.make(req.req_headers.fetch("x-request-id", ""))
-    Main.dispatch_request(req, res, request_obj)
+    # Not for an asset: Rails' Static answers it above the session middleware, with no cookie verified.
+    Main.restore_session(req, request_obj) unless Main.static_asset?(req.path)
+    GemMiddleware.dispatch(req, res, request_obj)
+    Main.persist_session(res, request_obj)
     return nil if res.file_path.length > 0 || res.upgrading_ws
     res.headers[ActionDispatch::RequestId::HEADER] =
       request_obj.request_id.to_s
@@ -376,6 +399,40 @@ module Main
     unless res.headers.keys.any? { |k| k.downcase == "x-runtime" }
       res.headers[ActionDispatch::Runtime::HEADER] = ActionDispatch::Runtime.header_value(started)
     end
+    nil
+  end
+
+  # Cookie-carried session: restore the whole session from the session
+  # cookie (url-encoded k=v pairs; empty when absent or garbled).
+  # Persisted after the action only when the encoding changed — an
+  # action that leaves the session untouched emits no Set-Cookie.
+  #
+  # The NAME comes from `Rails.application.session_cookie_key`, not a
+  # literal: apps declare it via `config.session_store :cookie_store,
+  # key: "..."`, which ingest lifts onto the Rails::Application reopen
+  # (framework default "_session" when they don't). App code reads the
+  # same accessor, and the two must agree — lobsters'
+  # `remove_unknown_cookies` deletes every cookie whose key isn't the
+  # configured one, so a literal here would clear the session on every
+  # request.
+  #
+  # ENCRYPTED, Rails' JSON cookie store (runtime/cookie_store.rb): a value
+  # that does not decrypt for this cookie name restores as an empty
+  # session. `roundhouse.session.in` is the restored session's PLAIN JSON —
+  # what the persist step compares against, since the cookie itself
+  # differs on every write (a fresh IV): an untouched session writes no
+  # Set-Cookie and a rejected one is not rewritten until the action
+  # changes it.
+  #
+  # Not in `dispatch_request` beside the controller: Rails' session
+  # middleware sits above Warden's and the routes, which read it first.
+  def self.restore_session(req, request_obj)
+    session_cookie = Rails.application.session_cookie_key
+    restored = ActionDispatch::CookieStore.restore(
+      req.cookies.fetch(session_cookie, ""), session_cookie)
+    request_obj.session = restored
+    request_obj.env["rack.session"] = restored
+    request_obj.env["roundhouse.session.in"] = ActionDispatch::CookieStore.payload(restored)
     nil
   end
 
@@ -416,8 +473,13 @@ module Main
 
     request_format = :html
     request_path = req.path
+    # The format the URL PINS, for `negotiate_format` (a pinned format
+    # beats `Accept`, as `params[:format]` does in Rails). The `Accept`
+    # sniff below does NOT pin: it only seeds `request_format`.
+    explicit_format = ""
     if request_path.end_with?(".json")
       request_format = :json
+      explicit_format = "json"
     end
     # Router.match owns format-suffix matching and its literal-path fallback.
     # Passing the full path also lets an explicit `/feed.json` route match.
@@ -441,7 +503,40 @@ module Main
       end
     end
 
-    matched = ActionDispatch::Router.match(verb, request_path, Main.route_table)
+    # A request constraint reads the request before its route is chosen
+    # (`RouteTable.match_asking`), so what it can ask is filled in first.
+    request_obj.request_method = verb
+    request_obj.path = request_path
+    request_obj.remote_ip = req.remote_host
+    request_obj.host = req.req_headers.fetch("host", "localhost")
+    # `request.headers` follows Rails' HTTP-to-CGI env mapping. Copy all
+    # parsed headers, not just those the dispatcher itself reads: cache
+    # validators, `Accept-Encoding`, and `Turbo-Frame` are consumed by
+    # application code after dispatch. Write directly into the RBS-pinned
+    # env field so each value keeps its poly-hash representation. This
+    # includes `X-Forwarded-Proto`, CSRF/origin/fetch metadata, auth, and
+    # content type; keeping one mapping avoids a drifting header allowlist.
+    req.req_headers.each do |name, value|
+      request_obj.env[ActionDispatch::Http::Headers.env_name_from_header(name)] = value
+    end
+    request_obj.env["roundhouse.listener"] = req.listener_transport
+    # config.assume_ssl: TLS ends at a proxy that forwards plain http.
+    # Rails' AssumeSSL marks the request https before the action, so
+    # secure cookies and absolute redirects use https.
+    if AppEnvironment.serving_assume_ssl?
+      request_obj.env["HTTPS"] = "on"
+      request_obj.env["HTTP_X_FORWARDED_PROTO"] = "https"
+      request_obj.env["rack.url_scheme"] = "https"
+    end
+    last_segment = request_path.split("/").last.to_s
+    extension = last_segment.include?(".") ? last_segment.split(".").last.to_s : ""
+    request_obj.format = ActionDispatch::MimeNegotiation.format_name(
+      extension,
+      req.req_headers.fetch("accept", ""),
+      req.req_headers.fetch("x-requested-with", ""),
+      req.req_headers.fetch("content-type", "")
+    )
+    matched = RouteTable.match_asking(verb, request_path, Main.route_table, request_obj)
     if matched.nil?
       # No route: the format is the `?format=` param, a trusted Accept,
       # or the path's extension (Main.render_not_found).
@@ -460,6 +555,7 @@ module Main
     # formats one at a time — a Symbol materialized from a runtime
     # String is a shape the strict targets do not share.
     path_format = matched.path_params.fetch("format", "")
+    explicit_format = path_format unless path_format.empty?
     request_format = :json if path_format == "json"
     request_format = :turbo_stream if path_format == "turbo_stream"
     request_format = :rss if path_format == "rss"
@@ -486,14 +582,33 @@ module Main
     if path_format.empty?
       if matched.req_format == :rss
         request_format = :rss
+        explicit_format = "rss"
         matched.path_params["format"] = "rss"
       elsif matched.req_format == :json
         request_format = :json
+        explicit_format = "json"
         matched.path_params["format"] = "json"
       elsif matched.req_format == :xml
         request_format = :xml
+        explicit_format = "xml"
         matched.path_params["format"] = "xml"
       end
+    end
+
+    # The `?format=json` QUERY parameter: Rails reads `params[:format]`,
+    # route and path parameters over query ones, so it pins only when
+    # nothing above did. Same literal comparisons as above. A PRESENT but
+    # empty value still pins, to a format no template or arm answers
+    # (Rails reads `Mime[""]` as no format at all, so a `respond_to` is a
+    # 406); it is spelled "none" here since "" means unpinned.
+    query_format = req.req_params.fetch("format", "").to_s
+    if explicit_format.empty? && req.req_params.key?("format")
+      explicit_format = query_format.empty? ? "none" : query_format
+      request_format = :json if query_format == "json"
+      request_format = :turbo_stream if query_format == "turbo_stream"
+      request_format = :rss if query_format == "rss"
+      request_format = :xml if query_format == "xml"
+      request_format = :js if query_format == "js"
     end
 
     controller = Main.instantiate_controller(matched.controller)
@@ -508,6 +623,7 @@ module Main
     controller.params = params
     controller.path_parameters = matched.path_params
     Main.nest_upload_parts(controller.params, req.upload_parts) if req.upload_parts.length > 0
+    RouteTable.route_defaults(matched.defaults, params, matched.path_params)
     # Typed request object + per-request context statics. Helpers are
     # module functions with no controller in scope; the emit rewrites
     # their bare `request` reads to `ActionController::Current.request`
@@ -540,25 +656,6 @@ module Main
     # is a valid poly-member write and never constructs the competing hash.
     request_obj.env["REQUEST_METHOD"] = verb
     user_agent = req.req_headers.fetch("user-agent", "")
-    # `request.headers` follows Rails' HTTP-to-CGI env mapping. Copy all
-    # parsed headers, not just those the dispatcher itself reads: cache
-    # validators, `Accept-Encoding`, and `Turbo-Frame` are consumed by
-    # application code after dispatch. Write directly into the RBS-pinned
-    # env field so each value keeps its poly-hash representation. This
-    # includes `X-Forwarded-Proto`, CSRF/origin/fetch metadata, auth, and
-    # content type; keeping one mapping avoids a drifting header allowlist.
-    req.req_headers.each do |name, value|
-      request_obj.env[ActionDispatch::Http::Headers.env_name_from_header(name)] = value
-    end
-    request_obj.env["roundhouse.listener"] = req.listener_transport
-    # config.assume_ssl: TLS ends at a proxy that forwards plain http.
-    # Rails' AssumeSSL marks the request https before the action, so
-    # secure cookies and absolute redirects use https.
-    if AppEnvironment.serving_assume_ssl?
-      request_obj.env["HTTPS"] = "on"
-      request_obj.env["HTTP_X_FORWARDED_PROTO"] = "https"
-      request_obj.env["rack.url_scheme"] = "https"
-    end
     # `user_agent` is ALSO a separate reader slot. The overlay twin's
     # `user_agent` reads `@env["HTTP_USER_AGENT"]`; the shared runtime's
     # (`runtime/ruby/action_dispatch/request.rb`) returns `@user_agent`,
@@ -583,53 +680,27 @@ module Main
     controller.query_string = request_obj.query_string
     ActionController::Current.request = request_obj
     ActionController::Current.controller = controller
-    # Cookie-carried session: restore the whole session from the session
-    # cookie (url-encoded k=v pairs; empty when absent or garbled).
-    # Persisted below only when the encoding changed — an action that
-    # leaves the session untouched emits no Set-Cookie.
-    #
-    # The NAME comes from `Rails.application.session_cookie_key`, not a
-    # literal: apps declare it via `config.session_store :cookie_store,
-    # key: "..."`, which ingest lifts onto the Rails::Application reopen
-    # (framework default "_session" when they don't). App code reads the
-    # same accessor, and the two must agree — lobsters'
-    # `remove_unknown_cookies` deletes every cookie whose key isn't the
-    # configured one, so a literal here would clear the session on every
-    # request.
-    session_cookie = Rails.application.session_cookie_key
-    # SIGNED (runtime/signed_cookies.rb): a value that does not
-    # verify restores as an empty session. `session_in` is the restored
-    # session's PLAIN encoding — what the persist step below compares
-    # against, so an untouched session writes no Set-Cookie and a
-    # rejected one is not rewritten until the action changes it.
-    restored = ActionDispatch::Session.from_signed_cookie(
-      req.cookies.fetch(session_cookie, ""), session_cookie)
-    session_in = restored.to_cookie
-    controller.assign_http_session(restored)
+    controller.assign_http_session(request_obj.session)
     # Controller-level cookie access (`cookies[:k]` reads, `cookies[:k] = v`
     # records writes surfaced as Set-Cookie below). The inbound jar is the
     # request's parsed cookies (String-keyed Tep.str_hash); the CookieJar
     # normalizes keys so Symbol-constant indexing (`cookies[:tag_filters]`)
     # resolves. Same shared ActionController::CookieJar the CRuby overlay uses.
     controller.cookies = ActionController::CookieJar.new(req.cookies)
-    # Inbound flash: each message rides its own SIGNED cookie
-    # (flash_<key>; runtime/signed_cookies.rb) — one that
-    # does not verify reads as no message, so a client cannot make the
-    # next page show text of its choosing. Load
-    # through the constructor (NOT flash[:k]=) so to_persisted's show-once
-    # diff sees them as carried-in (value == @notice_was) and sweeps them.
-    inbound_flash = ActionDispatch::Flash.new
-    # Every `flash_<key>` cookie, not only notice/alert: lobsters' layout shows `flash[:error]` / `[:success]`.
-    req.cookies.each do |cname, cvalue|
-      if cname.start_with?("flash_")
-        ActionDispatch::Flash.cookie_flashes(cvalue, cname).each do |key, value|
-          inbound_flash[key] = value
-        end
-      end
-    end
-    controller.flash = ActionDispatch::Flash.new(inbound_flash.to_h)
+    controller.cookies = controller.request.adopt_cookie_jar(controller.cookies)
+    # Inbound flash: the messages the session carries under "flash", as
+    # Rails keeps them (runtime/cookie_store.rb), so a client cannot make
+    # the next page show text of its choosing. Loaded through the
+    # constructor (NOT flash[:k]=) so to_persisted's show-once diff sees
+    # them as carried-in and sweeps them.
+    controller.flash = ActionDispatch::Flash.new(ActionDispatch::CookieStore.inbound_flash(request_obj.session))
+    request_obj.flash = controller.flash
     controller.request_format = request_format
     controller.accepts_any_format = Main.accepts_any_format?(req.req_headers.fetch("accept", ""))
+    controller.accept_header = req.req_headers.fetch("accept", "")
+    controller.accepted_format_names = ActionDispatch::MimeNegotiation.accepted_formats(controller.accept_header)
+    controller.explicit_format = explicit_format
+    controller.explicit_format_registered = explicit_format.empty? || !Mime[explicit_format].nil?
     # Rails' `Vary: Accept` on a render whose format came from the Accept
     # header (runtime/action_dispatch/mime_negotiation.rb). A `format`
     # param - the path extension, `?format=`, a route's own format -
@@ -664,13 +735,32 @@ module Main
       res.status = 400
       res.body = "<h1>400 Bad Request</h1>"
       return
+    rescue ActionController::UnknownFormat
+      # A `respond_to` none of whose arms answers the request's format:
+      # Rails' rescue_responses answer :not_acceptable, and
+      # PublicExceptions renders the status page in the requested format.
+      res.status = 406
+      res.body = controller.unacceptable_body
+      res.headers["Content-Type"] = controller.unacceptable_content_type
+      return
     rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotSaved, ActionController::InvalidAuthenticityToken
       # Not a 500: Rails' rescue_responses answer these with 422.
       res.status = 422
       res.body = "<h1>422 Unprocessable Content</h1>"
       return
+    rescue ActionController::UnknownFormat
+      # Rails' rescue_responses answer it with 406; the default app ships no public/406.html, so the body is empty.
+      res.status = 406
+      res.body = ""
+      return
     end
 
+    Main.write_response(controller, req, res, request_obj, request_format)
+  end
+
+  # What the action left on the controller, written to the response: the routed action's and an endpoint's
+  # (`Main.run_endpoint`) alike.
+  def self.write_response(controller, req, res, request_obj, request_format)
     socket = request_obj.env["roundhouse.websocket"]
     if socket.is_a?(Faye::WebSocket)
       res.start_websocket(socket.accept_key, socket.driver)
@@ -733,24 +823,6 @@ module Main
       i += 1
     end
 
-    # Outbound flash: persist messages set THIS request for the NEXT one.
-    # `to_persisted` returns only the entries this request set (show-once);
-    # clear any inbound cookie that wasn't re-persisted so a consumed flash
-    # doesn't stick on the next nav.
-    persisted = controller.flash.to_persisted
-    persisted.each do |kind, pv|
-      if !pv.is_a?(String) || pv.length > 0
-        fname = "flash_" + kind
-        Main.set_flash_cookie(res, fname, ActionDispatch::Flash.signed_cookie(pv, fname), request_obj.ssl?)
-      end
-    end
-    req.cookies.each do |cname, cvalue|
-      if cname.start_with?("flash_") && cvalue.length > 0
-        value = persisted.fetch(cname[6, cname.length - 6], "")
-        Main.clear_flash_cookie(res, cname) if value.is_a?(String) && value.empty?
-      end
-    end
-
     # Outbound cookies: serialize whatever the action recorded via
     # `cookies[:k] = v` / `cookies.permanent[:k] = v` as Set-Cookie. Empty
     # on a read-only request (the common GET path), so this is a no-op there.
@@ -770,34 +842,75 @@ module Main
       # `cookies.permanent` — without it the cookie ends with the browser.
       exp = jar.flag_expires(cname)
       copts["Expires"] = exp if exp.length > 0
+      copts["Max-Age"] = "0" if jar.deleted?(cname)
       res.set_cookie(cname, out_cookies[cname], copts)
       ci += 1
     end
-
-    # Session persistence: re-encode whatever the action (or a lazy
-    # CSRF token generated during the layout render above) left in the
-    # session; Set-Cookie only on change. An emptied session
-    # (reset_session) clears the cookie. Runs after the render so
-    # lazily-created tokens are captured, and on redirects too (login
-    # sets `session[:u]` then 302s).
-    # `request.session_options[:skip] = true` (lobsters'
-    # `clear_session_cookie`) leaves the cookie alone, as Rails'
-    # session middleware skips its commit.
-    session_out = controller.session.to_cookie
-    if session_out != session_in && !request_obj.session_skip?
-      if session_out == ""
-        Main.clear_flash_cookie(res, session_cookie)
-      else
-        Main.set_flash_cookie(res, session_cookie,
-          ActionDispatch::Session.signed_cookie(session_out, session_cookie), request_obj.ssl?)
-      end
-    end
   end
 
-  # Flash cookies are HttpOnly + Path=/; the read side is server-only
-  # (no JS access). A set carries the message to the next request; a
-  # clear (empty value + Max-Age=0) expires a consumed one.
-  def self.set_flash_cookie(res, name, value, secure)
+  # Rails' `Controller.action(name)` endpoint (Devise's FailureApp, and the action its recall names), run on the
+  # request the routes were given: the controller is set up as a routed one is, with the request's own params,
+  # and its answer is written where a routed action's is.
+  def self.run_endpoint(req, res, request_obj, controller, action)
+    controller.params = request_obj.params
+    controller.request = request_obj
+    controller.query_string = request_obj.query_string
+    ActionController::Current.request = request_obj
+    ActionController::Current.controller = controller
+    controller.assign_http_session(request_obj.session)
+    controller.cookies = ActionController::CookieJar.new(req.cookies)
+    controller.cookies = controller.request.adopt_cookie_jar(controller.cookies)
+    # Not a new Flash when the request already holds one: Rails' flash is the request's, so the routes' controller and an endpoint it reaches (Devise's recall after `flash.now[:alert] =`) share it.
+    held_flash = request_obj.flash
+    flash = held_flash.nil? ? ActionDispatch::Flash.new(ActionDispatch::CookieStore.inbound_flash(request_obj.session)) : held_flash
+    controller.flash = flash
+    # Not read back from the controller: Devise's FailureApp delegates `flash` to the request, which holds none yet.
+    request_obj.flash = flash
+    request_format = request_obj.format.to_sym == :json ? :json : :html
+    controller.request_format = request_format
+    controller.process_action(action)
+    rack = controller.rack_response
+    if rack.nil?
+      Main.write_response(controller, req, res, request_obj, request_format)
+    else
+      # Not written again from the controller: the Rack response it was handed is its answer, the body and headers already the shared `res`'s.
+      res.status = rack[0].to_i
+      res.body = rack[2].join
+    end
+    nil
+  end
+
+  # Session persistence: re-encode whatever the action (or a lazy
+  # CSRF token generated during the layout render) left in the
+  # session; Set-Cookie only on change. An emptied session
+  # (reset_session) clears the cookie. Runs on redirects too (login
+  # sets `session[:u]` then 302s).
+  # `request.session_options[:skip] = true` (lobsters'
+  # `clear_session_cookie`) leaves the cookie alone, as Rails'
+  # session middleware skips its commit.
+  # Not at the end of `dispatch_request`: Rails commits above the gems' middleware, so what one writes or answers itself counts.
+  def self.persist_session(res, request_obj)
+    session_cookie = Rails.application.session_cookie_key
+    session_in = request_obj.env.fetch("roundhouse.session.in", "").to_s
+    # The flash goes into the session first, as Rails' `commit_flash` puts it there, for the routes' controller and an endpoint alike.
+    held_flash = request_obj.flash
+    ActionDispatch::CookieStore.commit_flash(request_obj.session, held_flash) unless held_flash.nil?
+    session_out = ActionDispatch::CookieStore.payload(request_obj.session)
+    if session_out != session_in && !request_obj.session_skip?
+      if request_obj.session.to_hash.empty?
+        Main.clear_session_cookie(res, session_cookie)
+      else
+        Main.set_session_cookie(res, session_cookie,
+          ActionDispatch::CookieStore.cookie_value(request_obj.session, session_cookie), request_obj.ssl?)
+      end
+    end
+    nil
+  end
+
+  # The session cookie is HttpOnly + Path=/ + SameSite=Lax, as Rails'
+  # store writes it; the read side is server-only (no JS access). A clear
+  # (empty value + Max-Age=0) expires an emptied session.
+  def self.set_session_cookie(res, name, value, secure)
     opts = Tep.str_hash
     opts["Path"] = "/"
     opts["HttpOnly"] = +""
@@ -806,7 +919,7 @@ module Main
     res.set_cookie(name, value, opts)
   end
 
-  def self.clear_flash_cookie(res, name)
+  def self.clear_session_cookie(res, name)
     opts = Tep.str_hash
     opts["Path"] = "/"
     opts["Max-Age"] = "0"
@@ -819,10 +932,11 @@ end
 # via `require_relative "main"` from tests, the dispatch isn't
 # triggered — tests call Main.run themselves with constructed I/O.
 #
-# Spinel-AOT entry: configure DB, register the Action Cable transport,
-# then start the scheduled Tep server with Main as the app. This file
-# is the spinel-target main.rb — only consumed by `make build` →
-# compiled native binary. The CRuby development path uses
+# Spinel-AOT entry: `Main.start` (below) configures the DB, registers
+# the Action Cable transport, then starts the Tep server with Main as
+# the app. This file is the spinel-target main.rb — the compile root
+# (`bin/blog.rb`) requires it and calls `Main.start`, and `make build`
+# compiles that root to the native binary. The CRuby development path uses
 # `ruby_overlay/main.rb` (Puma/Rack), which keeps the
 # `__FILE__ == $PROGRAM_NAME` guard because under Puma the file is
 # required, not invoked directly.
@@ -841,13 +955,14 @@ class MainApp
   end
 end
 
-# Unconditional entry — the spinel-compiled binary's sole purpose is
-# to start the server. `if __FILE__ == $PROGRAM_NAME` would have
-# gated this in CRuby script mode, but under spinel-AOT `__FILE__`
-# is the source file name (`"main.rb"`) and `$PROGRAM_NAME` is the
-# binary's argv[0] (e.g. `"./build/blog"`), so the guard always
-# returns false. The Ruby-overlay sibling keeps the guard for its
-# Puma/Rack-required-from-config.ru shape.
+# The start of the spinel-compiled binary, as a method. The compile
+# root (`bin/blog.rb`) calls it with ARGV. Requiring this file starts no
+# server: it runs the boot chain only (boot.rb), so a test can load it,
+# and a program that links the tree as a library (spinel's --ext-entry)
+# calls `Main.start` at the time it chooses. The boot chain is not
+# deferred. With no SECRET_KEY_BASE and no stored key it writes
+# `storage/secret_key_base` (runtime/local_secret.rb), so a host whose
+# tree is read-only gives the key before it loads this file.
 #
 # CLI surface. Flags override the PORT/WORKERS env vars; --help exits
 # before any DB or server setup runs. Parsed with a plain while loop
@@ -857,123 +972,149 @@ end
 # runtime/sidekiq_worker.rb). No socket is served, so no in-process
 # drain thread, and a Cable transport only to publish to Redis; jobs a
 # job enqueues still push to Redis.
-if ARGV.length > 0 && ARGV[0] == "sidekiq"
-  SidekiqWorker.prepare_pool(ARGV)
-  Main.configure_default_adapter!
-  Db.checkpoint_in_background!
-  ActiveJob.register_drain
-  # A job's broadcasts go to the web processes through Redis when
-  # config/cable.yml says `adapter: redis` (runtime/redis_cable.rb).
-  Broadcasts.set_transport(Cable::Transport.new) if RedisCable.enabled?
-  SidekiqWorker.cli(ARGV)
-end
-port = (ENV["PORT"] || "3000").to_i
-workers = (ENV["WORKERS"] || "1").to_i
-binding_arg = ""
-unix_bind = ENV["UNIX_BIND"].to_s
-i = 0
-while i < ARGV.length
-  arg = ARGV[i]
-  if arg == "--help" || arg == "-h"
-    puts "usage: " + $PROGRAM_NAME + " [options]"
-    puts ""
-    puts "  -p, --port N     listen port (default 3000; PORT env)"
-    puts "  -w, --workers N  prefork N processes (default 1; WORKERS env)"
-    puts "  -b, --binding IP bind to IP (BINDING env; default localhost in development, 0.0.0.0 otherwise)"
-    puts "      --unix-bind URL add unix:///absolute/path?mode=600 (UNIX_BIND env; default disabled)"
-    puts "  -h, --help       show this help and exit"
-    puts "  sidekiq [options]  run jobs from Redis instead of serving HTTP (sidekiq --help)"
-    puts ""
-    puts "  OS workers per process: one per core; SPINEL_WORKERS=N caps it"
-    puts "  TEP_SERVER=fiber runs the fiber-per-connection server instead"
-    puts "    (HTTP only, one thread; the measurement lane, matz/spinel#4306)"
-    puts "  SQLite file: BLOG_DB env (default storage/development.sqlite3)"
-    exit(0)
-  elsif (arg == "--port" || arg == "-p") && i + 1 < ARGV.length
-    port = ARGV[i + 1].to_i
-    i += 2
-  elsif (arg == "--workers" || arg == "-w") && i + 1 < ARGV.length
-    workers = ARGV[i + 1].to_i
-    i += 2
-  elsif (arg == "--binding" || arg == "-b") && i + 1 < ARGV.length
-    binding_arg = ARGV[i + 1]
-    i += 2
-  elsif arg == "--unix-bind" && i + 1 < ARGV.length
-    unix_bind = ARGV[i + 1]
-    i += 2
-  else
-    $stderr.puts "unknown option: " + arg + " (try --help)"
-    exit(1)
+module Main
+  def self.start(argv)
+    if argv.length > 0 && argv[0] == "sidekiq"
+      SidekiqWorker.prepare_pool(argv)
+      Main.configure_default_adapter!
+      Db.checkpoint_in_background!
+      ActiveJob.register_drain
+      # A job's broadcasts go to the web processes through Redis when
+      # config/cable.yml says `adapter: redis` (runtime/redis_cable.rb).
+      Broadcasts.set_transport(Cable::Transport.new) if RedisCable.enabled?
+      SidekiqWorker.cli(argv)
+    end
+    port = (ENV["PORT"] || "3000").to_i
+    workers = (ENV["WORKERS"] || "1").to_i
+    # `db:migrate` / `db:prepare`, as `bin/rails` names them: run against the
+    # same database the server opens, then exit.
+    command = argv.length > 0 ? argv[0] : ""
+    if command == "db:migrate" || command == "db:prepare"
+      Main.connect_default_adapter!
+      begin
+        ran = if command == "db:migrate"
+                ActiveRecord::Migrator.migrate(Migrations.all, Rails.env.to_s)
+              else
+                ActiveRecord::Migrator.prepare(Schema.statements, Migrations.schema_versions, Migrations.all, Rails.env.to_s)
+              end
+        puts command + ": " + ran.to_s + " migration(s) applied"
+      rescue ActiveRecord::MigrationError => e
+        $stderr.puts command + ": " + e.message
+        exit(1)
+      end
+      exit(0)
+    end
+    binding_arg = ""
+    unix_bind = ENV["UNIX_BIND"].to_s
+    i = 0
+    while i < argv.length
+      arg = argv[i]
+      if arg == "--help" || arg == "-h"
+        puts "usage: " + $PROGRAM_NAME + " [options]"
+        puts "       " + $PROGRAM_NAME + " db:migrate | db:prepare"
+        puts ""
+        puts "  -p, --port N     listen port (default 3000; PORT env)"
+        puts "  -w, --workers N  prefork N processes (default 1; WORKERS env)"
+        puts "  -b, --binding IP bind to IP (BINDING env; default localhost in development, 0.0.0.0 otherwise)"
+        puts "      --unix-bind URL add unix:///absolute/path?mode=600 (UNIX_BIND env; default disabled)"
+        puts "  -h, --help       show this help and exit"
+        puts "  sidekiq [options]  run jobs from Redis instead of serving HTTP (sidekiq --help)"
+        puts ""
+        puts "  OS workers per process: one per core; SPINEL_WORKERS=N caps it"
+        puts "  TEP_SERVER=fiber runs the fiber-per-connection server instead"
+        puts "    (HTTP only, one thread; the measurement lane, matz/spinel#4306)"
+        puts "  SQLite file: BLOG_DB env, else config/database.yml for RAILS_ENV, else storage/development.sqlite3"
+        puts "  db:migrate runs pending migrations; db:prepare sets up a new"
+        puts "    database (the schema and its versions, then newer migrations)"
+        puts "    or migrates an existing one"
+        exit(0)
+      elsif (arg == "--port" || arg == "-p") && i + 1 < argv.length
+        port = argv[i + 1].to_i
+        i += 2
+      elsif (arg == "--workers" || arg == "-w") && i + 1 < argv.length
+        workers = argv[i + 1].to_i
+        i += 2
+      elsif (arg == "--binding" || arg == "-b") && i + 1 < argv.length
+        binding_arg = argv[i + 1]
+        i += 2
+      elsif arg == "--unix-bind" && i + 1 < argv.length
+        unix_bind = argv[i + 1]
+        i += 2
+      else
+        $stderr.puts "unknown option: " + arg + " (try --help)"
+        exit(1)
+      end
+    end
+    if port <= 0 || port > 65535
+      $stderr.puts "invalid port: " + port.to_s
+      exit(1)
+    end
+    # The listen address as `rails server` picks it: -b, else BINDING, else
+    # localhost in development and 0.0.0.0 in every other environment.
+    if binding_arg.empty?
+      binding_env = ENV["BINDING"].to_s
+      rails_env = ENV["RAILS_ENV"].to_s
+      binding_arg = if !binding_env.empty?
+        binding_env
+      elsif rails_env.empty? || rails_env == "development"
+        "localhost"
+      else
+        "0.0.0.0"
+      end
+    end
+    # An address-specific listener is not shared across prefork processes
+    # (SO_REUSEPORT is the every-interface listener's), so -w N > 1 needs it.
+    if workers > 1 && binding_arg != "0.0.0.0"
+      $stderr.puts "--workers " + workers.to_s + " needs --binding 0.0.0.0 (one listener per process shares only that address)"
+      exit(1)
+    end
+    Tep::APP.bind_host = binding_arg
+    Sock.sphttp_install_term_handlers
+    unix_listener = Tep::UnixListener.new(unix_bind)
+    unix_listener.open
+    begin
+    Main.configure_default_adapter!
+    # Serving, so WAL checkpoints move off the request path: a background
+    # thread runs them instead of some request's COMMIT
+    # (Db.checkpoint_in_background!).
+    Db.checkpoint_in_background!
+    # Wire model after-commit Turbo Stream broadcasts to the live WebSocket
+    # fan-out. Without this, broadcasts only land in the in-memory log.
+    Broadcasts.set_transport(Cable::Transport.new)
+    # Background jobs go on the scheduler instead of running at the call
+    # site. `register_drain` is what flips `perform_later` from dispatching
+    # to enqueueing (see `lower::job_class_side`): a job is only handed to a
+    # queue once something has said it will drain it, so a tree that never
+    # reaches this line keeps the inline behaviour rather than dropping work
+    # into an Array nobody reads.
+    ActiveJob.register_drain
+    # Under queue_adapter :sidekiq jobs go to Redis instead; say where.
+    SidekiqPush.announce if JobRegistry.sidekiq?
+    Thread.new do
+      Main.job_loop
+    end
+    # The server announces itself by the app's own name (its GlobalID app
+    # name, which ingest writes into config/application.rb), not by the
+    # binary's file name.
+    Tep::APP.name = Rails.application.global_id_app
+    # Tep::Server::Threaded is the thread-per-connection server: a green
+    # thread per connection, every wait a park (recv, write, sleep, and the
+    # timed idle waits), so a held-open WebSocket costs a small stack and
+    # the OS workers run other connections' Ruby meanwhile. It replaced the
+    # fiber-per-connection server, whose poll loop sat above a blocking
+    # write in C that no Ruby scheduler could see.
+    #
+    # TEP_SERVER=fiber runs the server it replaced, Tep::Server::Scheduled,
+    # from the same binary: the two designs measured back to back with only
+    # the environment differing (matz/spinel#4306). HTTP only; see the note
+    # at the top of tep/server_scheduled.rb.
+    if (ENV["TEP_SERVER"] || "thread") == "fiber"
+      Tep::Server::Scheduled.new(MainApp.new).run(port, workers, false, unix_listener)
+    else
+      Tep::Server::Threaded.new(MainApp.new).run(port, workers, false, unix_listener)
+    end
+    ensure
+      unix_listener.close
+    end
   end
-end
-if port <= 0 || port > 65535
-  $stderr.puts "invalid port: " + port.to_s
-  exit(1)
-end
-# The listen address as `rails server` picks it: -b, else BINDING, else
-# localhost in development and 0.0.0.0 in every other environment.
-if binding_arg.empty?
-  binding_env = ENV["BINDING"].to_s
-  rails_env = ENV["RAILS_ENV"].to_s
-  binding_arg = if !binding_env.empty?
-    binding_env
-  elsif rails_env.empty? || rails_env == "development"
-    "localhost"
-  else
-    "0.0.0.0"
-  end
-end
-# An address-specific listener is not shared across prefork processes
-# (SO_REUSEPORT is the every-interface listener's), so -w N > 1 needs it.
-if workers > 1 && binding_arg != "0.0.0.0"
-  $stderr.puts "--workers " + workers.to_s + " needs --binding 0.0.0.0 (one listener per process shares only that address)"
-  exit(1)
-end
-Tep::APP.bind_host = binding_arg
-Sock.sphttp_install_term_handlers
-unix_listener = Tep::UnixListener.new(unix_bind)
-unix_listener.open
-begin
-Main.configure_default_adapter!
-# Serving, so WAL checkpoints move off the request path: a background
-# thread runs them instead of some request's COMMIT
-# (Db.checkpoint_in_background!).
-Db.checkpoint_in_background!
-# Wire model after-commit Turbo Stream broadcasts to the live WebSocket
-# fan-out. Without this, broadcasts only land in the in-memory log.
-Broadcasts.set_transport(Cable::Transport.new)
-# Background jobs go on the scheduler instead of running at the call
-# site. `register_drain` is what flips `perform_later` from dispatching
-# to enqueueing (see `lower::job_class_side`): a job is only handed to a
-# queue once something has said it will drain it, so a tree that never
-# reaches this line keeps the inline behaviour rather than dropping work
-# into an Array nobody reads.
-ActiveJob.register_drain
-# Under queue_adapter :sidekiq jobs go to Redis instead; say where.
-SidekiqPush.announce if JobRegistry.sidekiq?
-Thread.new do
-  Main.job_loop
-end
-# The server announces itself by the app's own name (its GlobalID app
-# name, which ingest writes into config/application.rb), not by the
-# binary's file name.
-Tep::APP.name = Rails.application.global_id_app
-# Tep::Server::Threaded is the thread-per-connection server: a green
-# thread per connection, every wait a park (recv, write, sleep, and the
-# timed idle waits), so a held-open WebSocket costs a small stack and
-# the OS workers run other connections' Ruby meanwhile. It replaced the
-# fiber-per-connection server, whose poll loop sat above a blocking
-# write in C that no Ruby scheduler could see.
-#
-# TEP_SERVER=fiber runs the server it replaced, Tep::Server::Scheduled,
-# from the same binary: the two designs measured back to back with only
-# the environment differing (matz/spinel#4306). HTTP only; see the note
-# at the top of tep/server_scheduled.rb.
-if (ENV["TEP_SERVER"] || "thread") == "fiber"
-  Tep::Server::Scheduled.new(MainApp.new).run(port, workers, false, unix_listener)
-else
-  Tep::Server::Threaded.new(MainApp.new).run(port, workers, false, unix_listener)
-end
-ensure
-  unix_listener.close
 end

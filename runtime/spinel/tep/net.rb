@@ -20,6 +20,7 @@ module Sock
   ffi_func :sp_net_listen,                [:int, :int],       :int
   ffi_func :sp_net_accept,                [:int],             :int
   ffi_func :sp_net_accept_nb,             [:int],             :int
+  ffi_func :sp_net_peer_ip,               [:int],             :str
   ffi_func :sp_net_set_nonblock,          [:int],             :int
   ffi_func :sp_net_close,                 [:int],             :int
   ffi_func :sp_net_write_str,             [:int, :str],       :int
@@ -108,7 +109,7 @@ end
       while out.bytesize < n
         # Match the other two drains' per-read deadline. EOF or timeout
         # discards this incomplete drain; Request checks the byte count.
-        if io.wait_readable(5).nil?
+        if io.wait_readable(Tep::BODY_READ_TIMEOUT).nil?
           return ""
         end
         chunk = Sock.sp_net_recv_some(fd, n - out.bytesize).b

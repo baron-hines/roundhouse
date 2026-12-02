@@ -2,13 +2,16 @@
 # Boot chain — every `require_relative` the app needs, in the order it
 # needs them, and NOTHING that starts anything.
 #
-# Split out of main.rb so `test/test_helper.rb` can share it. The two
-# cannot share main.rb itself: the spinel-AOT main.rb boots the server
-# UNCONDITIONALLY (its own comment explains why the
-# `__FILE__ == $PROGRAM_NAME` guard cannot work under AOT — `__FILE__`
-# is "main.rb" and `$PROGRAM_NAME` is the binary's argv[0]), so a test
-# that required it opened `storage/development.sqlite3` and died with
-# `sqlite3_open(...) failed (14)` before running an assertion.
+# Split out of main.rb so `test/test_helper.rb` can share it. When the
+# split was made the two could not share main.rb itself: the spinel-AOT
+# main.rb booted the server at its top level (a
+# `__FILE__ == $PROGRAM_NAME` guard cannot work under AOT —
+# `$PROGRAM_NAME` is the binary's argv[0]), so a test that required it
+# opened `storage/development.sqlite3` and died with
+# `sqlite3_open(...) failed (14)` before running an assertion. main.rb
+# now starts the server in `Main.start`, which only the compile root
+# (`bin/blog.rb`) calls: requiring main.rb runs this chain and starts
+# no server.
 #
 # ONE owner for the order. The harness previously kept its own
 # hand-maintained subset of this list; by the time anyone noticed it was
@@ -30,6 +33,7 @@ require_relative "runtime/db"
 # the stdlib equivalents with semantically-identical implementations
 # for the surface framework Ruby actually uses.
 require_relative "runtime/base64"
+require_relative "runtime/securerandom_active_support"
 # Module-only Shellwords — packages/shellwords reopens String/Array and
 # poisons String#split (PolyArray → C compile fail). See
 # runtime/spinel/shellwords_spinel.rb; defining the module drops
@@ -53,6 +57,14 @@ require_relative "runtime/action_controller_json_render"
 # (Rails' own synonyms and parameters included).
 require_relative "runtime/mime"
 require_relative "runtime/params"
+# Before any gem: rack-attack asks for it while it loads (runtime/action_dispatch_journey.rb).
+require_relative "runtime/action_dispatch_journey"
+# Before any gem: a gem's middleware subclasses it (rack-attack's Rack::Attack::Request).
+require_relative "runtime/rack_request"
+# Before any gem: Warden's manager names it as it answers (runtime/rack_response.rb).
+require_relative "runtime/rack_response"
+# Before any gem: a gem subclasses it (rack-attack's BaseProxy).
+require_relative "runtime/delegate_spinel"
 # ActionText::Content — the coder behind a `has_rich_text` attribute.
 # The RichText RECORD is an ordinary lowered model (it has a table);
 # this is only the value its `body` column reads back as, so it loads
@@ -72,6 +84,7 @@ require_relative "runtime/active_support_duration"
 require_relative "runtime/active_support_ext"
 require_relative "runtime/active_support_calendar"
 require_relative "runtime/active_model_validator"
+require_relative "runtime/active_model_name"
 require_relative "runtime/rails"
 # Not part of runtime/rails: the instrumented Notifications paths keep per-thread state the strict targets' typing gate does not follow.
 require_relative "runtime/active_support_instrumentation"
@@ -127,6 +140,7 @@ require_relative "runtime/active_record_equality_spinel"
 # `transaction_open?` over the Db shim loaded above.
 require_relative "runtime/active_record_db_config"
 require_relative "config/schema"
+require_relative "config/migrations"
 require_relative "runtime/action_dispatch"
 # Typed Request value object (remote_ip / referer / xhr? / env bag) —
 # spinel-tree only; the CRuby overlay keeps its CGI-env-backed Request
@@ -200,6 +214,7 @@ require_relative "runtime/tep/tep"
 # Gem packages (runtime/gems/<gem>/) load right after this line, which
 # `project::apply_gem_packages` finds: they register their hooks here.
 require_relative "runtime/request_hooks"
+require_relative "runtime/gem_middleware"
 require_relative "runtime/faye_websocket"
 # Spinel-only CGI reopen: `require "cgi"` reaches spinel's bundled package
 # and this adds `parse`, which upstream moved to `cgi/core`. CRuby/JRuby use
@@ -237,9 +252,9 @@ require_relative "runtime/request_forgery_protection"
 # Rails' HTTP Token and Basic auth helpers — another reopen of
 # ActionController::Base, ruby-family only (see the file).
 require_relative "runtime/http_authentication"
-# The signatures on the session and flash cookies — the helpers the two
-# dispatchers restore and persist those cookies through (see the file).
-require_relative "runtime/signed_cookies"
+# Rails' encrypted session cookie, and the flash inside it: what the two
+# dispatchers restore and persist the session through (see the file).
+require_relative "runtime/cookie_store"
 # The mocha slot `lower::mocha` prepends to an app method a test stubs
 # (`User#reset_remote_connections`): the guard is in the APP's code, so it
 # runs in production too, where it asks the registry, finds nothing and
@@ -302,6 +317,10 @@ require_relative "runtime/integration_session"
 # Rails 8.1.4's full ActionController::Head options hash is a Ruby-family
 # feature; strict non-Ruby targets keep the bounded shared implementation.
 require_relative "runtime/action_controller_head"
+# `Controller.action(name)`, which a gem's middleware calls (Warden's failure app).
+require_relative "runtime/action_controller_endpoint"
+require_relative "runtime/active_record_attribute_keys"
+require_relative "runtime/route_helpers_routes"
 require_relative "runtime/action_controller_render"
 # Rails' FlashHash keeps any key; the shared Flash keeps notice/alert, which every target can type.
 require_relative "runtime/flash_any_key"
