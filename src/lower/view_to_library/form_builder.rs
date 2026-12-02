@@ -613,6 +613,12 @@ fn emit_select(
             if value.as_str() == "include_blank")
             && matches!(&*v.node, ExprNode::Lit { value: Literal::Bool { value: true } })
     });
+    // `include_blank: "Pick one"` is the blank option's text, with no `label` (Rails gives `label=" "` only to `true`).
+    let include_blank_text = opts.iter().find_map(|(k, v)| match (&*k.node, &*v.node) {
+        (ExprNode::Lit { value: Literal::Sym { value: key } }, ExprNode::Lit { value: Literal::Str { value } })
+            if key.as_str() == "include_blank" => Some(value.clone()),
+        _ => None,
+    });
     let required_blank = placeholder_required(opts);
     // `multiple: true` is select BEHAVIOR too: Rails renders
     // ` multiple="multiple"` (not multiple="true") and marks EVERY
@@ -626,7 +632,7 @@ fn emit_select(
         .iter()
         .filter(|(k, _)| {
             !matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { value } }
-                if matches!(value.as_str(), "include_blank" | "multiple" | "include_hidden"))
+                if matches!(value.as_str(), "include_blank" | "multiple" | "include_hidden" | "prompt"))
         })
         .cloned()
         .collect();
@@ -685,7 +691,29 @@ fn emit_select(
     }
     append_attr_parts(&mut parts, &attr_opts);
     parts.push(InterpPart::Text { value: ">".to_string() });
-    let blank = match (include_blank, required_blank) {
+    // Rails' `add_options`: the prompt first, and only while the record's value is blank; `true` is its default text.
+    let prompt_text = match opt("prompt").as_ref().map(|v| &*v.node) {
+        None | Some(ExprNode::Lit { value: Literal::Nil | Literal::Bool { value: false } }) => None,
+        Some(ExprNode::Lit { value: Literal::Bool { value: true } }) => Some(lit_str("Please select".to_string())),
+        Some(_) => opt("prompt").map(to_s),
+    };
+    let mut blank: Vec<InterpPart> = Vec::new();
+    if let Some(text) = prompt_text {
+        let blank_value = send(Some(send(Some(to_s(value_read.clone())), "strip", vec![], None, false)), "empty?", vec![], None, false);
+        let option = string_interp(vec![
+            InterpPart::Text { value: "<option value=\"\">".to_string() },
+            InterpPart::Expr { expr: view_helpers_call("html_escape", vec![text]) },
+            InterpPart::Text { value: "</option>".to_string() },
+        ]);
+        blank.push(InterpPart::Expr {
+            expr: Expr::new(Span::synthetic(), ExprNode::If { cond: blank_value, then_branch: option, else_branch: lit_str(String::new()) }),
+        });
+    }
+    if let Some(text) = &include_blank_text {
+        blank.push(InterpPart::Text { value: format!("<option value=\"\">{}</option>", html_escape_static(text)) });
+    }
+    blank.extend(match (include_blank || include_blank_text.is_some(), required_blank) {
+        (true, _) if !include_blank => Vec::new(),
         (true, _) | (false, Placeholder::Always) => blank_option_prefix(true),
         // `required: flag`: Rails adds the blank on the renders where the flag holds.
         (false, Placeholder::When(flag)) => vec![InterpPart::Expr {
@@ -696,7 +724,7 @@ fn emit_select(
             }),
         }],
         (false, Placeholder::Never) => Vec::new(),
-    };
+    });
     // Rails selects by `Array(value)`: a column holding one value is that one value, not a String searched for the option.
     let scalar = ctx.scalar_columns.get(binding.metadata_class(ctx).unwrap_or("")).is_some_and(|s| s.contains(field_str));
     let (setup, options_expr) =
@@ -851,6 +879,16 @@ fn emit_select_options(
             }
             Some((Vec::new(), string_interp(parts)))
         }
+        // A literal array of `[text, value]` / `[text, value, {attrs}]` elements written as expressions: one option per
+        // element, as Rails' `option_text_and_value` takes first and last and `option_html_attributes` the Hash.
+        ExprNode::Array { elements, .. } if !elements.is_empty() && elements.iter().all(|e| option_element(e).is_some()) => {
+            let mut parts: Vec<InterpPart> = blank;
+            for e in elements {
+                let (text, value, attrs) = option_element(e).expect("checked element");
+                push_dynamic_option(&mut parts, to_s(text), to_s(value), &attrs, selected.as_ref(), multiple);
+            }
+            Some((Vec::new(), string_interp(parts)))
+        }
         // `<literal array> + <coll>.map { |x| [...] }` — static prefix,
         // then a loop over the map source.
         ExprNode::Send { recv: Some(prefix), method, args, block: None, .. }
@@ -892,6 +930,31 @@ fn emit_select_options(
         // `@moderators`, `Category.pluck(:category)` — plain strings).
         _ => Some(scalar_select_loop(&container, selected.as_ref(), multiple, field_str, blank, ctx)),
     }
+}
+
+/// An array literal `[text, value]`, `[text, value, {attrs}]` or `[text, {attrs}, value]` with literal attribute names.
+fn option_element(e: &Expr) -> Option<(Expr, Expr, Vec<(String, Expr)>)> {
+    let ExprNode::Array { elements, .. } = &*e.node else { return None };
+    let is_hash = |x: &Expr| matches!(&*x.node, ExprNode::Hash { .. });
+    let (text, value, hash) = match elements.as_slice() {
+        [t, v] if !is_hash(t) && !is_hash(v) => (t, v, None),
+        [t, v, a] if is_hash(a) && !is_hash(t) && !is_hash(v) => (t, v, Some(a)),
+        [t, a, v] if is_hash(a) && !is_hash(t) && !is_hash(v) => (t, v, Some(a)),
+        _ => return None,
+    };
+    let mut attrs = Vec::new();
+    if let Some(a) = hash {
+        let ExprNode::Hash { entries, .. } = &*a.node else { return None };
+        for (k, v) in entries {
+            let name = match &*k.node {
+                ExprNode::Lit { value: Literal::Str { value } } => value.clone(),
+                ExprNode::Lit { value: Literal::Sym { value } } => value.as_str().to_string(),
+                _ => return None,
+            };
+            attrs.push((name, v.clone()));
+        }
+    }
+    Some((text.clone(), value.clone(), attrs))
 }
 
 /// `[text_lit, value_lit]` pair or bare scalar literal → compile-time
