@@ -1937,15 +1937,14 @@ module ActionView
             if name == "class"
               # Rails' `build_tag_values`: a `class:` Hash is the classes whose condition holds, not `class-<key>` attributes.
               # Not `class_v &&`: C# has no `object && bool`; `to_s == "false"` is the boolean attribute's test below.
-              # Not an Array pushed in the block: Elixir carries a block's writes out only as `x = x + …`, as `out` here.
-              classes = ""
+              # Not a list built in the block: Elixir carries out of it only `out = out + …`, as the data- loop below writes.
+              out = out + " class=\""
               v.each do |class_k, class_v|
                 unless class_v.nil? || class_v.to_s == "false" || class_k.to_s == ""
-                  classes = classes + " " unless classes == ""
-                  classes = classes + class_k.to_s
+                  out = out + (out.end_with?(" class=\"") ? "" : " ") + html_escape(class_k.to_s)
                 end
               end
-              out = out + " class=\"#{html_escape(classes)}\""
+              out = out + "\""
             else
               v.each do |inner_k, inner_v|
                 # Rails escapes the whole `data-<inner>` name, prefix
