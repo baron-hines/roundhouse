@@ -382,11 +382,13 @@ module ActiveRecord
     def exec_params(sql, params = [])
       was = Db.query_cache_enabled?
       Db.query_cache_end if was
+      rows = []
       begin
-        _exec_params(sql, params)
+        rows = _exec_params(sql, params)
       ensure
         Db.query_cache_begin if was
       end
+      rows
     end
 
     # `exec_params`'s statement, with the replay cache off: prepared
