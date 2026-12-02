@@ -696,11 +696,13 @@ func main() {\n\
 /// the legacy-shape symbol references to the v2 names.
 fn emit_v2_test_files(app: &App) -> Vec<EmittedFile> {
     let mut out = Vec::new();
+    // Go type names (`Admin::Note` → `AdminNote`): the fixture loader writes
+    // `&AdminNote{}` and the model emit names the constructor `NewAdminNote()`.
     let model_names: Vec<String> = app
         .models
         .iter()
         .filter(|m| m.attributes.fields.keys().any(|k| k.as_str() != "id"))
-        .map(|m| m.name.0.as_str().to_string())
+        .map(|m| library::sanitize_type_name(m.name.0.as_str()))
         .collect();
     if !app.fixtures.is_empty() {
         let f = fixture::emit_go_fixtures(app);
@@ -1202,7 +1204,12 @@ pub(super) fn nullable_column_pairs(app: &crate::App) -> Vec<(String, String)> {
 /// unset for its presence check (`lower::validations::held_unset_columns`):
 /// its nilable `<Col>Raw` slot, not a `<Col>` field the struct lacks.
 pub(super) fn held_column_field(app: &crate::App, model: &str, column: &str) -> Option<(String, &'static str)> {
-    let model_ref = app.models.iter().find(|m| m.name.0.as_str().rsplit("::").next() == Some(model))?;
+    // Not the last segment alone: a fixture names its model in full (`Admin::Note`), a spec by its short name.
+    let model_ref = app
+        .models
+        .iter()
+        .find(|m| m.name.0.as_str() == model)
+        .or_else(|| app.models.iter().find(|m| m.name.0.as_str().rsplit("::").next() == Some(model)))?;
     let held = crate::lower::validations::held_unset_columns(&app.models, &app.schema);
     let (_, name) = held.iter().find(|(m, c)| *m == model_ref.name && c.as_str() == column)?;
     let col = app.schema.tables.get(&model_ref.table.0)?.columns.iter().find(|c| c.name == *name)?;
