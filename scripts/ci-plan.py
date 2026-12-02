@@ -121,6 +121,11 @@ SPINEL_TESTS = [
     "routes_segment_pattern_spinel",
     "open_telemetry_stub_spinel",
     "spinel_mini_profiler",
+    "typed_store_rails_spinel",
+    "sitemap_generator_spinel",
+    "batches_order_spinel",
+    "loaded_first_spinel",
+    "serialize_coder_where_spinel",
     "spinel_active_support_instrumentation",
     "around_block_filter_spinel",
     "included_hook_constructor_spinel",
@@ -629,6 +634,11 @@ def native_coverage(path):
         or path in {f"tests/{name}.rs" for name in SPINEL_TESTS}
         or path == "tests/support/db_concurrency_spinel.rb"
         or path == "tests/support/full_forwarding.rs"
+        or path in {
+            "src/analyze/forwarding.rs",
+            "tests/spinel_toolchain/forwarding_spinel_native.rs",
+            "tests/support/forwarding_spinel_native.rs",
+        }
     ) and not interpreter_only
     suites = set()
     # Owning a suite also selects CORE, so these run the native HTTP half
@@ -683,6 +693,10 @@ def native_coverage(path):
     focused = re.fullmatch(r"tests/([^/]+)\.(?:rs|rb)", path)
     if focused and focused[1] in SPINEL_TESTS:
         suites.add(focused[1])
+    # A fixture shared as tests/support/<name>.rs by `emit_and_run` and tests/<name>_spinel.rs selects that lane.
+    shared = re.fullmatch(r"tests/support/([^/]+)\.rs", path)
+    if shared and f"{shared[1]}_spinel" in SPINEL_TESTS:
+        suites.add(f"{shared[1]}_spinel")
     if path in {"src/emit/ruby/rbs.rs", "src/emit/ruby/library.rs", "src/rbs.rs", "src/ingest/sorbet_sig.rs", "src/app.rs", "src/ingest/app.rs"}:
         suites.add("qualified_constant_rbs")
     if path in {
@@ -713,7 +727,8 @@ def native_coverage(path):
     if path.startswith("tests/spinel_chunked_body") or path in {
         "tests/spinel_toolchain/chunked_body.rs",
         "tests/support/server_check_io.rb",
-        "tests/tep_server_harness.rb", "runtime/spinel/tep/chunked_body.rb",
+        "tests/tep_server_harness.rb", "tests/spinel_body_pause.rs", "tests/spinel_body_pause.rb",
+        "runtime/spinel/tep/tep_core.rb", "runtime/spinel/tep/chunked_body.rb",
         "runtime/spinel/tep/request.rb", "runtime/spinel/tep/parser.rb",
         "runtime/spinel/tep/net.rb", "runtime/spinel/tep/tep.rb",
         "runtime/spinel/tep/server.rb", "runtime/spinel/tep/server_threaded.rb",
@@ -1031,6 +1046,10 @@ def select(
             jobs_selected.update(CORE)
         if path in {"tests/emit_and_run/class_body_calls.rs", "tests/support/class_body_calls.rs"}:
             reasons.append(f"{path}: unit (emit_and_run), spinel-toolchain (ordinary class-body calls)")
+            spinel = True
+            jobs_selected.update(CORE)
+        if path in {"tests/constant_only_files_run.rs", "tests/support/constant_only_files.rs"}:
+            reasons.append(f"{path}: unit and spinel-toolchain (files of constants alone)")
             spinel = True
             jobs_selected.update(CORE)
         if path in AFTER_INITIALIZE_BOOT_INPUTS:

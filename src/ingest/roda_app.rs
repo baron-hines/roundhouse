@@ -41,7 +41,7 @@ use crate::ty::Row;
 use crate::vfs::Vfs;
 use crate::{ClassId, Symbol};
 
-use super::app::{read_erb_files, read_rb_files};
+use super::app::{read_rb_files, read_view_templates, skip_non_locale_segments};
 use super::controller::infer_render_template;
 use super::expr::{ingest_expr, ingest_ruby_program};
 use super::model::ingest_method;
@@ -136,9 +136,11 @@ pub fn ingest_roda_app_with_vfs<V: Vfs + ?Sized>(vfs: &V, dir: &Path) -> IngestR
         enum_defaults: indexmap::IndexMap::new(),
         class_attr_defaults: indexmap::IndexMap::new(),
         lexical_json_shadow: false,
+        singleton_coders: Vec::new(),
         sti_subclass_names: Vec::new(),
         mixin_sends: Vec::new(),
         select_aliases: Vec::new(),
+        refused_class_macros: Vec::new(),
         i18n: Default::default(),
     });
     let models_dir = dir.join("models");
@@ -189,7 +191,8 @@ pub fn ingest_roda_app_with_vfs<V: Vfs + ?Sized>(vfs: &V, dir: &Path) -> IngestR
         // channel a Rails `<%# locals: (…) %>` header feeds.
         let mut part_locals: crate::det::HashMap<String, Vec<Symbol>> =
             crate::det::HashMap::default();
-        for (erb_path, engine) in read_erb_files(vfs, &views_dir)? {
+        let (erb_files, lone_segments) = read_view_templates(vfs, &views_dir)?;
+        for (erb_path, engine) in erb_files {
             let source = vfs.read_to_string(&erb_path)?;
             let rel = erb_path
                 .strip_prefix(&views_dir)
@@ -206,10 +209,14 @@ pub fn ingest_roda_app_with_vfs<V: Vfs + ?Sized>(vfs: &V, dir: &Path) -> IngestR
                 if view.name.as_str() == layout_stem {
                     view.name = Symbol::from("layouts/application");
                 }
-                rewrite_part_to_render(&mut view.body, &mut part_locals);
-                rewrite_flash_reads(&mut view.body);
                 app.views.push(view);
             }
+        }
+        // After the skip: a dropped variant's `part(...)` kwargs would otherwise win the partial's locals.
+        skip_non_locale_segments(&mut app, &lone_segments, None)?;
+        for view in &mut app.views {
+            rewrite_part_to_render(&mut view.body, &mut part_locals);
+            rewrite_flash_reads(&mut view.body);
         }
         for view in &mut app.views {
             if let Some(locals) = part_locals.get(view.name.as_str()) {
@@ -358,6 +365,7 @@ fn ingest_roda_class(source: &[u8], file: &str, app: &mut App) -> IngestResult<S
             parent_span: Default::default(),
             includes: Vec::new(),
             include_spans: Vec::new(),
+            include_statements: Vec::new(),
             methods: helper_methods,
             nullable_columns: Vec::new(),
             origin: None,
@@ -407,6 +415,7 @@ fn ingest_roda_class(source: &[u8], file: &str, app: &mut App) -> IngestResult<S
         }],
         layout: LayoutDecl::Inherit,
         sibling_classes: Vec::new(),
+        csp_header: false,
     });
 
     let Some(route_call) = route_call else {
@@ -871,7 +880,7 @@ impl<'f> RouteWalker<'f> {
                 action_symbol: false,
             });
         }
-        app.routes = RouteTable { entries, direct_helpers: Vec::new(), redirects: Vec::new(), diagnostics: Vec::new() };
+        app.routes = RouteTable { entries, direct_helpers: Vec::new(), redirects: Vec::new(), diagnostics: Vec::new(), url_protocols: Vec::new() };
 
         // Controllers — group leaves by controller stem, first-seen
         // order.
@@ -973,6 +982,7 @@ impl<'f> RouteWalker<'f> {
                 body,
                 layout: LayoutDecl::Inherit,
                 sibling_classes: Vec::new(),
+                csp_header: false,
             });
         }
     }

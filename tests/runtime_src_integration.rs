@@ -1384,12 +1384,56 @@ fn every_runtime_method_body_concretely_typed() {
     // MEASURED 1006 after separating handle holds from model routing:
     // `Db.hold_slot` remains typed; no additional gradual sites.
     // Raise to 1008, preserving the two-site headroom.
-    // MEASURED 1009 on an Integer bound value's early answer (main
-    // bf4d4afd8: 1008): `column_bound_value` answers its untyped value
-    // before the two boolean tests when it is an Integer (+1 in
-    // active_record/relation.rb); every other file is unchanged. Main had
-    // no headroom left, so the ceiling is the measure.
-    const CEILING: usize = 1009;
+    // MEASURED 1010 on PostgreSQL uuid casts (base 7d9513597: 1006):
+    // Relation#uuid_list_predicate reads the elements of a hash
+    // condition's untyped Array, as integer_list_predicate does (+4 in
+    // active_record/relation.rb). UuidCast.cast_text and
+    // uuid_value_predicate take a typed scalar and add none; every other
+    // file is unchanged. The ceiling is the measure.
+    // MEASURED 1012 on merging main 81b6491fc (main's ceiling 1008, its
+    // headroom used) with the uuid casts' +4, which add up; the unsaved
+    // record's `IS NULL` arm adds none here.
+    // MEASURED 1013 on responders' renderer constants (1012):
+    // `ActionController::MissingRenderer#initialize`'s `super` reaches
+    // LoadError's, which no runtime signature declares (+1 in
+    // action_controller/parameter_missing.rb); `Renderers::RENDERERS` adds
+    // none. The ceiling is the measure.
+    // MEASURED 1014 on ActiveStorage::Current.set (1013): `set` answers what
+    // its block gives (+1 in active_storage.rb), as `transaction` does; the
+    // thread-held url_options are read through `.to_s` and add none.
+    // The ceiling is the measure.
+    // MEASURED 1015 on the webauthn façade (1014): `WebAuthn.configure`'s
+    // yield is its block's value (+1 in webauthn_facade.rb), as `set` and
+    // `transaction` are; the method itself answers nil and adds none.
+    // MEASURED 1018 on a coded column's `where` (1015): the value a coder
+    // dumps is whatever the app gives it, so `coded_predicate`'s value,
+    // its Array elements and `_coded_where_value`'s parameter stay untyped
+    // (+3 in active_record/relation.rb and base.rb), as the coder's own are.
+    // MEASURED 1020 on the coded `where`'s Rails edges (1018): an Array's
+    // elements, read one by one to drop what the coder dumps to nil, and the
+    // Range refusal's message (+2 in active_record/relation.rb).
+    // MEASURED 1022 on a coded `where` taking a record as its id (1020): the
+    // untyped value's `_primary_key_value`, scalar and per element (+2 in
+    // active_record/relation.rb), as `column_predicate`'s own record arm reads it.
+    // MEASURED 1024 on Rails' batches order (1022): a loaded relation's
+    // `find_each` walks its own records by key, copied from `@records` as
+    // `order_parts!` copies them (+2 in active_record/relation.rb); the
+    // unloaded relation's primary-key reorder adds none.
+    // MEASURED 1033 on Rails.application.message_verifier (main d993cc300:
+    // 1024): `ActiveSupport::MessageVerifier#generate` signs a value of any
+    // type, and `verify` answers the JSON value it reads back, a value of
+    // any shape, as the signed cookie jar's is (+9 in
+    // action_controller/application_message_verifier.rb); `decode` and
+    // `url_safe_as_strict` are typed and add none. Every other file equals
+    // main's. The ceiling is the measure.
+    // MEASURED 1037 on Rails' conditional classes (1033): `render_attrs`
+    // writes a `class:` Hash as the keys whose value holds, as
+    // `build_tag_values` does, over the untyped attribute value's pairs
+    // (+4 in action_view/view_helpers.rb, the same shape as its `data:` loop).
+    // MEASURED 1038 on an Integer bound value's early answer (1037):
+    // `column_bound_value` answers its untyped value before the two boolean
+    // tests when it is an Integer (+1 in active_record/relation.rb).
+    const CEILING: usize = 1038;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"
@@ -1458,4 +1502,25 @@ fn empty_html_opts_emits_string_keyed_maps_on_csharp_and_kotlin() {
         emitted, "mutableMapOf<String, Any?>()",
         "empty untyped hash arg must pin String keys for Kotlin invariance"
     );
+}
+
+/// The lowering calls the same `RoundhouseJsonColumn` methods on every ruby-family target, so the Spinel runtime
+/// defines each one the CRuby overlay does. A `store :col, coder: JSON` a source gem declares (solid_queue's
+/// `SolidQueue::Process`) reaches Spinel's, and a missing `hold_store` refused lobsters' whole build.
+#[test]
+fn the_spinel_json_column_runtime_defines_what_the_overlay_does() {
+    let defs = |path: &str| -> std::collections::BTreeSet<String> {
+        std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .filter_map(|l| l.trim_start().strip_prefix("def self."))
+            .map(|rest| rest.split(|c: char| c == '(' || c.is_whitespace()).next().unwrap().to_string())
+            .collect()
+    };
+    let overlay = defs("runtime/spinel/scaffold/ruby_overlay/runtime/json_column.rb");
+    // The store's half is `runtime/json_store.rb`, shipped beside json_column for an app with a store.
+    let mut spinel = defs("runtime/spinel/json_column.rb");
+    spinel.extend(defs("runtime/spinel/json_store.rb"));
+    let missing: Vec<_> = overlay.difference(&spinel).collect();
+    assert!(missing.is_empty(), "runtime/spinel/json_column.rb and json_store.rb lack {missing:?}");
 }

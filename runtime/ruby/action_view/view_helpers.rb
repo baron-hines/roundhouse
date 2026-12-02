@@ -147,9 +147,22 @@ module ActionView
 
     BUILDER_TEXT_PATTERN = /[&<>]/.freeze
 
-    def self.builder_text(s)
+    def self.builder_text(raw)
+      s = builder_xml_chars(raw)
       return s + "" unless s.include?("&") || s.include?("<") || s.include?(">")
       s.gsub(BUILDER_TEXT_PATTERN, BUILDER_TEXT_ESCAPES)
+    end
+
+    # Builder 3.3's `XChar.encode` ahead of either escape: a control
+    # character XML cannot carry (all but tab, newline and carriage return)
+    # is U+FFFD. No `match?` probe first (no portable match? emit, as in
+    # html_escape). Not the noncharacters U+FFFE and U+FFFF, which XChar
+    # replaces too: a `\u` class is no regex in every target's engine, and
+    # a String `gsub` does not transpile.
+    BUILDER_CONTROL_PATTERN = /[\x00-\x08\x0B\x0C\x0E-\x1F]/.freeze
+
+    def self.builder_xml_chars(s)
+      s.gsub(BUILDER_CONTROL_PATTERN, "\uFFFD")
     end
 
     # Builder's attribute escape (`_escape_attribute`): the text escape
@@ -165,7 +178,8 @@ module ActionView
 
     BUILDER_ATTR_PATTERN = /[&<>"\n\r]/.freeze
 
-    def self.builder_attr(s)
+    def self.builder_attr(raw)
+      s = builder_xml_chars(raw)
       return s + "" unless s.include?("&") || s.include?("<") || s.include?(">") || s.include?("\"") || s.include?("\n") || s.include?("\r")
       s.gsub(BUILDER_ATTR_PATTERN, BUILDER_ATTR_ESCAPES)
     end
@@ -956,10 +970,13 @@ module ActionView
 
     # `link_to raw("Page 2 &gt;&gt;"), url` — the html_safe-text form.
     # There's no safe-buffer type in the transpiled runtime, so the
-    # Ruby emit path rewrites `link_to(raw(x), ...)` to this variant,
-    # which skips the label escape Rails would skip for a safe buffer.
+    # Ruby emit path rewrites `link_to(raw(x), ...)` (and a tag helper's or
+    # an app helper's element) to this variant, which skips the label escape
+    # Rails would skip for a safe buffer. Attributes as `link_to` writes them.
     def self.link_to_raw(text, href, opts = EMPTY_HTML_OPTS)
-      attrs = render_attrs({ href: href }.merge(opts.to_h))
+      given = opts.to_h
+      attrs = render_attrs(given)
+      attrs = attrs + " href=\"" + html_escape(href) + "\"" unless given.key?(:href)
       "<a#{attrs}>#{text}</a>"
     end
 
@@ -1057,6 +1074,12 @@ module ActionView
     # `url_for_path`.
     def self.csp_meta_tag
       ""
+    end
+
+    # Not `Rails.application`'s nonce here: a strict target has no `Rails` in a view helper, so its tags carry none;
+    # the ruby family reopens this in `view_helpers_ext.rb`, as `csp_meta_tag`.
+    def self.content_security_policy_nonce
+      nil
     end
   
     def self.stylesheet_link_tag(name, opts = EMPTY_HTML_OPTS)
@@ -1297,6 +1320,15 @@ module ActionView
     # content default is nil, NOT "" — `content` is untyped, which
     # lands as C# `object`, and C# rejects any non-null default on a
     # reference-typed parameter (CS1763); `to_s` maps nil → "".
+    # Rails' legacy `tag(name, options, open, escape)` (TagHelper#tag given a name): one empty element, left open when
+    # `open` is true. What an app helper's `def tag(…) = super` reaches. Not `escape: false`: attribute values are always
+    # escaped here, which only a caller passing raw markup in an attribute would notice.
+    def self.tag(name, opts = EMPTY_HTML_OPTS, open = false, escape = true)
+      n = content_tag_name(name.to_s)
+      close = open ? ">" : " />"
+      "<#{n}#{render_attrs(opts.to_h)}#{close}"
+    end
+
     def self.content_tag(name, content = nil, opts = EMPTY_HTML_OPTS)
       n = content_tag_name(name.to_s)
       "<#{n}#{render_attrs(opts.to_h)}>#{content_tag_pre(n)}#{html_escape(content.to_s)}</#{n}>"
@@ -1390,12 +1422,15 @@ module ActionView
       end
       import_lines = pins.map { |p| "    \"#{p[:name]}\": \"#{p[:path]}\"" }.join(",\n")
       json = "{\n  \"imports\": {\n" + import_lines + "\n  }\n}"
+      # importmap-rails passes `nonce: request&.content_security_policy_nonce` to each tag; the tag helper drops a nil one.
+      nonce = content_security_policy_nonce
+      attr = nonce.nil? ? "" : %( nonce="#{nonce}")
       parts = []
-      parts << %(<script type="importmap" data-turbo-track="reload">) + json + %(</script>)
+      parts << %(<script type="importmap" data-turbo-track="reload") + attr + ">" + json + %(</script>)
       pins.each do |p|
-        parts << %(<link rel="modulepreload" href="#{p[:path]}">)
+        parts << %(<link rel="modulepreload" href="#{p[:path]}") + attr + ">"
       end
-      parts << %(<script type="module">import "#{entry}"</script>)
+      parts << %(<script type="module") + attr + %(>import "#{entry}"</script>)
       parts.join("\n")
     end
   
@@ -1895,7 +1930,14 @@ module ActionView
         # later words as attributes. Rails writes a blank Symbol key that
         # way; this is stricter on purpose.
         unless v.nil? || name == ""
-          if v.is_a?(Hash)
+          # Rails' `build_tag_values`: a `class:` Hash is the classes whose condition holds, not `class-<key>` attributes.
+          if v.is_a?(Hash) && name == "class"
+            tokens = []
+            v.each do |class_k, class_v|
+              tokens << class_k.to_s if class_v && class_k.to_s != ""
+            end
+            out = out + " class=\"#{html_escape(tokens.join(" "))}\""
+          elsif v.is_a?(Hash)
             v.each do |inner_k, inner_v|
               # Rails escapes the whole `data-<inner>` name, prefix
               # included, after the dasherize.
