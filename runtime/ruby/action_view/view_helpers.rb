@@ -1326,6 +1326,8 @@ module ActionView
     def self.tag(name, opts = EMPTY_HTML_OPTS, open = false, escape = true)
       n = content_tag_name(name.to_s)
       close = open ? ">" : " />"
+      # Not `opts.to_h` alone: Swift and Kotlin have no `to_h` on a Hash that may be nil.
+      return "<#{n}#{close}" if opts.nil?
       "<#{n}#{render_attrs(opts.to_h)}#{close}"
     end
 
@@ -1935,11 +1937,15 @@ module ActionView
             if name == "class"
               # Rails' `build_tag_values`: a `class:` Hash is the classes whose condition holds, not `class-<key>` attributes.
               # Not `class_v &&`: C# has no `object && bool`; `to_s == "false"` is the boolean attribute's test below.
-              tokens = []
+              # Not an Array pushed in the block: Elixir carries a block's writes out only as `x = x + …`, as `out` here.
+              classes = ""
               v.each do |class_k, class_v|
-                tokens.push(class_k.to_s) unless class_v.nil? || class_v.to_s == "false" || class_k.to_s == ""
+                unless class_v.nil? || class_v.to_s == "false" || class_k.to_s == ""
+                  classes = classes + " " unless classes == ""
+                  classes = classes + class_k.to_s
+                end
               end
-              out = out + " class=\"#{html_escape(tokens.join(" "))}\""
+              out = out + " class=\"#{html_escape(classes)}\""
             else
               v.each do |inner_k, inner_v|
                 # Rails escapes the whole `data-<inner>` name, prefix
