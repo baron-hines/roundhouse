@@ -11,7 +11,7 @@ pub fn app() -> emit_and_run::Overlay {
         .edit(
             "app/views/articles/index.html.erb",
             "<%= turbo_stream_from \"articles\" %>\n",
-            "<%= turbo_stream_from \"articles\" %>\n<% %w[a b c].each_with_index do |word, i| %><i class=\"ewi\"><%= i %>:<%= word %></i><% end %>\n<% 2.times do |n| %><i class=\"times\"><%= n %></i><% end %>\n<% [1, 2, 3].each_slice(2) do |pair| %><i class=\"slice\"><%= pair.join(\",\") %></i><% end %>\n",
+            "<%= turbo_stream_from \"articles\" %>\n<% %w[a b c].each_with_index do |word, i| %><i class=\"ewi\"><%= i %>:<%= word %></i><% end %>\n<% 2.times do |n| %><i class=\"times\"><%= n %></i><% end %>\n<% [1, 2, 3].each_slice(2) do |pair| %><i class=\"slice\"><%= pair.join(\",\") %></i><% end %>\n<% vals = [] %>\n<% 2.times do |n|\n  next if n == 0\n  vals << n\nend %>\n<b class=\"vals\"><%= vals.join(\",\") %></b>\n",
         )
         .write(
             TEST,
@@ -24,6 +24,7 @@ class TemplateIterationsControllerTest < ActionDispatch::IntegrationTest
     assert_includes response.body, %(<i class="ewi">0:a</i><i class="ewi">1:b</i><i class="ewi">2:c</i>)
     assert_includes response.body, %(<i class="times">0</i><i class="times">1</i>)
     assert_includes response.body, %(<i class="slice">1,2</i><i class="slice">3</i>)
+    assert_includes response.body, %(<b class="vals">1</b>)
   end
 end
 "#,

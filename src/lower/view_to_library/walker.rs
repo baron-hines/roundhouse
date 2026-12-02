@@ -537,6 +537,10 @@ fn walk_stmt(stmt: &Expr, ctx: &ViewCtx) -> Vec<Expr> {
             let ExprNode::Lambda { params, rest_param, extra_params, block_locals, body, block_style, .. } = &*block.node else {
                 return vec![todo_io_append("each block shape", stmt.span)];
             };
+            // Not walked when it writes no markup: the walk has no arm for `next`, and a statement block keeps its own.
+            if method.as_str() != "each" && !block_body_is_template(body) {
+                return vec![stmt.clone()];
+            }
             let var_name = params
                 .first()
                 .map(|p| p.as_str().to_string())
