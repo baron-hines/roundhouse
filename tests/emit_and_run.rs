@@ -23638,3 +23638,7 @@ fn model_classes_sort_by_their_model_name() {
 mod template_iteration_app;
 #[path = "emit_and_run/template_iteration.rs"]
 mod template_iteration;
+#[path = "support/new_record_nil_id_app.rs"]
+mod new_record_nil_id_app;
+#[path = "emit_and_run/new_record_nil_id.rs"]
+mod new_record_nil_id;

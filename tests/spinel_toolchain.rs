@@ -1084,3 +1084,7 @@ mod view_url_request_host;
 mod template_iteration_app;
 #[path = "spinel_toolchain/template_iteration.rs"]
 mod template_iteration;
+#[path = "support/new_record_nil_id_app.rs"]
+mod new_record_nil_id_app;
+#[path = "spinel_toolchain/new_record_nil_id.rs"]
+mod new_record_nil_id;

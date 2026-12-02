@@ -95,7 +95,12 @@ pub fn analyze_and_lower_for(app: &mut App, target: crate::build_target::BuildTa
     for column in app.schema.tables.values_mut().flat_map(|table| &mut table.columns) {
         column.legacy_default_persistence = !target.supports_generated_column_insert_returning();
     }
-    if matches!(target, crate::build_target::BuildTarget::Ruby | crate::build_target::BuildTarget::Jruby | crate::build_target::BuildTarget::Spinel) {
+    // Rails' `Model.new.id` is nil; a strict target keeps the `0` sentinel its Integer slot holds instead.
+    let ruby_family = matches!(target, crate::build_target::BuildTarget::Ruby | crate::build_target::BuildTarget::Jruby | crate::build_target::BuildTarget::Spinel);
+    for column in app.schema.tables.values_mut().flat_map(|table| &mut table.columns) {
+        column.nil_until_saved = ruby_family && column.primary_key;
+    }
+    if ruby_family {
         app.native_library_keywords = true;
         app.native_data_super_keywords = matches!(target, crate::build_target::BuildTarget::Ruby | crate::build_target::BuildTarget::Jruby);
         app.pins_unresolved_params = true;

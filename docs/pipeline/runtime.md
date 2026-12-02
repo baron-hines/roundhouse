@@ -409,38 +409,35 @@ format through `SqliteAdapter.escape_value` →
 `ActiveSupport.format_db_date` so the SQL compares against
 `YYYY-MM-DD` text, not a timestamp.
 
-### `id` is `0` before save, not `nil` (`""` for a string key)
+### `id` is `0` before save on the strict targets, not `nil` (`""` for a string key)
 
-Each model's own `initialize` seeds `self.id = attrs[:id] || 0` — `||
-""` when the key column is a string or uuid. Rails answers
-`Article.new.id == nil` (measured against Rails 8.1).
+The Ruby family (`--target ruby`, `jruby`, `spinel`) answers as Rails does: a record not saved yet has a nil `id`
+(`Article.new.id == nil`, measured against Rails 8.1), and the insert gives it its key. `session::analyze_and_lower_for`
+marks the primary key `Column::nil_until_saved` there, so `ty_of_column_slot` types the slot `Integer | nil` and the
+model's `initialize` writes `self.id = attrs[:id]` cast to that type.
 
-**Why.** A nullable primary key means `Option<i64>` in Rust and `Int?`
-in Kotlin/Swift/C#, with an unwrap at every foreign-key comparison, path
-helper and join. The sentinel keeps ids plain machine integers across
-every target. Foreign keys follow the same convention — the
-synthesized `belongs_to` readers test `@creator_id == 0` (`== ""` for
-a uuid foreign key).
+The strict targets keep the sentinel: each model's own `initialize` seeds `self.id = attrs[:id] || 0` (`|| ""` when the
+key column is a string or uuid).
 
-**Where the slot lives.** On the model, never on `ActiveRecord::Base`.
-The base's `id`/`id=` are a raise-bodied contract; under Spinel a
-base-class ivar is the union of every subclass's writes, so a base
-`@id` let one String-keyed model widen every model's key to poly and
-drop each one's `--rbs` pin (roundhouse#90). On the transpile path
-the property-typed targets see the contract as the `attr_accessor`
-plus `@id = 0` it stands in for (`runtime_src::
+**Why the strict targets differ.** A nullable primary key means `Option<i64>` in Rust and `Int?` in Kotlin/Swift/C#,
+with an unwrap at every foreign-key comparison, path helper and join. The sentinel keeps ids plain machine integers
+there.
+
+**Foreign keys.** A NOT NULL foreign key still reads `0` on a new record on every target, where Rails reads nil; the
+Ruby family's `belongs_to` writer stores the target's `id`, so a key taken from an unsaved target is nil, and
+`_autosave_<name>` saves that target when the key is nil or `0`.
+
+**Where the slot lives.** On the model, never on `ActiveRecord::Base`. The base's `id`/`id=` are a raise-bodied
+contract; under Spinel a base-class ivar is the union of every subclass's writes, so a base `@id` let one String-keyed
+model widen every model's key to poly and drop each one's `--rbs` pin (roundhouse#90). On the transpile path the
+property-typed targets see the contract as the `attr_accessor` plus `@id = 0` it stands in for (`runtime_src::
 reclassify_abstract_attributes`), so their base is unchanged.
 
-**What depends on it.** `ty_of_column_slot` excludes the primary key
-from nullability, so the RBS declares `id: Integer` (non-null) while a
-genuinely nullable column declares `String?`. The two must agree: a
-write of `nil` into `@id` contradicts both the sentinel and the
-signature, and spinel widens the slot on the *possibility* — one
-unreachable nil arm in `[]=` boxed `@id` on every model in the corpus.
+**What depends on it.** The RBS and the constructor must agree: on a strict target `id: Integer` with the `0` seed;
+on the Ruby family `id: Integer?` with a cast of `attrs[:id]`, so a poly `attrs` value does not widen the slot.
 
-**Where it is visible.** Only where app code reads `id` on an unsaved
-record. The framework never does: `form_with` picks its action from
-`persisted?`, and so does `dom_id`. `record.id.nil?` is `false` here
+**Where it is visible on the strict targets.** Only where app code reads `id` on an unsaved record. The framework
+never does: `form_with` picks its action from `persisted?`, and so does `dom_id`. `record.id.nil?` is `false` there
 where Rails says `true`.
 
 ### An attribute writer does not TYPE-CAST to the column's type

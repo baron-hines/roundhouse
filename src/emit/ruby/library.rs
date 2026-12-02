@@ -3661,12 +3661,18 @@ fn autosave_method(
             right: r,
         })
     };
-    let fk_zero = syn(ExprNode::Send {
-        recv: Some(syn(ExprNode::Ivar { name: fk.clone() })),
-        method: Symbol::from("=="),
-        args: vec![syn(ExprNode::Lit { value: Literal::Int { value: 0 } })],
-        block: None,
-        parenthesized: false,
+    // (nil: a key the writer took from an unsaved target, whose `id` is Rails' nil; 0: the sentinel a key keeps)
+    let fk_zero = syn(ExprNode::BoolOp {
+        op: crate::expr::BoolOpKind::Or,
+        surface: crate::expr::BoolOpSurface::default(),
+        left: send(syn(ExprNode::Ivar { name: fk.clone() }), "nil?"),
+        right: syn(ExprNode::Send {
+            recv: Some(syn(ExprNode::Ivar { name: fk.clone() })),
+            method: Symbol::from("=="),
+            args: vec![syn(ExprNode::Lit { value: Literal::Int { value: 0 } })],
+            block: None,
+            parenthesized: false,
+        }),
     });
     let cond = and(
         and(
