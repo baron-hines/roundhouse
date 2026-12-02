@@ -3106,9 +3106,9 @@ fn emit_submit_input(label_expr: Expr, opts: &[(Expr, Expr)], ctx: &ViewCtx) -> 
     let escaped_data_disable = view_helpers_call("html_escape", vec![label_expr]);
     // Rails' `{ "type" => "submit", "name" => "commit", "value" => value }.update(options)`: an option of one of those
     // names takes its place, where the rest follow.
+    // Not a String key too: `append_attr_parts` writes Symbol keys only, so one taken here would drop the default.
     let key_of = |k: &Expr| match &*k.node {
         ExprNode::Lit { value: Literal::Sym { value } } => Some(value.as_str().to_string()),
-        ExprNode::Lit { value: Literal::Str { value } } => Some(value.clone()),
         _ => None,
     };
     let given = |name: &str| opts.iter().find(|(k, _)| key_of(k).as_deref() == Some(name));
