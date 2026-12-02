@@ -137,9 +137,18 @@ raise "handles: #{handles.inspect}" unless handles == [true, 1, 2, { "x" => 1, "
         .assert_passes();
 }
 
-/// A target without HashWithIndifferentAccess refuses the store rather than answering a Symbol key with nil.
+/// A target without HashWithIndifferentAccess refuses the store rather than answering a Symbol key with nil; Spinel
+/// ships one (`runtime/json_store.rb`, run by spinel_toolchain's `a_json_store_reads_by_a_symbol_on_spinel`).
 #[test]
 fn a_json_store_is_refused_where_the_runtime_has_no_indifferent_hash() {
-    let (_, errors) = widgets("class Widget < ApplicationRecord\n  store :settings, coder: JSON\nend\n").emit(BuildTarget::Spinel);
-    assert!(errors.iter().any(|e| e.contains("store not supported (spinel)")), "{errors:#?}");
+    let app = || widgets("class Widget < ApplicationRecord\n  store :settings, coder: JSON\nend\n");
+    let (_, errors) = app().emit(BuildTarget::Typescript);
+    assert!(errors.iter().any(|e| e.contains("store not supported (typescript)")), "{errors:#?}");
+    let (tree, errors) = app().emit(BuildTarget::Spinel);
+    assert!(!errors.iter().any(|e| e.contains("store not supported")), "{errors:#?}");
+    assert!(tree.join("runtime/json_store.rb").exists());
+    assert!(std::fs::read_to_string(tree.join("boot.rb")).unwrap().contains("require_relative \"runtime/json_store\"\n"));
+    // An app without a store does not carry the indifferent Hash.
+    let (tree, _) = widgets("class Widget < ApplicationRecord\nend\n").emit(BuildTarget::Spinel);
+    assert!(!tree.join("runtime/json_store.rb").exists());
 }

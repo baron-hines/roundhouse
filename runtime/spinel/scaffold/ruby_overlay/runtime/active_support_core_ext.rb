@@ -511,7 +511,7 @@ unless defined?(ActiveSupport::HashWithIndifferentAccess)
           super()
           update(constructor)
           hash = constructor.is_a?(Hash) ? constructor : constructor.to_hash
-          self.default = hash.default if hash.default
+          self.default = hash.default unless hash.default.nil?
           self.default_proc = hash.default_proc if hash.default_proc
         elsif constructor.nil?
           super()
@@ -533,7 +533,7 @@ unless defined?(ActiveSupport::HashWithIndifferentAccess)
       private :regular_writer
 
       def []=(key, value)
-        super(convert_key(key), convert_value(value))
+        super(convert_key(key), convert_value(value, true))
       end
       alias store []=
 
@@ -577,7 +577,7 @@ unless defined?(ActiveSupport::HashWithIndifferentAccess)
           (indifferent ? other : other.to_hash).each_pair do |key, value|
             value = block.call(convert_key(key), self[key], value) if block && key?(key)
             # Not converted again from another indifferent Hash: its values are already, and a copy shares them.
-            indifferent ? regular_writer(convert_key(key), value) : self[key] = value
+            regular_writer(convert_key(key), indifferent ? value : convert_value(value))
           end
         end
         self
@@ -684,11 +684,15 @@ unless defined?(ActiveSupport::HashWithIndifferentAccess)
         key.is_a?(Symbol) ? key.name : key
       end
 
-      def convert_value(value)
+      # Not map!: Spinel rebuilt the Array a map! answering untyped values wrote, and Rails' []= keeps the caller's.
+      def convert_value(value, assignment = false)
         case value
         when HashWithIndifferentAccess then value
         when Hash then self.class.new(value)
-        when Array then value.map { |item| convert_value(item) }
+        when Array
+          return value.map { |item| convert_value(item) } unless assignment && !value.frozen?
+          value.each_index { |i| value[i] = convert_value(value[i], true) }
+          value
         else value
         end
       end
