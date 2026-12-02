@@ -1,0 +1,66 @@
+//! `f.select` as Rails' `Tags::Select` renders it: a container of pairs typed as such (a Hash's `to_a`, lobsters'
+//! `User::AVATAR_SOURCES.to_a`) gives each option its first as text and last as value, and a `required: true` select
+//! of one row with no `prompt:` gets the blank `<option value="" label=" ">` (`placeholder_required?`). `f.check_box`
+//! takes its third and fourth arguments as the checked and unchecked values, a `checked:` option over the record, and
+//! carries `disabled` and `form` to its hidden field, which `include_hidden: false` drops. Shared by
+//! `emit_and_run::select_pairs_required` (ruby) and `spinel_toolchain::select_pairs_required` (the Spinel lane).
+
+use super::emit_and_run;
+
+pub const TEST: &str = "test/controllers/select_probes_controller_test.rb";
+
+pub fn app() -> emit_and_run::Overlay {
+    emit_and_run::real_blog()
+        .edit(
+            "app/models/article.rb",
+            "class Article < ApplicationRecord\n",
+            "class Article < ApplicationRecord\n  SOURCES = { Gravatar: \"g\", GitHub: \"h\" }\n",
+        )
+        .edit(
+            "config/routes.rb",
+            "  root \"articles#index\"\n",
+            "  root \"articles#index\"\n  get \"/select_probe\", to: \"select_probes#show\"\n",
+        )
+        .write(
+            "app/controllers/select_probes_controller.rb",
+            "class SelectProbesController < ApplicationController\n  def show\n    @article = Article.new(title: \"h\", body: \"s\")\n  end\nend\n",
+        )
+        .write(
+            "app/views/select_probes/show.html.erb",
+            "<%= form_with model: @article, url: \"/select_probe\" do |f| %>\n<p id=\"pairs\"><%= f.select :title, Article::SOURCES.to_a %></p>\n<p id=\"required\"><%= f.select :body, [ [ \"None\", \"n\" ], [ \"Some\", \"s\" ] ], required: true %></p>\n<p id=\"sized\"><%= f.select :body, [ [ \"None\", \"n\" ] ], required: true, size: 3 %></p>\n<p id=\"one_row\"><%= f.select :body, [ [ \"None\", \"n\" ] ], required: true, size: \"1\" %></p>\n<p id=\"no_prompt\"><%= f.select :body, [ [ \"None\", \"n\" ] ], prompt: nil, required: true %></p>\n<p id=\"custom\"><%= f.check_box :title, {}, \"h\", \"no\" %></p>\n<p id=\"forced\"><%= f.check_box :body, { disabled: true, checked: true }, aria: { describedby: \"hint\" } %></p>\n<p id=\"bare\"><%= f.check_box :body, { form: \"other\", include_hidden: false } %></p>\n<p id=\"unforced\"><%= f.check_box :title, { checked: false } %></p>\n<p id=\"runtime_value\"><%= f.check_box :title, {}, @article.title, \"no\" %></p>\n<p id=\"nil_hidden\"><%= f.check_box :body, { include_hidden: nil } %></p>\n<p id=\"runtime_checked\"><%= f.check_box :body, { checked: @article.new_record? } %></p>\n<p id=\"runtime_required\"><%= f.select :body, [ [ \"None\", \"n\" ] ], required: @article.new_record? %></p>\n<p id=\"multi\"><%= f.select :title, options_for_select([ [ \"One\", \"1\" ] ].map { |t| [ t[0], t[1], { \"data-title\" => ERB::Util.html_escape(\"<b>\" + t[0] + \"</b>\") } ] }, []), {}, { multiple: true } %></p>\n<p id=\"padded_size\"><%= f.select :body, [ [ \"None\", \"n\" ] ], required: true, size: \"01\" %></p>\n<p id=\"multi_disabled\"><%= f.select :body, [ [ \"None\", \"n\" ] ], {}, { multiple: true, disabled: true } %></p>\n<p id=\"multi_named\"><%= f.select :body, [ [ \"None\", \"n\" ] ], {}, { multiple: true, name: \"tags[]\" } %></p>\n<p id=\"multi_flag\"><%= f.select :body, [ [ \"None\", \"n\" ] ], { include_hidden: @article.persisted? }, { multiple: true } %></p>\n<p id=\"foreign_util\"><%= f.select :title, options_for_select([ [ \"One\", \"1\" ] ].map { |t| [ t[0], t[1], { \"data-x\" => Reports::Util.html_escape(\"\\\"\" + t[0]) } ] }, []) %></p>\n<% end %>\n",
+        )
+        .write("app/models/reports/util.rb", "module Reports\n  module Util\n    def self.html_escape(text)\n      text\n    end\n  end\nend\n")
+        .write(
+            TEST,
+            r#"require "test_helper"
+
+class SelectProbesControllerTest < ActionDispatch::IntegrationTest
+  test "select options are Rails'" do
+    get "/select_probe"
+    assert_response :success
+    assert_equal %(<p id="pairs"><select name="article[title]" id="article_title"><option value="g">Gravatar</option><option selected="selected" value="h">GitHub</option></select></p>), response.body[%r{<p id="pairs">.*?</p>}]
+    assert_equal %(<p id="required"><select name="article[body]" id="article_body" required="required"><option value="" label=" "></option><option value="n">None</option><option selected="selected" value="s">Some</option></select></p>), response.body[%r{<p id="required">.*?</p>}]
+    assert_equal %(<p id="one_row"><select name="article[body]" id="article_body" required="required" size="1"><option value="" label=" "></option><option value="n">None</option></select></p>), response.body[%r{<p id="one_row">.*?</p>}]
+    assert_equal %(<p id="no_prompt"><select name="article[body]" id="article_body" required="required"><option value="" label=" "></option><option value="n">None</option></select></p>), response.body[%r{<p id="no_prompt">.*?</p>}]
+    multi = response.body[%r{<p id="multi">.*?</p>}]
+    assert_includes multi, %(<p id="multi"><input name="article[title][]" type="hidden" value="" /><select name="article[title][]" id="article_title" multiple="multiple">)
+    assert_includes multi, %(data-title="&lt;b&gt;One&lt;/b&gt;")
+    assert_equal %(<p id="runtime_value"><input name="article[title]" type="hidden" value="no" /><input type="checkbox" value="h" checked="checked" name="article[title]" id="article_title" /></p>), response.body[%r{<p id="runtime_value">.*?</p>}]
+    assert_equal %(<p id="nil_hidden"><input type="checkbox" value="1" name="article[body]" id="article_body" /></p>), response.body[%r{<p id="nil_hidden">.*?</p>}]
+    assert_equal %(<p id="runtime_checked"><input name="article[body]" type="hidden" value="0" /><input type="checkbox" value="1" checked="checked" name="article[body]" id="article_body" /></p>), response.body[%r{<p id="runtime_checked">.*?</p>}]
+    assert_equal %(<p id="runtime_required"><select name="article[body]" id="article_body" required="required"><option value="" label=" "></option><option value="n">None</option></select></p>), response.body[%r{<p id="runtime_required">.*?</p>}]
+    assert_equal %(<p id="padded_size"><select name="article[body]" id="article_body" required="required" size="01"><option value="" label=" "></option><option value="n">None</option></select></p>), response.body[%r{<p id="padded_size">.*?</p>}]
+    assert_equal %(<p id="custom"><input name="article[title]" type="hidden" value="no" /><input type="checkbox" value="h" checked="checked" name="article[title]" id="article_title" /></p>), response.body[%r{<p id="custom">.*?</p>}]
+    assert_equal %(<p id="forced"><input name="article[body]" disabled="disabled" type="hidden" value="0" /><input disabled="disabled" type="checkbox" value="aria {describedby: &quot;hint&quot;}" checked="checked" name="article[body]" id="article_body" /></p>), response.body[%r{<p id="forced">.*?</p>}]
+    assert_equal %(<p id="bare"><input form="other" type="checkbox" value="1" name="article[body]" id="article_body" /></p>), response.body[%r{<p id="bare">.*?</p>}]
+    assert_equal %(<p id="unforced"><input name="article[title]" type="hidden" value="0" /><input type="checkbox" value="1" name="article[title]" id="article_title" /></p>), response.body[%r{<p id="unforced">.*?</p>}]
+    assert_equal %(<p id="sized"><select name="article[body]" id="article_body" required="required" size="3"><option value="n">None</option></select></p>), response.body[%r{<p id="sized">.*?</p>}]
+    assert_equal %(<p id="multi_disabled"><input disabled="disabled" name="article[body][]" type="hidden" value="" /><select name="article[body][]" id="article_body" multiple="multiple" disabled="disabled"><option value="n">None</option></select></p>), response.body[%r{<p id="multi_disabled">.*?</p>}]
+    assert_equal %(<p id="multi_named"><input name="tags[]" type="hidden" value="" /><select id="article_body" multiple="multiple" name="tags[]"><option value="n">None</option></select></p>), response.body[%r{<p id="multi_named">.*?</p>}]
+    assert_equal %(<p id="multi_flag"><select name="article[body][]" id="article_body" multiple="multiple"><option value="n">None</option></select></p>), response.body[%r{<p id="multi_flag">.*?</p>}]
+    assert_includes response.body[%r{<p id="foreign_util">.*?</p>}], %(data-x="&quot;One")
+  end
+end
+"#,
+        )
+}
