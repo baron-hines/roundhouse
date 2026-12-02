@@ -176,6 +176,9 @@ pub(crate) fn push_typed_store_methods(methods: &mut Vec<MethodDef>, model: &Mod
             // `register_typed_store_decls`).
             let attr_ty = if a.is_array && !matches!(elem_ty, Ty::Untyped) {
                 Ty::Array { elem: std::sync::Arc::new(elem_ty) }
+            } else if a.nilable() && !matches!(elem_ty, Ty::Untyped | Ty::Bool) {
+                // `read_body` answers nil for one never written, as the gem does (a Boolean's `bool_cast` makes it false).
+                Ty::Union { variants: vec![elem_ty, Ty::Nil].into() }
             } else {
                 elem_ty
             };

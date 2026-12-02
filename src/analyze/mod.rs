@@ -12536,6 +12536,9 @@ fn register_typed_store_decls(expr: &Expr, methods: &mut HashMap<Symbol, Ty>) {
             // without depending on the Array method registry.
             let ty = if typed_store_is_array(args) && !matches!(elem_ty, Ty::Untyped) {
                 Ty::Array { elem: std::sync::Arc::new(elem_ty.clone()) }
+            } else if !matches!(elem_ty, Ty::Untyped | Ty::Bool) && typed_store_default_is_nil(args) {
+                // The gem's reader answers nil for an attribute with no default that was never written.
+                Ty::Union { variants: vec![elem_ty, Ty::Nil].into() }
             } else {
                 elem_ty
             };
@@ -12575,6 +12578,19 @@ pub(crate) fn typed_store_is_array(args: &[Expr]) -> bool {
         entries.iter().any(|(k, v)| {
             matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { value } } if value.as_str() == "array")
                 && matches!(&*v.node, ExprNode::Lit { value: Literal::Bool { value: true } })
+        })
+    })
+}
+
+/// True when a `typed_store` declaration gives no `default:`, or `default: nil`: the attribute reads nil until written
+/// (`lower::typed_store::TypedStoreAttr::nilable`).
+pub(crate) fn typed_store_default_is_nil(args: &[Expr]) -> bool {
+    !args.iter().any(|a| {
+        let ExprNode::Hash { entries, .. } = &*a.node else { return false };
+        entries.iter().any(|(k, v)| {
+            (matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { value } } if value.as_str() == "default")
+                || matches!(&*k.node, ExprNode::Lit { value: Literal::Str { value } } if value == "default"))
+                && !matches!(&*v.node, ExprNode::Lit { value: Literal::Nil })
         })
     })
 }
@@ -12636,8 +12652,10 @@ mod typed_store_tests {
 
         // string → getter + setter + presence predicate (typedstore
         // generates `name?` for every column, like a schema column).
-        assert_eq!(methods.get(&Symbol::from("twitter_username")), Some(&Ty::Str));
-        assert_eq!(methods.get(&Symbol::from("twitter_username=")), Some(&Ty::Str));
+        // No default: the reader answers nil until written.
+        let nilable_str = Ty::Union { variants: vec![Ty::Str, Ty::Nil].into() };
+        assert_eq!(methods.get(&Symbol::from("twitter_username")), Some(&nilable_str));
+        assert_eq!(methods.get(&Symbol::from("twitter_username=")), Some(&nilable_str));
         assert_eq!(methods.get(&Symbol::from("twitter_username?")), Some(&Ty::Bool));
         // boolean → getter + setter + predicate
         assert_eq!(methods.get(&Symbol::from("email_replies")), Some(&Ty::Bool));
