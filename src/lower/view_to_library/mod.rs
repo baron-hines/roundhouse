@@ -891,6 +891,7 @@ fn build_library_class(view: &View, lx: &ViewLowerCtx, type_body: bool) -> Libra
 
     let (ivar_models, nilable_ivar_models) = view_ivar_models(app, &view.name, &ivar_locals);
     let mut ctx = ViewCtx {
+        in_kept_block: false,
         locals,
         ivar_params,
         assigned_locals: Vec::new(),
@@ -5501,7 +5502,7 @@ pub(super) struct FormBuilderBinding {
 /// The builder scope's walked body after its child counters start at -1: declared before the scope's first statement,
 /// not at the first `fields_for`, which a branch may skip.
 pub(super) fn walk_counting(body: &Expr, ctx: &ViewCtx) -> Vec<Expr> {
-    let walked = walk_body(body, ctx);
+    let walked = walk_body(body, &ctx.inlined());
     let Some(binding) = ctx.form_records.last() else { return walked };
     let counters = binding.child_counters.borrow();
     let mut out: Vec<Expr> = counters.iter().map(|name| Expr::new(Span::synthetic(), ExprNode::Assign {
@@ -5576,6 +5577,8 @@ fn sanitize_object_name(name: &str) -> String {
 #[derive(Clone)]
 #[allow(dead_code)] // arg_name + resource_dir read in follow-on slices.
 pub(super) struct ViewCtx {
+    /// The body walked is a block the emitted view keeps as a block, so its `next` and `break` stay its own.
+    pub(super) in_kept_block: bool,
     pub(super) locals: Vec<String>,
     /// The `locals` that are only a closure ivar under its local name
     /// (`@post` threaded in as `post`), not a local Rails binds: the
@@ -6663,7 +6666,7 @@ impl ViewCtx {
             .contains_key(&(self.resource_dir.clone(), Symbol::from(n)))
     }
     pub(super) fn with_locals(&self, more: impl IntoIterator<Item = String>) -> Self {
-        let mut next = self.clone();
+        let mut next = self.inlined();
         for n in more {
             next.shadow_flash(&n);
             next.ivar_params.retain(|x| x != &n);
@@ -6673,6 +6676,11 @@ impl ViewCtx {
             }
         }
         next
+    }
+
+    /// This scope for a block body inlined into the view, where a `next` or `break` would leave an enclosing block.
+    pub(super) fn inlined(&self) -> Self {
+        ViewCtx { in_kept_block: false, ..self.clone() }
     }
 
     /// This scope from `stmt` on, when it assigns a local named as one of

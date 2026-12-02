@@ -23638,3 +23638,7 @@ fn model_classes_sort_by_their_model_name() {
 mod form_field_empty_value_app;
 #[path = "emit_and_run/form_field_empty_value.rs"]
 mod form_field_empty_value;
+#[path = "support/template_iteration_app.rs"]
+mod template_iteration_app;
+#[path = "emit_and_run/template_iteration.rs"]
+mod template_iteration;

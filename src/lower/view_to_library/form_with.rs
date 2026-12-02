@@ -89,7 +89,7 @@ pub(super) fn emit_form_tag_inline(args: &[Expr], block: &Expr, ctx: &ViewCtx) -
         view_helpers_call("csrf_token_hidden_input", Vec::new()),
         ctx,
     ));
-    out.extend(walk_body(body, ctx));
+    out.extend(walk_body(body, &ctx.inlined()));
     out.push(accumulator_append_call(lit_str("</form>".to_string()), ctx));
     out
 }
@@ -1910,6 +1910,7 @@ mod tests {
 
     fn ctx_with(model_singulars: &[&str], ivar_models: &[(&str, &str)]) -> ViewCtx {
         ViewCtx {
+            in_kept_block: false,
             locals: Vec::new(),
             ivar_params: Vec::new(),
             assigned_locals: Vec::new(),
