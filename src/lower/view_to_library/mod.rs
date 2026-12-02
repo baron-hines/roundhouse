@@ -6383,7 +6383,7 @@ fn kept_empty_column_names(
                 }
             }
         }
-        for method in m.methods() {
+        for method in m.methods().filter(|method| method.receiver == crate::dialect::MethodReceiver::Instance) {
             set.remove(method.name.as_str());
         }
         out.insert(m.name.0.as_str().to_owned(), set);
