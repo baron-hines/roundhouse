@@ -259,6 +259,7 @@ pub struct ViewLowerCtx<'a> {
     bool_readers: std::rc::Rc<crate::det::HashMap<String, crate::det::HashSet<String>>>,
     int_readers: std::rc::Rc<crate::det::HashMap<String, crate::det::HashSet<String>>>,
     scalar_columns: std::rc::Rc<crate::det::HashMap<String, crate::det::HashSet<String>>>,
+    kept_empty_columns: std::rc::Rc<crate::det::HashMap<String, crate::det::HashSet<String>>>,
     time_columns: std::rc::Rc<crate::det::HashMap<String, crate::det::HashSet<String>>>,
     store_readers:
         std::rc::Rc<crate::det::HashMap<String, crate::det::HashSet<String>>>,
@@ -368,6 +369,7 @@ impl<'a> ViewLowerCtx<'a> {
             bool_readers: std::rc::Rc::new(bool_reader_names(app)),
             int_readers: std::rc::Rc::new(int_reader_names(app)),
             scalar_columns: std::rc::Rc::new(scalar_column_names(app)),
+            kept_empty_columns: std::rc::Rc::new(kept_empty_column_names(app)),
             time_columns: std::rc::Rc::new(time_column_names(app)),
             store_readers: std::rc::Rc::new(store_reader_names(app)),
             partial_form_bindings: partial_form_bindings(&app.views, &app.library_classes),
@@ -912,6 +914,7 @@ fn build_library_class(view: &View, lx: &ViewLowerCtx, type_body: bool) -> Libra
         bool_readers: lx.bool_readers.clone(),
         int_readers: lx.int_readers.clone(),
         scalar_columns: lx.scalar_columns.clone(),
+        kept_empty_columns: lx.kept_empty_columns.clone(),
         time_columns: lx.time_columns.clone(),
         store_readers: lx.store_readers.clone(),
         route_helper_names: lx.route_helper_names.clone(),
@@ -5671,6 +5674,9 @@ pub(super) struct ViewCtx {
     /// `Array(value)` does, whole.
     pub(super) scalar_columns:
         std::rc::Rc<crate::det::HashMap<String, crate::det::HashSet<String>>>,
+    /// Per-model string columns whose `""` Rails holds too (`kept_empty_column_names`): a field writes it as `value=""`.
+    pub(super) kept_empty_columns:
+        std::rc::Rc<crate::det::HashMap<String, crate::det::HashSet<String>>>,
     /// Per-model datetime and date columns (`time_column_names`), whose
     /// stored text `form.datetime_local_field` formats.
     pub(super) time_columns:
@@ -6342,6 +6348,32 @@ fn bool_reader_names(
             if ty.as_ref().is_some_and(|ty| ty.as_str() == "boolean") {
                 set.insert(name.as_str().to_string());
             }
+        }
+        out.insert(m.name.0.as_str().to_owned(), set);
+    }
+    inherit_model_readers(app, &mut out);
+    out
+}
+
+/// Per-model string columns whose `""` is the value Rails holds too: a nullable one, or one with a default. A NOT
+/// NULL column with no default holds `""` here where a new record holds nil in Rails, so its `""` stays unsure.
+fn kept_empty_column_names(
+    app: &App,
+) -> crate::det::HashMap<String, crate::det::HashSet<String>> {
+    let mut out = crate::det::HashMap::default();
+    for m in &app.models {
+        let mut set = crate::det::HashSet::default();
+        if let Some(table) = app.schema.tables.get(&m.table.0) {
+            for col in &table.columns {
+                if matches!(col.col_type, crate::schema::ColumnType::String { .. } | crate::schema::ColumnType::Text)
+                    && (col.nullable || col.default.is_some())
+                {
+                    set.insert(col.name.as_str().to_string());
+                }
+            }
+        }
+        for method in m.methods() {
+            set.remove(method.name.as_str());
         }
         out.insert(m.name.0.as_str().to_owned(), set);
     }

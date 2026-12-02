@@ -1934,6 +1934,7 @@ mod tests {
             bool_readers: Default::default(),
             int_readers: Default::default(),
             scalar_columns: Default::default(),
+            kept_empty_columns: Default::default(),
             time_columns: Default::default(),
             store_readers: Default::default(),
             route_helper_names: Default::default(),

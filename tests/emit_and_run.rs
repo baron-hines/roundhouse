@@ -23634,3 +23634,7 @@ fn model_classes_sort_by_their_model_name() {
         ))
         .assert_passes();
 }
+#[path = "support/form_field_empty_value_app.rs"]
+mod form_field_empty_value_app;
+#[path = "emit_and_run/form_field_empty_value.rs"]
+mod form_field_empty_value;
