@@ -3495,14 +3495,11 @@ impl<'a> BodyTyper<'a> {
                         }
                         return t;
                     }
-                    // A gradual argument: the attribute's reader says what the assignment holds, where the writer's own
-                    // return need not (campfire's `Current#session=` answers the user it sets, not the session).
-                    // A reader typed only nil or unresolved says nothing either: the value is then untyped.
+                    // Not the writer's own return for a gradual value through a writer the app wrote: that return need not be
+                    // the value (campfire's `Current#session=` answers the user it sets), and nothing else says what was
+                    // assigned, so the value stays untyped.
                     if matches!(args[0].ty, None | Some(Ty::Untyped | Ty::Var { .. })) && self.defines_writer_body(recv_ty.as_ref(), method) {
-                        let reader = Symbol::from(method.as_str().trim_end_matches('='));
-                        let on_instance = recv.as_ref().is_some_and(|r| self.is_instance(r, ctx)) && recv_ty.as_ref().is_some_and(instance_shaped);
-                        let held = self.dispatch_on(recv_ty.as_ref(), &reader, None, &[], on_instance);
-                        return if matches!(held, Ty::Var { .. } | Ty::Nil) { Ty::Untyped } else { held };
+                        return Ty::Untyped;
                     }
                 }
                 // `authenticated_by.bot_key?` / `content_type.attachment?`
