@@ -2174,6 +2174,7 @@ fn fold_reverse_merge_defaults_local(mut body: Expr) -> Expr {
             // lowering assigns a default only for a key the request left
             // out.
             let mut hoisted = Vec::new();
+            let mut taken: Vec<Expr> = vec![hash.clone()];
             if let ExprNode::Hash { entries, kwargs } = &mut *hash.node {
                 *kwargs = false;
                 for (key, value) in entries.iter_mut() {
@@ -2181,9 +2182,10 @@ fn fold_reverse_merge_defaults_local(mut body: Expr) -> Expr {
                         continue;
                     }
                     let ExprNode::Lit { value: Literal::Sym { value: key } } = &*key.node else { unreachable!() };
-                    let temp = Symbol::from(format!("__{}_{}", name.as_str(), key.as_str()));
+                    let temp = fresh_local(exprs.iter().chain(&taken), &format!("__{}_{}", name.as_str(), key.as_str()));
                     let read = Expr::new(value.span, ExprNode::Var { id: crate::ident::VarId(0), name: temp.clone() });
-                    let computed = std::mem::replace(value, read);
+                    let computed = std::mem::replace(value, read.clone());
+                    taken.push(read);
                     hoisted.push(Expr::new(
                         span,
                         ExprNode::Assign { target: LValue::Var { id: crate::ident::VarId(0), name: temp }, value: computed },
@@ -2201,6 +2203,36 @@ fn fold_reverse_merge_defaults_local(mut body: Expr) -> Expr {
         i += 1;
     }
     body
+}
+
+/// `base`, or `base_2`, `base_3`, …: the first that nothing in `body`
+/// (the method's statements, the defaults Hash, the names already
+/// chosen) reads or assigns as a local, so the hoisted value is neither
+/// overwritten by user code nor overwrites a user local.
+fn fresh_local<'a>(body: impl Iterator<Item = &'a Expr> + Clone, base: &str) -> Symbol {
+    fn mentions(e: &Expr, n: &str) -> bool {
+        use crate::expr::LValue;
+        let own = match &*e.node {
+            ExprNode::Var { name, .. } => name.as_str() == n,
+            ExprNode::Assign { target: LValue::Var { name, .. }, .. }
+            | ExprNode::OpAssign { target: LValue::Var { name, .. }, .. } => name.as_str() == n,
+            ExprNode::MultiAssign { targets, .. } => {
+                targets.iter().any(|t| matches!(t, LValue::Var { name, .. } if name.as_str() == n))
+            }
+            ExprNode::Defined { operand } => mentions(operand, n),
+            _ => false,
+        };
+        let mut nested = false;
+        e.node.for_each_child(&mut |c| nested = nested || mentions(c, n));
+        own || nested
+    }
+    let mut candidate = base.to_string();
+    let mut k = 2;
+    while body.clone().any(|e| mentions(e, &candidate)) {
+        candidate = format!("{base}_{k}");
+        k += 1;
+    }
+    Symbol::from(candidate)
 }
 
 /// A value with nothing to evaluate: a literal, or an Array or Hash of

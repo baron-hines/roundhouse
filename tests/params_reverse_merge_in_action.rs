@@ -189,3 +189,15 @@ fn a_computed_default_is_hoisted_before_the_merge() {
     assert!(controller.contains("_p.price = __defaults_price"), "{controller}");
     assert!(!controller.contains("__defaults_role"), "{controller}");
 }
+
+/// The hoisted local's name is one the method does not use: a user local
+/// spelled like it keeps its own value and the default keeps its own
+/// (#2445 review).
+#[test]
+fn a_hoisted_default_takes_a_name_the_method_does_not_use() {
+    let controller = emitted_create(
+        "    defaults = { price: Widget.count + 7, role: :owner }\n    attrs = Array(__defaults_price = 8).push(params.require(:widget).permit(:name, :price).reverse_merge(defaults))\n    render json: { n: attrs.size }\n",
+    );
+    assert!(controller.contains("__defaults_price_2 = "), "{controller}");
+    assert!(controller.contains("_p.price = __defaults_price_2"), "{controller}");
+}
