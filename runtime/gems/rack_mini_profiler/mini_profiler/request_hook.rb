@@ -296,11 +296,8 @@ module Rack
 
       # Not split on " " alone: CSP separates a directive's name from its value by any ASCII whitespace, and names ignore case.
       def directive_name(directive)
-        stop = directive.length
-        [" ", "\t", "\n", "\f", "\r"].each do |space|
-          at = directive.index(space)
-          stop = at if !at.nil? && at < stop
-        end
+        stop = 0
+        stop += 1 while stop < directive.length && !" \t\n\f\r".include?(directive[stop, 1].to_s)
         directive[0, stop].to_s.downcase
       end
 
