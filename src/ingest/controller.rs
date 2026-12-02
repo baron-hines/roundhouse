@@ -566,6 +566,7 @@ fn ingest_controller_body_item(
                 Expr::new(span, ExprNode::Seq { exprs: vec![] })
             }
         };
+        let body_expr = fold_reverse_merge_defaults_local(body_expr);
         let renders = infer_render_template(&body_expr)
             .map(|name| RenderTarget::Template { name, formats: Vec::new() })
             .unwrap_or(RenderTarget::Inferred);
@@ -2127,4 +2128,98 @@ fn descends_from_controller(class: &ruby_prism::ClassNode<'_>) -> bool {
     };
     parent.first().is_some_and(|s| s == "ActionController")
         || parent.last().is_some_and(|s| s.ends_with("Controller"))
+}
+
+/// `defaults = { k: v, … }` followed at once by a statement whose
+/// `<chain>.reverse_merge(defaults)` is the local's only read: ingest has
+/// already spelled that call `defaults.merge(<chain>)`, so put the Hash
+/// in the local's place and drop the assignment. The merge then has the
+/// shape a written-out `reverse_merge(k: v, …)` has, and the params
+/// lowering folds it the same way: the struct keeps each key the request
+/// provided and takes the default for the rest (#2182). The values are
+/// evaluated where the merge reads them, as a written-out Hash's are.
+fn fold_reverse_merge_defaults_local(mut body: Expr) -> Expr {
+    use crate::expr::LValue;
+    let ExprNode::Seq { exprs } = &mut *body.node else { return body };
+    let mut i = 0;
+    while i + 1 < exprs.len() {
+        let name = match &*exprs[i].node {
+            ExprNode::Assign { target: LValue::Var { name, .. }, value }
+                if matches!(&*value.node, ExprNode::Hash { entries, .. }
+                    if entries.iter().all(|(k, _)| matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { .. } }))) =>
+            {
+                name.clone()
+            }
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        let reads: usize = exprs.iter().map(|e| local_reads(e, &name)).sum();
+        if reads == 1 && has_reverse_merge_of(&exprs[i + 1], &name) {
+            let ExprNode::Assign { value, .. } = *exprs.remove(i).node else { unreachable!() };
+            let mut hash = value;
+            if let ExprNode::Hash { kwargs, .. } = &mut *hash.node {
+                *kwargs = false;
+            }
+            replace_reverse_merge_receiver(&mut exprs[i], &name, &mut Some(hash));
+            continue;
+        }
+        i += 1;
+    }
+    body
+}
+
+/// How often `e` reads the local `name`: a `Var` of it, or a compound
+/// write (`name ||= …`), which reads it first.
+fn local_reads(e: &Expr, name: &Symbol) -> usize {
+    let own = match &*e.node {
+        ExprNode::Var { name: n, .. } if n == name => 1,
+        ExprNode::OpAssign { target: crate::expr::LValue::Var { name: n, .. }, .. } if n == name => 1,
+        _ => 0,
+    };
+    let mut nested = 0;
+    e.node.for_each_child(&mut |c| nested += local_reads(c, name));
+    own + nested
+}
+
+/// Whether `e` is the `defaults.merge(<chain>)` that ingest made of
+/// `<chain>.reverse_merge(defaults)`, with the local `name` as its
+/// receiver.
+fn is_reverse_merge_of(e: &Expr, name: &Symbol) -> bool {
+    e.decisions & crate::expr::REVERSE_MERGE != 0
+        && matches!(&*e.node, ExprNode::Send { recv: Some(recv), method, .. }
+            if method.as_str() == "merge" && matches!(&*recv.node, ExprNode::Var { name: n, .. } if n == name))
+}
+
+/// Whether `e` holds such a merge outside any block, whose parameters
+/// could shadow the local.
+fn has_reverse_merge_of(e: &Expr, name: &Symbol) -> bool {
+    if is_reverse_merge_of(e, name) {
+        return true;
+    }
+    if matches!(&*e.node, ExprNode::Lambda { .. }) {
+        return false;
+    }
+    let mut found = false;
+    e.node.for_each_child(&mut |c| found = found || has_reverse_merge_of(c, name));
+    found
+}
+
+/// Put `hash` in that merge's receiver slot; true once done.
+fn replace_reverse_merge_receiver(e: &mut Expr, name: &Symbol, hash: &mut Option<Expr>) -> bool {
+    if is_reverse_merge_of(e, name) {
+        if let ExprNode::Send { recv: Some(recv), .. } = &mut *e.node
+            && let Some(h) = hash.take()
+        {
+            *recv = h;
+        }
+        return true;
+    }
+    if matches!(&*e.node, ExprNode::Lambda { .. }) {
+        return false;
+    }
+    let mut done = false;
+    e.node.for_each_child_mut(&mut |c| done = done || replace_reverse_merge_receiver(c, name, hash));
+    done
 }

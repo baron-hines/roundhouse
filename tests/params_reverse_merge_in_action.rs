@@ -74,3 +74,63 @@ end
     .run_ruby(PROBE)
     .assert_passes();
 }
+
+/// The defaults bound to a local first, then handed to `reverse_merge`
+/// from a params helper: the same answer as the written-out Hash (#2182).
+#[test]
+fn reverse_merge_of_a_defaults_local_in_a_params_helper() {
+    app(r#"class WidgetsController < ApplicationController
+  def create
+    widget = Widget.create!(widget_params)
+    render json: { name: widget.name, price: widget.price, role: widget.role }
+  end
+
+  private
+
+  def widget_params
+    defaults = { price: 7, role: :owner }
+    params.require(:widget).permit(:name, :price).reverse_merge(defaults)
+  end
+end
+"#)
+    .run_ruby(PROBE)
+    .assert_passes();
+}
+
+/// The same with the local in the action, whose value is computed
+/// (#2182).
+#[test]
+fn reverse_merge_of_a_defaults_local_in_an_action() {
+    app(r#"class WidgetsController < ApplicationController
+  def create
+    defaults = { price: 3 + 4, role: :owner }
+    attrs = params.require(:widget).permit(:name, :price).reverse_merge(defaults)
+    widget = Widget.create!(attrs)
+    render json: { name: widget.name, price: widget.price, role: widget.role }
+  end
+end
+"#)
+    .run_ruby(PROBE)
+    .assert_passes();
+}
+
+/// A defaults local read again after the merge stays a local: only a
+/// local the merge alone reads is folded into it, so the emit keeps
+/// `defaults.merge` as before.
+#[test]
+fn a_defaults_local_read_twice_is_not_folded() {
+    let (emitted, errors) = app(r#"class WidgetsController < ApplicationController
+  def create
+    defaults = { price: 7, role: :owner }
+    attrs = params.require(:widget).permit(:name, :price).reverse_merge(defaults)
+    widget = Widget.create!(attrs)
+    render json: { name: widget.name, keys: defaults.keys }
+  end
+end
+"#)
+    .emit(roundhouse::project::BuildTarget::Ruby);
+    let _ = errors;
+    let controller = std::fs::read_to_string(emitted.join("app/controllers/widgets_controller.rb")).unwrap();
+    assert!(controller.contains("defaults = { price: 7, role: :owner }"), "{controller}");
+    assert!(controller.contains("defaults.merge("), "{controller}");
+}
