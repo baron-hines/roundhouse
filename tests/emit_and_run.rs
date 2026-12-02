@@ -4237,6 +4237,14 @@ builder.instance_eval(File.read("config.ru"), "config.ru")
 client = Rack::MockRequest.new(builder.to_app)
 check = ->(cond, what) { raise "FAILED: #{what}" unless cond }
 walked = 0
+handed = nil
+Main.singleton_class.prepend(Module.new {
+  define_method(:rack_response) { |env, answer| handed = answer[5]; super(env, answer) }
+})
+stores = []
+ActionController::Base.prepend(Module.new {
+  define_method(:headers) { store = super(); stores << store; store }
+})
 ActionController::HeaderStore.prepend(Module.new {
   define_method(:key_at) { |i|
     walked += 1 if caller_locations(1, 1).first.path.end_with?("/main.rb")
@@ -4247,6 +4255,8 @@ defaults = { "x-frame-options" => "SAMEORIGIN", "x-xss-protection" => "0", "x-co
              "x-permitted-cross-domain-policies" => "none", "referrer-policy" => "strict-origin-when-cross-origin" }
 ["/articles/new", "/no-such-page"].each do |path|
   walked = 0
+  handed = nil
+  stores.clear
   response = client.get(path)
   check.(response.status == (path == "/articles/new" ? 200 : 404), "#{path} answers #{response.status}")
   next unless response.status == 200
@@ -4255,6 +4265,7 @@ defaults = { "x-frame-options" => "SAMEORIGIN", "x-xss-protection" => "0", "x-co
   check.(names.first == "content-type", "#{path}: the first header is #{names.first.inspect}")
   check.((names & defaults.keys) == defaults.keys, "#{path}: the default headers come in the order #{(names & defaults.keys).inspect}")
   check.(walked == 0, "#{path}: the dispatcher walked the header store by index #{walked} times")
+  check.(stores.any? { |store| store.equal?(handed) }, "#{path}: Main.rack_response is handed a #{handed.class} that is not the controller's header store")
 end
 puts "header store contract passed"
 "##)
