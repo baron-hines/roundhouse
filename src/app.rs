@@ -954,6 +954,11 @@ pub struct App {
     /// expands or reports.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub each_validator_calls: Vec<EachValidatorCall>,
+    /// A model's class-body calls of the one setter macro its base has (`ingest::app_extension_calls`), by span,
+    /// each `true` where its String argument is frozen: Ruby, JRuby and Spinel replay them, any other target keeps
+    /// the unmodelled call (`session::analyze_and_lower_for`). Not decision bits: `Expr.decisions` has none free.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub setter_macro_calls: Vec<(crate::span::Span, bool)>,
     /// Rubydex answers for `sources`, resolved while ingest finished.
     /// The analyzer resolves the sources itself when this is absent.
     #[serde(skip)]
@@ -1591,6 +1596,7 @@ impl App {
             active_job_retry_jitter: 0.0,
             ports_active_model_validator: false,
             each_validator_calls: Vec::new(),
+            setter_macro_calls: Vec::new(),
             const_resolver: Default::default(),
             source_index_required: false,
             root: String::new(),
