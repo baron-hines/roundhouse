@@ -11,7 +11,7 @@ pub fn app() -> emit_and_run::Overlay {
         .edit(
             "app/views/articles/index.html.erb",
             "<%= turbo_stream_from \"articles\" %>\n",
-            "<%= turbo_stream_from \"articles\" %>\n<% %w[a b c].each_with_index do |word, i| %><i class=\"ewi\"><%= i %>:<%= word %></i><% end %>\n<% 2.times do |n| %><i class=\"times\"><%= n %></i><% end %>\n<% [1, 2, 3].each_slice(2) do |pair| %><i class=\"slice\"><%= pair.join(\",\") %></i><% end %>\n<% vals = [] %>\n<% 2.times do |n|\n  next if n == 0\n  vals << n\nend %>\n<b class=\"vals\"><%= vals.join(\",\") %></b>\n",
+            "<%= turbo_stream_from \"articles\" %>\n<% %w[a b c].each_with_index do |word, i| %><i class=\"ewi\"><%= i %>:<%= word %></i><% end %>\n<% 2.times do |n| %><i class=\"times\"><%= n %></i><% end %>\n<% [1, 2, 3].each_slice(2) do |pair| %><i class=\"slice\"><%= pair.join(\",\") %></i><% end %>\n<% vals = [] %>\n<% 2.times do |n|\n  next if n == 0\n  vals << n\nend %>\n<b class=\"vals\"><%= vals.join(\",\") %></b>\n<% Article.new.errors.each_with_index do |e, i| %><i class=\"err\"><%= i %>:<%= e.full_message %></i><% end %>\n",
         )
         .write(
             TEST,
