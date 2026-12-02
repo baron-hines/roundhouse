@@ -64,6 +64,13 @@ headers.each do |h|
   check.("hit #{h.inspect}", deep.(second) == deep.(want))
   check.("fresh hash #{h.inspect}", !first.equal?(second))
   first.each { |k, v| check.("fresh value #{h.inspect} #{k}", !v.equal?(second[k])) }
+  check.("a miss answers a Hash its caller can write #{h.inspect}", !first.frozen?)
+  unless first.empty?
+    k = first.keys.first
+    first[k] << "MUTATED" unless first[k].frozen?
+    first[:added_on_a_miss] = "x"
+    check.("a mutated answer of a miss leaks #{h.inspect}", deep.(CgiIo.parse_cookies(h)) == deep.(want))
+  end
   unless second.empty?
     k = second.keys.first
     second[k] << "MUTATED" unless second[k].frozen?
@@ -71,6 +78,14 @@ headers.each do |h|
     check.("a mutated answer leaks #{h.inspect}", deep.(CgiIo.parse_cookies(h)) == deep.(want))
   end
 end
+# A caller that changes its header String in place after the call (a
+# header no earlier call has parsed, so the first call is a miss): the
+# kept header does not change with it, so the new text is parsed, not
+# answered from the old one.
+changed = +"in_place=1"
+CgiIo.parse_cookies(changed)
+changed.replace("in_place=2")
+check.("a header changed in place after the call", deep.(CgiIo.parse_cookies(changed)) == deep.(shared_parse.call("in_place=2")))
 # Interleaved headers, and four threads.
 check.("interleaved", 3.times.all? { headers.all? { |h| deep.(CgiIo.parse_cookies(h)) == deep.(shared_parse.call(h)) } })
 threads = 4.times.map do |t|
