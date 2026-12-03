@@ -217,6 +217,91 @@ print "round trip"
     assert_eq!(run.stdout, "round trip");
 }
 
+/// The pg gem's `raw_connection.exec_params(sql, params)`: `$n`
+/// placeholders bound as text, nil as NULL, rows as Hashes of column
+/// name to text, as PG::Result answers them (#2168). With the request's
+/// replay cache on, each call still reaches the database: a repeated
+/// parameter-free INSERT runs twice, and a read after it sees both rows.
+/// The cache is on again after.
+#[test]
+fn raw_connection_exec_params_binds_dollar_placeholders_on_postgresql() {
+    let Some(db) = pg_test_url::pg_test_db("postgresql_ruby_target_exec_params") else { return };
+    let on_server = |sql: String| {
+        let output = std::process::Command::new("ruby")
+            .args(["-rpg", "-e", "PG.connect(ARGV[0]).exec(ARGV[1])", &db.url, &sql])
+            .output()
+            .expect("ruby with the pg gem");
+        assert!(output.status.success(), "{sql}: {}", String::from_utf8_lossy(&output.stderr));
+    };
+    on_server(format!("CREATE SCHEMA {}", db.schema));
+    let options = format!("-c search_path={}", db.schema);
+    let run = postgresql_blog()
+        .edit(
+            "app/models/article.rb",
+            "class Article < ApplicationRecord\n",
+            "class Article < ApplicationRecord\n  def self.raw(sql, params)\n    ActiveRecord::Base.connection.raw_connection.exec_params(sql, params).to_a\n  end\n\n",
+        )
+        .run_ruby_env(
+            r#"Article.create!(title: "On PostgreSQL", body: "A body long enough.")
+puts Article.raw("SELECT upper($1) AS shout, $2::text AS missing", ["gadget", nil]).inspect
+puts Article.raw("SELECT $1::int + 1 AS n", [41]).inspect
+puts Article.raw("SELECT title FROM articles WHERE title = $1", ["On PostgreSQL"]).inspect
+puts Article.raw("SELECT title FROM articles WHERE title = $1", ["nothing"]).inspect
+Db.query_cache_begin
+count = "SELECT count(*) AS c FROM articles WHERE title = 'Twice'"
+insert = "INSERT INTO articles (title, body, created_at, updated_at) VALUES ('Twice', 'A body long enough.', now(), now())"
+puts Article.raw(count, []).inspect
+Article.raw(insert, [])
+Article.raw(insert, [])
+puts Article.raw(count, []).inspect
+puts Db.query_cache_enabled?
+"#,
+            &[("DATABASE_URL", db.url.as_str()), ("PGOPTIONS", options.as_str())],
+        );
+    on_server(format!("DROP SCHEMA {} CASCADE", db.schema));
+    run.assert_passes();
+    assert_eq!(
+        run.stdout.lines().collect::<Vec<_>>(),
+        [
+            r#"[{"shout" => "GADGET", "missing" => nil}]"#,
+            r#"[{"n" => "42"}]"#,
+            r#"[{"title" => "On PostgreSQL"}]"#,
+            "[]",
+            r#"[{"c" => "0"}]"#,
+            r#"[{"c" => "2"}]"#,
+            "true",
+        ]
+    );
+}
+
+/// On SQLite, `$n` is a named parameter that SQLite would bind NULL
+/// when no value is given for it. `exec_params` refuses a call whose
+/// params don't match its placeholders, as PostgreSQL does (#2168).
+#[test]
+fn raw_connection_exec_params_on_sqlite_refuses_a_missing_param() {
+    let run = emit_and_run::real_blog()
+        .edit(
+            "app/models/article.rb",
+            "class Article < ApplicationRecord\n",
+            "class Article < ApplicationRecord\n  def self.raw(sql, params)\n    ActiveRecord::Base.connection.raw_connection.exec_params(sql, params).to_a\n  rescue ArgumentError => e\n    e.message\n  end\n\n",
+        )
+        .run_ruby(
+            r#"puts Article.raw("SELECT upper($1) AS shout", ["gadget"]).inspect
+puts Article.raw("SELECT $1 AS a, $2 AS b", ["x"]).inspect
+puts Article.raw("SELECT 1 AS one", []).inspect
+"#,
+        );
+    run.assert_passes();
+    assert_eq!(
+        run.stdout.lines().collect::<Vec<_>>(),
+        [
+            r#"[{"shout" => "GADGET"}]"#,
+            r#""bind message supplies 1 parameters, but prepared statement requires 2""#,
+            r#"[{"one" => "1"}]"#,
+        ]
+    );
+}
+
 #[test]
 fn sqlite_functions_on_a_postgresql_primary_are_refused() {
     let (_emitted, errors) = postgresql_blog()

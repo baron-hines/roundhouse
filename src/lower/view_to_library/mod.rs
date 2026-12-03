@@ -1264,6 +1264,27 @@ pub fn insert_db_stub(
         Symbol::from("prepare"),
         fn_sig(vec![(Symbol::from("sql"), Ty::Str)], Ty::Int),
     );
+    // A nullable text bind on a prepared statement (1-based), nil binding
+    // NULL: `RawConnection#exec_params` binds each `$n` param this way
+    // (#2168), as runtime/ruby/db.rbs declares it.
+    db_info.class_methods.insert(
+        Symbol::from("bind_text_opt"),
+        fn_sig(
+            vec![
+                (Symbol::from("stmt"), Ty::Int),
+                (Symbol::from("i"), Ty::Int),
+                (Symbol::from("value"), Ty::Union { variants: vec![Ty::Str, Ty::Nil].into() }),
+            ],
+            Ty::Nil,
+        ),
+    );
+    // `prepare` past the statement and query caches, for SQL the caller
+    // wrote (`RawConnection#exec_params`, #2168), as runtime/ruby/db.rbs
+    // declares it.
+    db_info.class_methods.insert(
+        Symbol::from("prepare_uncached"),
+        fn_sig(vec![(Symbol::from("sql"), Ty::Str)], Ty::Int),
+    );
     db_info.class_methods.insert(
         Symbol::from("step?"),
         fn_sig(vec![(Symbol::from("stmt"), Ty::Int)], Ty::Bool),

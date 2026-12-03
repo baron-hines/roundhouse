@@ -367,6 +367,97 @@ module ActiveRecord
       nil
     end
 
+    # The pg gem's `exec_params(sql, params)`: SQL with `$1`, `$2`…
+    # placeholders, each param bound as text (nil binds NULL), answering
+    # the rows as Hashes of column name to text, or nil for NULL, as
+    # PG::Result yields them without a type map. Callers write it on
+    # `connection.raw_connection` to drop below the query layer
+    # (`SELECT pgp_sym_decrypt($1, $2)`). Like the pg gem's, the call
+    # reaches the database every time: the request's replay cache is
+    # keyed on SQL text, not on binds, so it is off for the call, as
+    # `Base.uncached` turns it off, and it starts empty again after, so
+    # no read cached before a write here is answered after it. On
+    # SQLite, `$1` is a named parameter, bound in the order the names
+    # first appear.
+    def exec_params(sql, params = [])
+      was = Db.query_cache_enabled?
+      Db.query_cache_end if was
+      rows = []
+      begin
+        rows = _exec_params(sql, params)
+      ensure
+        Db.query_cache_begin if was
+      end
+      rows
+    end
+
+    # `exec_params`'s statement, with the replay cache off: prepared
+    # past the statement cache, since its SQL is the caller's, and
+    # finalized in an `ensure`.
+    def _exec_params(sql, params)
+      # PostgreSQL refuses a call that leaves a `$n` without a value;
+      # SQLite would bind it NULL, so the count is checked here first.
+      if Db.adapter_name != "postgresql"
+        wanted = RawConnection._placeholder_count(sql)
+        if wanted != params.length
+          raise ArgumentError, "bind message supplies #{params.length} parameters, but prepared statement requires #{wanted}"
+        end
+      end
+      stmt = Db.prepare_uncached(sql)
+      rows = []
+      begin
+        i = 0
+        while i < params.length
+          v = params[i]
+          Db.bind_text_opt(stmt, i + 1, v.nil? ? nil : v.to_s)
+          i += 1
+        end
+        ncols = Db.column_count(stmt)
+        names = []
+        j = 0
+        while j < ncols
+          names.push(Db.column_name(stmt, j))
+          j += 1
+        end
+        while Db.step?(stmt)
+          row = {}
+          j = 0
+          while j < ncols
+            row[names[j]] = Db.column_text_opt(stmt, j)
+            j += 1
+          end
+          rows << row
+        end
+      ensure
+        Db.finalize(stmt)
+      end
+      rows
+    end
+
+    # The highest `$n` in `sql`, the number of values PostgreSQL wants
+    # for it (0 when it has none). A `$n` inside a string literal counts
+    # too.
+    def self._placeholder_count(sql)
+      max = 0
+      i = 0
+      n = sql.length
+      while i < n
+        if sql[i] == "$"
+          j = i + 1
+          v = 0
+          while j < n && "0123456789".include?(sql[j].to_s)
+            v = v * 10 + sql[j].to_s.to_i
+            j += 1
+          end
+          max = v if v > max
+          i = j
+        else
+          i += 1
+        end
+      end
+      max
+    end
+
     def transaction(mode = :deferred)
       if Db.transaction_open?
         name = "rh_raw_#{Db._txn_depth}"
