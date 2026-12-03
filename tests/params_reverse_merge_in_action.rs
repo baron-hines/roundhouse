@@ -186,7 +186,12 @@ fn a_computed_default_is_hoisted_before_the_merge() {
     let hoist = controller.find("__defaults_price = ").unwrap_or_else(|| panic!("{controller}"));
     let merge = controller.find("from_raw").unwrap_or_else(|| panic!("{controller}"));
     assert!(hoist < merge, "{controller}");
-    assert!(controller.contains("_p.price = __defaults_price"), "{controller}");
+    // The params lowering may copy the local again before its guard
+    // (#2459); either way the setter's value comes from it.
+    assert!(
+        controller.contains("_p.price = __defaults_price") || controller.contains("_p_default_price = __defaults_price"),
+        "{controller}"
+    );
     assert!(!controller.contains("__defaults_role"), "{controller}");
 }
 
@@ -199,7 +204,10 @@ fn a_hoisted_default_takes_a_name_the_method_does_not_use() {
         "    defaults = { price: Widget.count + 7, role: :owner }\n    attrs = Array(__defaults_price = 8).push(params.require(:widget).permit(:name, :price).reverse_merge(defaults))\n    render json: { n: attrs.size }\n",
     );
     assert!(controller.contains("__defaults_price_2 = "), "{controller}");
-    assert!(controller.contains("_p.price = __defaults_price_2"), "{controller}");
+    assert!(
+        controller.contains("_p.price = __defaults_price_2") || controller.contains("_p_default_price = __defaults_price_2"),
+        "{controller}"
+    );
 }
 
 /// Nor is it the name of a helper the method calls bare: after

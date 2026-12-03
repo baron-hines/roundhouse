@@ -3276,30 +3276,12 @@ fn build_from_raw_defaults(
             _ => false,
         }
     }
-    // A local's read needs no copy either (it is often the one ingest
-    // made for a defaults local, #2445), unless another default's value
-    // assigns that local and so could change it first.
-    fn assigns(e: &Expr, n: &Symbol) -> bool {
-        let own = match &*e.node {
-            ExprNode::Assign { target: LValue::Var { name, .. }, .. }
-            | ExprNode::OpAssign { target: LValue::Var { name, .. }, .. } => name == n,
-            ExprNode::MultiAssign { targets, .. } => targets.iter().any(|t| matches!(t, LValue::Var { name, .. } if name == n)),
-            _ => false,
-        };
-        let mut nested = false;
-        e.node.for_each_child(&mut |c| nested = nested || assigns(c, n));
-        own || nested
-    }
-    let plain_local = |v: &Expr| match &*v.node {
-        ExprNode::Var { name, .. } => !entries.iter().any(|(_, other)| assigns(other, name)),
-        _ => false,
-    };
     let mut hoisted = Vec::new();
     let entries: Vec<(Expr, Expr)> = entries
         .iter()
         .map(|(k, v)| {
             let ExprNode::Lit { value: Literal::Sym { value: name } } = &*k.node else { return (k.clone(), v.clone()) };
-            if inert(v) || plain_local(v) {
+            if inert(v) {
                 return (k.clone(), v.clone());
             }
             let temp = Symbol::from(format!("_p_default_{}", name.as_str()));
