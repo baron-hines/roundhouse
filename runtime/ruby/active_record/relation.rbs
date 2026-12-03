@@ -310,6 +310,7 @@ module ActiveRecord
     def to_ary: () -> Array[Base]
     def ==: (untyped other) -> bool
     def filter: () { (Base) -> bool } -> Array[Base]
+    def reject: () { (Base) -> bool } -> Array[Base]
     def map: () { (Base) -> untyped } -> untyped
     def filter_map: () { (Base) -> untyped } -> untyped
     def flat_map: () { (Base) -> untyped } -> untyped
