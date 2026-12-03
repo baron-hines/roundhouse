@@ -200,6 +200,29 @@ Db.with_connection do
 end
 Db.exec("DROP TABLE qc_partial_rows")
 
+# Past QC_COMPLETE_ROWS, `qc_end` keeps the stmt open after the rows it
+# read ahead, and the replay goes on from it in order.
+Db.exec("CREATE TABLE qc_long_rows (id INTEGER PRIMARY KEY)")
+Db.exec("INSERT INTO qc_long_rows WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 300) SELECT x FROM c")
+Db.with_connection do
+  long_sql = "SELECT id FROM qc_long_rows ORDER BY id"
+  seed = Db.prepare(long_sql)
+  raise "long capture seed" if !Db.step?(seed)
+  Db.finalize(seed)
+  h = Db.prepare(long_sql)
+  raise "long replay first row" if !Db.step?(h)
+  Db.query_cache_end
+  Db.query_cache_begin
+  want = 2
+  while Db.step?(h)
+    expect_int("long replay row in order", want, Db.column_int(h, 0))
+    want += 1
+  end
+  expect_int("long replay reads every row once", 301, want)
+  Db.finalize(h)
+end
+Db.exec("DROP TABLE qc_long_rows")
+
 Db.close
 before_shutdown = SQL.sqlite3_memory_used
 ENV["DATABASE_POOL_SIZE"] = "12"

@@ -403,6 +403,13 @@ class QcCursor
     @pos = -1
     @promoted = false
     @real_ptr = nil
+    @live_ptr = nil
+  end
+
+  # The real stmt `qc_end` left positioned just past the rows it read
+  # for this replay, when the result ran past its bound (#2441).
+  def live_ptr
+    @live_ptr
   end
 
   def preparable
@@ -436,10 +443,12 @@ class QcCursor
     nil
   end
 
-  # The full result read when the cache ended, in place of the partial
-  # capture; the position stays where the consumer is (#2441).
-  def complete_with(entry)
+  # The rows read when the cache ended, in place of the partial capture,
+  # and the stmt that goes on past them (nil at eof); the position stays
+  # where the consumer is (#2441).
+  def complete_with(entry, live)
     @entry = entry
+    @live_ptr = live
     nil
   end
 end
@@ -801,27 +810,40 @@ class DbConn
     nil
   end
 
+  # Rows `qc_end` reads ahead for one partial replay. Past them the replay
+  # goes on from the stmt itself, so a large result is not copied.
+  QC_COMPLETE_ROWS = 256
+
   # A replay that has not yet passed its partial capture would re-run its
   # SQL when it does, after whatever the cache-off block writes, and skip
   # rows by count. Rails' read already holds its rows, so each such
-  # replay reads the rest of its result now, before that block runs.
+  # replay runs its SQL now, before that block: it keeps up to
+  # QC_COMPLETE_ROWS rows, and past them the stmt stays open where it
+  # is, to be stepped on as any live read is.
   def qc_complete_partial_replays
     i = 0
     while i < @qc_cursors.length
       c = @qc_cursors[i]
-      if !c.nil? && !c.promoted && !c.qc_entry.eof
+      if !c.nil? && !c.promoted && c.live_ptr.nil? && !c.qc_entry.eof
         sql = c.qc_entry.qc_sql
-        ptr = prepare_uncached(sql)
+        ptr = c.preparable ? prepare_cached(sql) : prepare_uncached(sql)
+        live = nil
         begin
-          full = qc_entry_for(ptr, sql)
-          while step_checked(ptr)
-            full.record_row(ptr)
+          rows = qc_entry_for(ptr, sql)
+          more = step_checked(ptr)
+          while more && rows.nrows < QC_COMPLETE_ROWS
+            rows.record_row(ptr)
+            more = step_checked(ptr)
           end
-          full.mark_eof
+          if more
+            live = ptr
+          else
+            rows.mark_eof
+          end
         ensure
-          release(ptr)
+          release(ptr) if live.nil?
         end
-        c.complete_with(full)
+        c.complete_with(rows, live)
       end
       i += 1
     end
@@ -987,6 +1009,12 @@ class DbConn
       return true
     end
     return false if e.eof
+    if !c.live_ptr.nil?
+      # `qc_end` read ahead and left the stmt on the row after them.
+      c.promote_to(c.live_ptr)
+      c.advance_row
+      return true
+    end
     # The first consumer stopped before the end and this one wants more:
     # re-run the real statement and fast-forward past what was replayed.
     ptr = c.preparable ? prepare_cached(e.qc_sql) : prepare_uncached(e.qc_sql)
@@ -1014,6 +1042,8 @@ class DbConn
     return nil if c.nil?
     if c.promoted
       release(c.real_ptr)
+    elsif !c.live_ptr.nil?
+      release(c.live_ptr)
     end
     @qc_cursors[handle - 1] = nil
     @qc_cursors.pop while !@qc_cursors.empty? && @qc_cursors.last.nil?
