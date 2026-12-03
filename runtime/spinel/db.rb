@@ -764,11 +764,14 @@ class DbConn
     @qc_on
   end
 
+  # Neither end of the cache drops `@qc_cursors`: a replay already being
+  # stepped keeps its rows until it is finalized (`qc_finalize` pops it),
+  # as a Rails read already being iterated does across `uncached`, which
+  # ends the cache for its block and starts it again after (#2441).
   def qc_begin
     @qc_on = true
     @qc_by_sql = {}
     @qc_recording = {}
-    @qc_cursors = []
     nil
   end
 
@@ -776,7 +779,6 @@ class DbConn
     @qc_on = false
     @qc_by_sql = {}
     @qc_recording = {}
-    @qc_cursors = []
     nil
   end
 
