@@ -302,6 +302,41 @@ puts Article.raw("SELECT 1 AS one", []).inspect
     );
 }
 
+/// Off PostgreSQL, where SQLite runs the SQL, only a `$n` its parser
+/// reads as a parameter counts: one inside a string literal, a quoted
+/// identifier or a comment is text, and a real missing `$2` beside them
+/// is still refused (#2443).
+#[test]
+fn raw_connection_exec_params_counts_only_real_placeholders() {
+    let run = emit_and_run::real_blog()
+        .edit(
+            "app/models/article.rb",
+            "class Article < ApplicationRecord\n",
+            "class Article < ApplicationRecord\n  def self.raw(sql, params)\n    ActiveRecord::Base.connection.raw_connection.exec_params(sql, params).to_a\n  rescue ArgumentError => e\n    e.message\n  end\n\n  def self.count_of(sql)\n    ActiveRecord::RawConnection._placeholder_count(sql)\n  end\n\n",
+        )
+        .run_ruby(
+            r#"puts Article.raw("SELECT '$5' AS x", []).inspect
+puts Article.raw("SELECT 'it''s $3' AS x, $1 AS y", ["v"]).inspect
+puts Article.raw("SELECT 1 AS \"$1\" -- $2\n", []).inspect
+puts Article.raw("SELECT /* $3 */ $1 AS y /* $4", ["w"]).inspect
+puts Article.raw("SELECT '$9' AS x, $2 AS y", ["v"]).inspect
+puts Article.count_of("SELECT a$3 FROM t WHERE b = $2")
+"#,
+        );
+    run.assert_passes();
+    assert_eq!(
+        run.stdout.lines().collect::<Vec<_>>(),
+        [
+            r#"[{"x" => "$5"}]"#,
+            r#"[{"x" => "it's $3", "y" => "v"}]"#,
+            r#"[{"$1" => "1"}]"#,
+            r#"[{"y" => "w"}]"#,
+            r#""bind message supplies 1 parameters, but prepared statement requires 2""#,
+            "2",
+        ]
+    );
+}
+
 #[test]
 fn sqlite_functions_on_a_postgresql_primary_are_refused() {
     let (_emitted, errors) = postgresql_blog()
