@@ -97,6 +97,7 @@ module SQL
   ffi_func :sqlite3_exec,              [:ptr, :str, :ptr, :ptr, :ptr],        :int
   ffi_func :sqlite3_prepare_v2,        [:ptr, :str, :int, :ptr, :ptr],        :int
   ffi_func :sqlite3_step,              [:ptr],                                :int
+  ffi_func :sqlite3_stmt_readonly,     [:ptr],                                :int
   ffi_func :sqlite3_finalize,          [:ptr],                                :int
   # Prepared-statement reuse (roundhouse#12, Path A.1). `reset` rewinds a
   # stepped stmt so it can be re-stepped; `clear_bindings` drops any bound
@@ -881,6 +882,20 @@ class DbConn
     nil
   end
 
+  # A write that reaches a stmt without `Db.write` (and so `qc_clear`),
+  # such as DML `SqliteAdapter.each_row` prepares: SQLite says whether
+  # the stmt writes, whatever its text looks like.
+  def qc_note_write(ptr)
+    return nil if SQL.sqlite3_stmt_readonly(ptr) != 0
+    i = 0
+    while i < @qc_cursors.length
+      c = @qc_cursors[i]
+      c.mark_stale if !c.nil? && !c.live_ptr.nil?
+      i += 1
+    end
+    nil
+  end
+
   def qc_refuse_stale(c)
     raise "a cached read past its first " + QC_COMPLETE_ROWS.to_s + " rows crossed a write made while the query cache was off; its remaining rows are no longer defined (see roundhouse #2441)" if c.stale
     nil
@@ -1002,6 +1017,7 @@ class DbConn
   end
 
   def step_checked(ptr)
+    qc_note_write(ptr) if !@qc_cursors.empty?
     rc = SQL.sqlite3_step(ptr)
     return true if rc == SQL::ROW
     return false if rc == SQL::DONE

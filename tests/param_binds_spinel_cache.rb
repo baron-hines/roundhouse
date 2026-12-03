@@ -248,6 +248,31 @@ Db.with_connection do
   raise "stale replay past its read-ahead was not refused" if !refused
   Db.finalize(h)
 end
+
+# The same for a write `Db.write` never sees: DML stepped through a
+# prepared stmt (as SqliteAdapter.each_row runs it), behind a comment.
+Db.with_connection do
+  long_sql = "SELECT id FROM qc_long_rows ORDER BY id"
+  seed = Db.prepare(long_sql)
+  raise "prepared-write capture seed" if !Db.step?(seed)
+  Db.finalize(seed)
+  h = Db.prepare(long_sql)
+  raise "prepared-write replay first row" if !Db.step?(h)
+  Db.query_cache_end
+  w = Db.prepare_uncached("/* import **/ DELETE FROM qc_long_rows WHERE id = 298 RETURNING id")
+  raise "prepared write ran" if !Db.step?(w)
+  Db.finalize(w)
+  Db.query_cache_begin
+  refused = false
+  begin
+    while Db.step?(h)
+    end
+  rescue RuntimeError => e
+    refused = e.message.include?("crossed a write")
+  end
+  raise "replay past a prepared write was not refused" if !refused
+  Db.finalize(h)
+end
 Db.exec("DROP TABLE qc_long_rows")
 
 Db.close
