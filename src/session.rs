@@ -112,7 +112,12 @@ pub fn analyze_and_lower_for(app: &mut App, target: crate::build_target::BuildTa
             }
         });
     }
-    if matches!(target, crate::build_target::BuildTarget::Ruby | crate::build_target::BuildTarget::Jruby | crate::build_target::BuildTarget::Spinel) {
+    // Not in analyze_and_lower_in_session: strict-target emitters and their tests come through `analyze_and_lower` too.
+    let ruby_family = replays;
+    for column in app.schema.tables.values_mut().flat_map(|table| &mut table.columns) {
+        column.nil_until_saved = ruby_family && column.primary_key;
+    }
+    if ruby_family {
         app.native_library_keywords = true;
         app.native_data_super_keywords = matches!(target, crate::build_target::BuildTarget::Ruby | crate::build_target::BuildTarget::Jruby);
         app.pins_unresolved_params = true;

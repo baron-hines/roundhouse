@@ -1550,7 +1550,7 @@ module ActiveStorage
     # re-attaching the same Blob must not purge its bytes. For a record
     # that is not saved yet, the blob is staged (see `take_staged`).
     def attach_blob(blob)
-      if @record_id == 0
+      if @record_id.nil? || @record_id == 0
         @staged = blob
         return nil
       end
@@ -1786,7 +1786,7 @@ module ActiveStorage
       # Rails keeps the attachment of a record that is not saved yet
       # until `save`. This proxy keeps no such changes, and a row for
       # record 0 would belong to no record.
-      raise "has_many_attached: attach to a record that is not saved yet is not supported (#{@record_type}##{@name})" if @record_id == 0
+      raise "has_many_attached: attach to a record that is not saved yet is not supported (#{@record_type}##{@name})" if @record_id.nil? || @record_id == 0
       @rows_loaded = false
       ActiveRecord.adapter.insert("active_storage_attachments", {
         "name" => @name,
