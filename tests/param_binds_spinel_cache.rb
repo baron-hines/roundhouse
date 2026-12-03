@@ -221,6 +221,33 @@ Db.with_connection do
   expect_int("long replay reads every row once", 301, want)
   Db.finalize(h)
 end
+
+# A write with the cache off, before the replay needs that open stmt:
+# the rows read ahead still come back, then the replay raises rather
+# than answer rows SQLite does not define (id 299 deleted here).
+Db.with_connection do
+  long_sql = "SELECT id FROM qc_long_rows ORDER BY id"
+  seed = Db.prepare(long_sql)
+  raise "stale capture seed" if !Db.step?(seed)
+  Db.finalize(seed)
+  h = Db.prepare(long_sql)
+  raise "stale replay first row" if !Db.step?(h)
+  Db.query_cache_end
+  Db.exec("DELETE FROM qc_long_rows WHERE id = 299")
+  Db.query_cache_begin
+  last = 1
+  refused = false
+  begin
+    while Db.step?(h)
+      last = Db.column_int(h, 0)
+    end
+  rescue RuntimeError => e
+    refused = e.message.include?("crossed a write")
+  end
+  expect_int("stale replay reads its read-ahead rows", 256, last)
+  raise "stale replay past its read-ahead was not refused" if !refused
+  Db.finalize(h)
+end
 Db.exec("DROP TABLE qc_long_rows")
 
 Db.close

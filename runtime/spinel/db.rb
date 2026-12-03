@@ -404,6 +404,18 @@ class QcCursor
     @promoted = false
     @real_ptr = nil
     @live_ptr = nil
+    @stale = false
+  end
+
+  # A write ran on the connection after `qc_end` left `live_ptr` open:
+  # what that stmt reads next is undefined (#2441).
+  def stale
+    @stale
+  end
+
+  def mark_stale
+    @stale = true
+    nil
   end
 
   # The real stmt `qc_end` left positioned just past the rows it read
@@ -856,6 +868,21 @@ class DbConn
   def qc_clear
     @qc_by_sql = {}
     @qc_recording = {}
+    # A replay going on from a stmt `qc_end` left open cannot keep its
+    # unread rows across this write (SQLite leaves an open SELECT's view
+    # of the same connection's later writes undefined); it raises when it
+    # next needs that stmt instead of answering rows that may be wrong.
+    i = 0
+    while i < @qc_cursors.length
+      c = @qc_cursors[i]
+      c.mark_stale if !c.nil? && !c.live_ptr.nil?
+      i += 1
+    end
+    nil
+  end
+
+  def qc_refuse_stale(c)
+    raise "a cached read past its first " + QC_COMPLETE_ROWS.to_s + " rows crossed a write made while the query cache was off; its remaining rows are no longer defined (see roundhouse #2441)" if c.stale
     nil
   end
 
@@ -1002,7 +1029,10 @@ class DbConn
 
   def qc_step?(handle)
     c = qc_cursor(handle)
-    return step_checked(c.real_ptr) if c.promoted
+    if c.promoted
+      qc_refuse_stale(c) if !c.live_ptr.nil?
+      return step_checked(c.real_ptr)
+    end
     e = c.qc_entry
     if c.row_pos + 1 < e.nrows
       c.advance_row
@@ -1011,6 +1041,7 @@ class DbConn
     return false if e.eof
     if !c.live_ptr.nil?
       # `qc_end` read ahead and left the stmt on the row after them.
+      qc_refuse_stale(c)
       c.promote_to(c.live_ptr)
       c.advance_row
       return true
