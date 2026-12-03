@@ -748,7 +748,11 @@ fn untyped_subexpressions_baseline() {
     // reads `Db.query_cache_enabled?` and hands its arguments on (+6), and
     // the placeholder count it checks off PostgreSQL reads `sql` and
     // `params` (+5), all in active_record/connection.rb (#2168).
-    const CEILING: usize = 1555;
+    // MEASURED 1562 on the placeholder scan skipping quoted text and
+    // comments (1555): its helpers' `sql`, `start`, `quote` and `c`
+    // parameters read as untyped on this RBS-less probe (+7, in
+    // active_record/connection.rb); connection.rbs types them (#2443).
+    const CEILING: usize = 1562;
     assert!(
         existing_untyped <= CEILING && like_untyped <= LIKE_CEILING,
         "{} untyped sub-expressions on spinel-blog runtime — exceeds ledger: \
