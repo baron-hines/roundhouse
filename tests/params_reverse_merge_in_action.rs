@@ -174,6 +174,21 @@ fn a_folded_default_is_evaluated_where_the_source_builds_it() {
     assert!(hoist < later, "{controller}");
 }
 
+/// Whether the `price` setter's value comes from the hoisted `local`:
+/// read directly, or through the copy the params lowering makes before
+/// its guard (#2459), copied before the setter runs and not written in
+/// between.
+fn reads_default(controller: &str, local: &str) -> bool {
+    if controller.contains(&format!("_p.price = {local}\n")) {
+        return true;
+    }
+    let copy = format!("_p_default_price = {local}\n");
+    let (Some(at), Some(set)) = (controller.find(&copy), controller.find("_p.price = _p_default_price\n")) else {
+        return false;
+    };
+    at < set && !controller[at + copy.len()..set].contains("_p_default_price =")
+}
+
 /// A computed default is evaluated once, before the merge, whether or
 /// not the request provides its key: it goes into a fresh local at the
 /// Hash's place, and the folded Hash reads that local. A literal stays
@@ -188,11 +203,7 @@ fn a_computed_default_is_hoisted_before_the_merge() {
     assert!(hoist < merge, "{controller}");
     // The params lowering may copy the local again before its guard
     // (#2459); either way the setter's value comes from it.
-    assert!(
-        controller.contains("_p.price = __defaults_price")
-            || (controller.contains("_p_default_price = __defaults_price\n") && controller.contains("_p.price = _p_default_price")),
-        "{controller}"
-    );
+    assert!(reads_default(&controller, "__defaults_price"), "{controller}");
     assert!(!controller.contains("__defaults_role"), "{controller}");
 }
 
@@ -205,11 +216,7 @@ fn a_hoisted_default_takes_a_name_the_method_does_not_use() {
         "    defaults = { price: Widget.count + 7, role: :owner }\n    attrs = Array(__defaults_price = 8).push(params.require(:widget).permit(:name, :price).reverse_merge(defaults))\n    render json: { n: attrs.size }\n",
     );
     assert!(controller.contains("__defaults_price_2 = "), "{controller}");
-    assert!(
-        controller.contains("_p.price = __defaults_price_2")
-            || (controller.contains("_p_default_price = __defaults_price_2") && controller.contains("_p.price = _p_default_price")),
-        "{controller}"
-    );
+    assert!(reads_default(&controller, "__defaults_price_2"), "{controller}");
 }
 
 /// Nor is it the name of a helper the method calls bare: after
