@@ -96,6 +96,9 @@ pub struct Column {
     /// Target lowering may leave computed defaults on the legacy persistence path.
     #[serde(skip)]
     pub legacy_default_persistence: bool,
+    /// The primary key of a target that holds Rails' nil on a record not saved yet; the others keep the `0` sentinel.
+    #[serde(skip)]
+    pub nil_until_saved: bool,
     pub primary_key: bool,
     /// The SQL expression and storage mode of a generated column. The
     /// declared `col_type` remains the column's result type; generated

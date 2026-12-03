@@ -3389,8 +3389,10 @@ fn synth_initialize(
             } else if nullable {
                 // A nullable string column casts as its non-nullable
                 // sibling below does (Rails' String type), and the
-                // Cast to a `String | nil` slot keeps nil nil.
-                if matches!(col_ty, Ty::Str) {
+                // Cast to a `String | nil` slot keeps nil nil. So does a
+                // key nil until saved: a poly `attrs[:id]` left uncast
+                // widens the key's slot (see the pinned branch below).
+                if matches!(col_ty, Ty::Str) || col.nil_until_saved {
                     Expr::new(
                         Span::synthetic(),
                         ExprNode::Cast { value: lookup, target_ty: super::ty_of_column_slot(col) },
