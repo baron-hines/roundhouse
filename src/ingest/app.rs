@@ -1512,8 +1512,26 @@ fn ingest_rails_app<V: Vfs + ?Sized>(vfs: &V, dir: &Path, auto_source_gems: &[St
         let Ok(entries) = read_rb_files(vfs, &support_dir) else { continue };
         support_batches.push((sub, support_dir, entries));
     }
+    let mut app_files: Vec<PathBuf> = boot_required.clone();
+    for root in &roots {
+        let root = dir.join(root);
+        let Ok(entries) = read_rb_files(vfs, &root) else { continue };
+        app_files.extend(entries.into_iter().filter(|entry| {
+            !entry.strip_prefix(&root).is_ok_and(|rel| {
+                rel.components().next().is_some_and(|c| c.as_os_str() == "assets" || c.as_os_str() == "javascript")
+            })
+        }));
+    }
+    for (_, _, entries) in &support_batches {
+        app_files.extend(entries.iter().filter(|entry| !ignored_lib_file(entry)).cloned());
+    }
+    let required_lib_files = required_ignored_lib_files(vfs, dir, app_files, &ignored_lib_file);
     // Last, so a file a support root already reached is ingested once.
-    support_batches.push((String::new(), dir.to_path_buf(), boot_required.clone()));
+    support_batches.push((
+        String::new(),
+        dir.to_path_buf(),
+        boot_required.iter().chain(&required_lib_files).cloned().collect(),
+    ));
     let mut held_aliases: Vec<super::inherited_alias::Held> = Vec::new();
     for (sub, support_dir, entries) in support_batches {
         let sub = sub.as_str();
@@ -3981,6 +3999,7 @@ end
             .map(|root| dir.join(root)),
     );
     require_roots.extend(boot_required);
+    require_roots.extend(required_lib_files);
     app.app_requires = collect_app_requires(&app.sources, &require_roots);
     // Generated re-ingest labels never register real sources. No later
     // pass may append source-backed FileIds beyond the indexed snapshot.
@@ -11952,6 +11971,64 @@ fn boot_required_files<V: Vfs + ?Sized>(vfs: &V, dir: &Path) -> Vec<PathBuf> {
             }
         }
     }
+    out
+}
+
+/// Files in a directory `config.autoload_lib(ignore:)` names that the
+/// app's own Ruby loads with a literal top-level `require_relative`, or
+/// with `require` through `lib/`, which Rails puts on the load path, and
+/// the files those load in turn, sorted.
+///
+/// Zeitwerk neither autoloads nor eager loads an ignored file, but Ruby
+/// still loads it when a model requires it, so its constants are defined
+/// for the whole process once the model is. A file nothing requires stays
+/// out of the app.
+///
+/// A target must be an existing `.rb` file inside the app, reached
+/// without a symbolic link. A required file outside the ignored
+/// directories is left to the walk that already reads it.
+fn required_ignored_lib_files<V: Vfs + ?Sized>(
+    vfs: &V,
+    dir: &Path,
+    app_files: Vec<PathBuf>,
+    ignored_lib_file: &dyn Fn(&Path) -> bool,
+) -> Vec<PathBuf> {
+    let lib = dir.join("lib");
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut pending = app_files;
+    pending.sort();
+    pending.dedup();
+    while let Some(file) = pending.pop() {
+        let Ok(source) = vfs.read(&file) else { continue };
+        if !source.windows(7).any(|w| w == b"require") {
+            continue;
+        }
+        let parsed = super::prism::parse_silent(&source);
+        let Some(program) = parsed.node().as_program_node() else { continue };
+        for statement in program.statements().body().iter() {
+            let Some((request, relative)) =
+                statement.as_call_node().and_then(|call| super::file_program::literal_require(&call))
+            else {
+                continue;
+            };
+            let base = if relative { file.parent().unwrap_or(dir) } else { lib.as_path() };
+            let Some(mut target) = normalize_engine_library_require(dir, base, &request) else { continue };
+            if target.extension().is_none() {
+                target.set_extension("rb");
+            }
+            if target.extension().is_some_and(|e| e == "rb")
+                && ignored_lib_file(&target)
+                && !out.contains(&target)
+                && vfs.exists(&target)
+                && !vfs.is_dir(&target)
+                && !path_has_symlink_component(vfs, dir, &target)
+            {
+                out.push(target.clone());
+                pending.push(target);
+            }
+        }
+    }
+    out.sort();
     out
 }
 

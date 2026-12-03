@@ -1096,3 +1096,7 @@ mod new_record_nil_id;
 mod setter_assignment_value_app;
 #[path = "spinel_toolchain/setter_assignment_value.rs"]
 mod setter_assignment_value;
+#[path = "support/required_ignored_lib_file.rs"]
+mod required_ignored_lib_file_contract;
+#[path = "spinel_toolchain/required_ignored_lib_file.rs"]
+mod required_ignored_lib_file;

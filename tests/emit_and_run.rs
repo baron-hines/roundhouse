@@ -23684,3 +23684,7 @@ raise "root_path: #{RouteHelpers.root_path.inspect}" unless RouteHelpers.root_pa
 mod setter_assignment_value_app;
 #[path = "emit_and_run/setter_assignment_value.rs"]
 mod setter_assignment_value;
+#[path = "support/required_ignored_lib_file.rs"]
+mod required_ignored_lib_file_contract;
+#[path = "emit_and_run/required_ignored_lib_file.rs"]
+mod required_ignored_lib_file;
