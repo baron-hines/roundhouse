@@ -143,3 +143,17 @@ fn a_nested_defaults_type_joins_the_field_type() {
     let line = sig.lines().find(|l| l.contains("attr_reader tags:")).unwrap_or_else(|| panic!("{sig}"));
     assert!(line.contains("Integer") && line.contains("String"), "{line}");
 }
+
+/// A default that only reads a local is not copied again; one whose
+/// local another default assigns first is.
+#[test]
+fn a_local_default_is_copied_only_when_another_default_assigns_it() {
+    let emit = |helper: &str| {
+        let (emitted, _errors) = app_with(helper, "{ name: widget.name }", "").emit(roundhouse::project::BuildTarget::Ruby);
+        std::fs::read_to_string(emitted.join("app/controllers/widgets_controller.rb")).unwrap()
+    };
+    let plain = emit("label = \"x\"\n    params.require(:widget).permit(:name).reverse_merge(name: label)");
+    assert!(plain.contains("_p.name = label") && !plain.contains("_p_default_name"), "{plain}");
+    let reassigned = emit("label = \"x\"\n    params.require(:widget).permit(:name, :extras).reverse_merge(name: label, extras: (label = \"y\"))");
+    assert!(reassigned.contains("_p_default_name = label"), "{reassigned}");
+}
