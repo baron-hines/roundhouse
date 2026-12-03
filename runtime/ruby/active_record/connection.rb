@@ -437,7 +437,7 @@ module ActiveRecord
     # The highest `$n` in `sql`, the number of values PostgreSQL wants
     # for it (0 when it has none). The check runs off PostgreSQL, where
     # SQLite reads the SQL: a `$n` inside a string literal, a quoted
-    # identifier or a comment is text, not a parameter, and so is one
+    # identifier ("x", `x` or [x]) or a comment is text, not a parameter, and so is one
     # that continues an identifier (`a$1`) (#2443). SQLite has no
     # dollar-quoted bodies and does not nest block comments.
     def self._placeholder_count(sql)
@@ -446,8 +446,13 @@ module ActiveRecord
       n = sql.length
       while i < n
         c = sql[i].to_s
-        if c == "'" || c == "\""
+        if c == "'" || c == "\"" || c == "`"
           i = RawConnection._quoted_end(sql, i, c)
+        elsif c == "["
+          # SQLite's bracket identifier ends at the first `]`.
+          i += 1
+          i += 1 while i < n && sql[i].to_s != "]"
+          i += 1
         elsif c == "-" && i + 1 < n && sql[i + 1].to_s == "-"
           i += 2
           i += 1 while i < n && sql[i].to_s != "\n"

@@ -320,6 +320,8 @@ puts Article.raw("SELECT 'it''s $3' AS x, $1 AS y", ["v"]).inspect
 puts Article.raw("SELECT 1 AS \"$1\" -- $2\n", []).inspect
 puts Article.raw("SELECT /* $3 */ $1 AS y /* $4", ["w"]).inspect
 puts Article.raw("SELECT '$9' AS x, $2 AS y", ["v"]).inspect
+puts Article.raw("SELECT $1 AS `x'y $3`, $2 AS y", ["a", "b"]).inspect
+puts Article.raw("SELECT $1 AS [x'y $3], $2 AS y", ["a", "b"]).inspect
 puts Article.count_of("SELECT a$3 FROM t WHERE b = $2")
 "#,
         );
@@ -332,6 +334,8 @@ puts Article.count_of("SELECT a$3 FROM t WHERE b = $2")
             r#"[{"$1" => "1"}]"#,
             r#"[{"y" => "w"}]"#,
             r#""bind message supplies 1 parameters, but prepared statement requires 2""#,
+            r#"[{"x'y $3" => "a", "y" => "b"}]"#,
+            r#"[{"x'y $3" => "a", "y" => "b"}]"#,
             "2",
         ]
     );
