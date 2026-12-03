@@ -1096,3 +1096,7 @@ mod new_record_nil_id;
 mod setter_assignment_value_app;
 #[path = "spinel_toolchain/setter_assignment_value.rs"]
 mod setter_assignment_value;
+#[path = "support/relation_block_select.rs"]
+mod relation_block_select_contract;
+#[path = "spinel_toolchain/relation_block_select.rs"]
+mod relation_block_select;
