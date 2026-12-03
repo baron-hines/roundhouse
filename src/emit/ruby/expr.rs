@@ -1098,7 +1098,7 @@ fn emit_hash(entries: &[(Expr, Expr)], kwargs: bool) -> String {
                 if is_simple_ident(name) {
                     format!("{name}: {}", emit_arg(v))
                 } else {
-                    format!("{:?}: {}", name, emit_arg(v))
+                    format!("{}: {}", ruby_quoted(name), emit_arg(v))
                 }
             } else {
                 format!("{} => {}", emit_expr(k), emit_arg(v))
@@ -1344,7 +1344,7 @@ fn is_indifferent_params(recv: &Expr) -> bool {
 /// misses a Symbol key and an untyped key is then emitted as written.
 fn coerce_str_key(key: &Expr, indifferent: bool) -> String {
     match &*key.node {
-        ExprNode::Lit { value: Literal::Sym { value } } => format!("{:?}", value.as_str()),
+        ExprNode::Lit { value: Literal::Sym { value } } => ruby_quoted(value.as_str()),
         ExprNode::Lit { value: Literal::Str { .. } } => emit_expr(key),
         _ if !indifferent && !matches!(key.ty, Some(Ty::Sym)) => emit_expr(key),
         _ => {
@@ -1360,7 +1360,7 @@ fn coerce_str_key(key: &Expr, indifferent: bool) -> String {
 /// index a nested value whose key type we don't know here.
 fn coerce_str_sym_key(key: &Expr) -> String {
     match &*key.node {
-        ExprNode::Lit { value: Literal::Sym { value } } => format!("{:?}", value.as_str()),
+        ExprNode::Lit { value: Literal::Sym { value } } => ruby_quoted(value.as_str()),
         _ => emit_arg(key),
     }
 }
@@ -1884,7 +1884,23 @@ fn paren_multiline(v: String) -> String {
 /// for interpolation: single-quoted source `'#{{number}}'` must not come
 /// out as an interpolating `"#{{number}}"`.
 pub(crate) fn ruby_str_literal(value: &str) -> String {
-    format!("{value:?}").replace("#{", "\\#{").replace("#$", "\\#$").replace("#@", "\\#@")
+    ruby_quoted(value).replace("#{", "\\#{").replace("#$", "\\#$").replace("#@", "\\#@")
+}
+
+/// `value` in Rust's `{:?}` quotes, with a NUL before `0`-`7` written
+/// `\000`: Ruby reads `\0` with up to two more octal digits as one escape.
+pub(crate) fn ruby_quoted(value: &str) -> String {
+    let debug = format!("{value:?}");
+    let mut out = String::with_capacity(debug.len());
+    let mut escape = false;
+    for (i, c) in debug.char_indices() {
+        out.push(c);
+        if escape && c == '0' && debug[i + 1..].starts_with(|d: char| ('0'..='7').contains(&d)) {
+            out.push_str("00");
+        }
+        escape = !escape && c == '\\';
+    }
+    out
 }
 
 /// `:name` when the symbol is a bare identifier (optionally `?`/`!`/`=`
@@ -1895,7 +1911,8 @@ pub(crate) fn ruby_sym_literal(value: &str) -> String {
         "+", "-", "*", "/", "%", "**", "==", "!=", "===", "=~", "!~", "<=>", "<", "<=", ">",
         ">=", "<<", ">>", "&", "|", "^", "~", "!", "+@", "-@", "[]", "[]=", "`",
     ];
-    let ident = value.trim_start_matches(['@', '$']);
+    // One sigil at most: `:$$name` is `$$` followed by `name`.
+    let ident = ["@@", "@", "$"].iter().find_map(|sigil| value.strip_prefix(*sigil)).unwrap_or(value);
     let body = ident.strip_suffix(['?', '!', '=']).unwrap_or(ident);
     let bare = !body.is_empty()
         && !body.starts_with(|c: char| c.is_ascii_digit())
@@ -2653,6 +2670,171 @@ mod tests {
             let emitted = emit_expr(&expr);
             assert_eq!(emitted, want, "source: {src}");
             assert!(ingest(&emitted) == expr, "IR diverged across emit: {src} -> {emitted}");
+        }
+    }
+
+    /// Each source literal, ingested and emitted, is written with exactly
+    /// the given spelling and reads back as the source's value, in our own
+    /// parser and in native Ruby (`value` is the Ruby lambda body that
+    /// shows a value, `v`).
+    fn assert_literals_read_back(rows: &[(&str, &str)], value: &str) {
+        let ingest = |source: &str| {
+            let parsed = ruby_prism::parse(source.as_bytes());
+            let statements = parsed.node().as_program_node().unwrap().statements().as_node();
+            parsed.errors().next().is_none().then(|| crate::ingest::ingest_expr(&statements, "<literals>").unwrap())
+        };
+        let mut wrong = Vec::new();
+        let mut emitted = Vec::new();
+        for (source, spelling) in rows {
+            let expr = ingest(source).unwrap_or_else(|| panic!("invalid Ruby: {source}"));
+            let out = emit_expr(&expr);
+            if out != *spelling {
+                wrong.push(format!("{source} is written {out}, not {spelling}"));
+            }
+            if ingest(&out) != Some(expr) {
+                wrong.push(format!("{source} is written {out}, which reads back as another value"));
+            }
+            emitted.push(out);
+        }
+        let sources: Vec<&str> = rows.iter().map(|(source, _)| *source).collect();
+        let script = format!(
+            "require \"json\"\nshow = ->(v) {{ {value} }}\nsources, emitted = JSON.parse($stdin.read)\n\
+             sources.zip(emitted).each do |s, e|\n  got = begin; show.(eval(e)); rescue SyntaxError => x; x.class.name; end\n  \
+             puts \"#{{s}} is written #{{e}}, which Ruby reads as #{{got.inspect}}\" unless got == show.(eval(s))\nend\n"
+        );
+        let mut child = std::process::Command::new("ruby")
+            .args(["-e", &script])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("native Ruby");
+        use std::io::Write as _;
+        child.stdin.take().unwrap().write_all(serde_json::to_string(&(sources, emitted)).unwrap().as_bytes()).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        wrong.extend(String::from_utf8_lossy(&output.stdout).lines().map(str::to_string));
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn a_nul_before_an_octal_digit_keeps_the_digit() {
+        // Ruby reads `\0` and up to two more octal digits as one escape,
+        // so a NUL written `\0` before `0`-`7` takes the digit with it.
+        // Every other String keeps its spelling.
+        assert_literals_read_back(
+            &[
+                (r#""p\0000""#, r#""p\0000""#),
+                (r#""p\0001""#, r#""p\0001""#),
+                (r#""p\0002""#, r#""p\0002""#),
+                (r#""p\0003""#, r#""p\0003""#),
+                (r#""p\0004""#, r#""p\0004""#),
+                (r#""p\0005""#, r#""p\0005""#),
+                (r#""p\0006""#, r#""p\0006""#),
+                (r#""p\0007""#, r#""p\0007""#),
+                (r#""p\0008""#, r#""p\08""#),
+                (r#""p\0009""#, r#""p\09""#),
+                (r#""p\000a""#, r#""p\0a""#),
+                (r#""p\000""#, r#""p\0""#),
+                (r#""p\000\n1""#, r#""p\0\n1""#),
+                (r#""p\000\u00011""#, r#""p\0\u{1}1""#),
+                (r#""\000\0001""#, r#""\0\0001""#),
+                (r#""\\\0001""#, r#""\\\0001""#),
+                (r#""a\\01""#, r#""a\\01""#),
+                (r#""\0001\#{x}""#, r#""\0001\#{x}""#),
+                (r#""pst""#, r#""pst""#),
+                (r#""A\x007""#, r#""A\0007""#),
+            ],
+            "[v.class, v.encoding.name, v.bytes]",
+        );
+    }
+
+    #[test]
+    fn a_symbol_is_bare_only_with_a_prefix_ruby_reads() {
+        // `:$$name` is `$$` followed by `name`, not a Symbol: only one
+        // `$`, `@` or `@@` may precede a bare name.
+        assert_literals_read_back(
+            &[
+                (r#":"$$name""#, r#":"$$name""#),
+                (r#":"$$name?""#, r#":"$$name?""#),
+                (r#":"@$name""#, r#":"@$name""#),
+                (r#":"$@name""#, r#":"$@name""#),
+                (r#":"@@@name""#, r#":"@@@name""#),
+                (":$name", ":$name"),
+                (":$$", r#":"$$""#),
+                (":$1", r#":"$1""#),
+                (":$-w", r#":"$-w""#),
+                (":@name", ":@name"),
+                (":@@name", ":@@name"),
+                (r#":"@@""#, r#":"@@""#),
+                (":name", ":name"),
+                (":Name", ":Name"),
+                (":name?", ":name?"),
+                (":name!", ":name!"),
+                (":name=", ":name="),
+                (r#":"$name?""#, r#":"$name?""#),
+                (r#":"@name=""#, r#":"@name=""#),
+                (r#":"@@name!""#, r#":"@@name!""#),
+                (":+", ":+"),
+                (":-@", ":-@"),
+                (":[]=", ":[]="),
+                (":<=>", ":<=>"),
+                (":!", ":!"),
+                (r#":"a:b""#, r#":"a:b""#),
+                (r#":"A\0007""#, r#":"A\0007""#),
+                (r#":"A\0008""#, r#":"A\08""#),
+            ],
+            "[v.class, v.to_s.bytes]",
+        );
+    }
+
+    #[test]
+    fn a_quoted_hash_key_keeps_the_digit_after_a_nul() {
+        // A Symbol key written `"…": v` and a String key alike; a NUL before
+        // `8` or at the end keeps main's spelling.
+        assert_literals_read_back(
+            &[
+                (r#"{ "p\0000": 1 }"#, r#"{ "p\0000": 1 }"#),
+                (r#"{ "p\0001": 1 }"#, r#"{ "p\0001": 1 }"#),
+                (r#"{ "p\0002": 1 }"#, r#"{ "p\0002": 1 }"#),
+                (r#"{ "p\0003": 1 }"#, r#"{ "p\0003": 1 }"#),
+                (r#"{ "p\0004": 1 }"#, r#"{ "p\0004": 1 }"#),
+                (r#"{ "p\0005": 1 }"#, r#"{ "p\0005": 1 }"#),
+                (r#"{ "p\0006": 1 }"#, r#"{ "p\0006": 1 }"#),
+                (r#"{ "p\0007": 1 }"#, r#"{ "p\0007": 1 }"#),
+                (r#"{ "p\0008": 1 }"#, r#"{ "p\08": 1 }"#),
+                (r#"{ "p\000": 1 }"#, r#"{ "p\0": 1 }"#),
+                (r#"{ :"p\0001" => 1 }"#, r#"{ "p\0001": 1 }"#),
+                (r#"{ "a-b": 1, name: 2 }"#, r#"{ "a-b": 1, name: 2 }"#),
+                (r#"{ "p\0000" => 1 }"#, r#"{ "p\0000" => 1 }"#),
+                (r#"{ "p\0001" => 1 }"#, r#"{ "p\0001" => 1 }"#),
+                (r#"{ "p\0002" => 1 }"#, r#"{ "p\0002" => 1 }"#),
+                (r#"{ "p\0003" => 1 }"#, r#"{ "p\0003" => 1 }"#),
+                (r#"{ "p\0004" => 1 }"#, r#"{ "p\0004" => 1 }"#),
+                (r#"{ "p\0005" => 1 }"#, r#"{ "p\0005" => 1 }"#),
+                (r#"{ "p\0006" => 1 }"#, r#"{ "p\0006" => 1 }"#),
+                (r#"{ "p\0007" => 1 }"#, r#"{ "p\0007" => 1 }"#),
+                (r#"{ "p\0008" => 1 }"#, r#"{ "p\08" => 1 }"#),
+                (r#"{ "p\000" => 1 }"#, r#"{ "p\0" => 1 }"#),
+            ],
+            "v.map { |k, x| [k.class, k.to_s.bytes, x] }",
+        );
+    }
+
+    #[test]
+    fn a_symbol_key_read_from_a_string_keyed_hash_keeps_the_digit_after_a_nul() {
+        // `params[:"p\0001"]` reads the String key; the spelling is the
+        // String literal's, which the rows above check against Ruby.
+        for (key, want) in [
+            ("p\u{0}0", r#""p\0000""#),
+            ("p\u{0}1", r#""p\0001""#),
+            ("p\u{0}7", r#""p\0007""#),
+            ("p\u{0}8", r#""p\08""#),
+            ("p\u{0}", r#""p\0""#),
+            ("id", r#""id""#),
+        ] {
+            assert_eq!(coerce_str_key(&lit_sym(key), true), want, "{key:?}");
+            assert_eq!(coerce_str_sym_key(&lit_sym(key)), want, "{key:?}");
         }
     }
 }

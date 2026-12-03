@@ -215,6 +215,8 @@ mod metal_subclass;
 mod association_reflection;
 #[path = "emit_and_run/human_attribute_name_dynamic.rs"]
 mod human_attribute_name_dynamic;
+#[path = "emit_and_run/params_symbol_key_nul.rs"]
+mod params_symbol_key_nul;
 #[path = "emit_and_run/boot_with_options.rs"]
 mod boot_with_options;
 #[path = "support/class_param_or_assign.rs"]
