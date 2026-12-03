@@ -684,6 +684,10 @@ class DbConn
       i += 1
     end
     @open.clear
+    # The lease is over: a replay its request never finalized (it raised
+    # first) is dropped here, since the cache toggles keep in-flight
+    # cursors (#2441).
+    @qc_cursors = []
     if rc != SQL::OK
       discard_closed
       raise "Db.release failed (" + rc.to_s + "): " + SQL.sqlite3_errmsg(@dbh)
@@ -767,7 +771,8 @@ class DbConn
   # Neither end of the cache drops `@qc_cursors`: a replay already being
   # stepped keeps its rows until it is finalized (`qc_finalize` pops it),
   # as a Rails read already being iterated does across `uncached`, which
-  # ends the cache for its block and starts it again after (#2441).
+  # ends the cache for its block and starts it again after (#2441). The
+  # lease's `release_all` drops any its request abandoned.
   def qc_begin
     @qc_on = true
     @qc_by_sql = {}

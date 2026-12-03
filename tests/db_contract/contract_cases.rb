@@ -467,6 +467,7 @@ def contract_15_query_cache_in_flight(s)
   # it again after. A read the cache answers, already being stepped,
   # keeps its rows across both (#2441).
   sql = "SELECT id FROM " + s + "widgets ORDER BY id"
+  total = contract_count(s, "widgets", "1 = 1")
   Db.query_cache_begin
   h = Db.prepare(sql)
   while Db.step?(h)
@@ -479,6 +480,11 @@ def contract_15_query_cache_in_flight(s)
   check("the read steps on after query_cache_end", Db.step?(h))
   check_int("its next id after query_cache_end", 2, Db.column_int(h, 0))
   Db.query_cache_begin
+  n = 2
+  while Db.step?(h)
+    n += 1
+  end
+  check_int("the read finishes after query_cache_begin", total, n)
   Db.finalize(h)
   h = Db.prepare(sql)
   check("a read after query_cache_begin again", Db.step?(h))
