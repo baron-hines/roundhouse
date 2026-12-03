@@ -192,6 +192,10 @@ class StatementCacheTest
     rescue RuntimeError => e
       raise e if e.message != "replay failed"
     end
+    # The lease end dropped both abandoned replays' cursors (#2441).
+    Db.with_connection do
+      raise "abandoned replay cursors kept" if Db.qc_cursor_count != 0
+    end
     Db.query_cache_end
     Db.exec("DROP TABLE cache_replay_rows")
   end

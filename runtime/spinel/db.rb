@@ -97,6 +97,7 @@ module SQL
   ffi_func :sqlite3_exec,              [:ptr, :str, :ptr, :ptr, :ptr],        :int
   ffi_func :sqlite3_prepare_v2,        [:ptr, :str, :int, :ptr, :ptr],        :int
   ffi_func :sqlite3_step,              [:ptr],                                :int
+  ffi_func :sqlite3_stmt_readonly,     [:ptr],                                :int
   ffi_func :sqlite3_finalize,          [:ptr],                                :int
   # Prepared-statement reuse (roundhouse#12, Path A.1). `reset` rewinds a
   # stepped stmt so it can be re-stepped; `clear_bindings` drops any bound
@@ -391,6 +392,25 @@ class QcEntry
     v = @texts[row * @ncols + i]
     v.nil? ? "" : v
   end
+
+  # The first `rows` rows of `other` (same SQL), cell for cell: rows a
+  # replay has already read keep the values it read (#2441).
+  def copy_rows(other, rows)
+    r = 0
+    while r < rows
+      i = 0
+      while i < @ncols
+        @kinds.push(other.cell_kind(r, i))
+        @ints.push(other.cell_int(r, i))
+        @floats.push(other.cell_float(r, i))
+        @texts.push(other.cell_text(r, i))
+        i += 1
+      end
+      @nrows += 1
+      r += 1
+    end
+    nil
+  end
 end
 
 # A replay in progress: which entry, which row the cursor sits on (-1
@@ -403,6 +423,25 @@ class QcCursor
     @pos = -1
     @promoted = false
     @real_ptr = nil
+    @live_ptr = nil
+    @stale = false
+  end
+
+  # A write ran on the connection after `qc_end` left `live_ptr` open:
+  # what that stmt reads next is undefined (#2441).
+  def stale
+    @stale
+  end
+
+  def mark_stale
+    @stale = true
+    nil
+  end
+
+  # The real stmt `qc_end` left positioned just past the rows it read
+  # for this replay, when the result ran past its bound (#2441).
+  def live_ptr
+    @live_ptr
   end
 
   def preparable
@@ -433,6 +472,15 @@ class QcCursor
   def promote_to(ptr)
     @promoted = true
     @real_ptr = ptr
+    nil
+  end
+
+  # The rows read when the cache ended, in place of the partial capture,
+  # and the stmt that goes on past them (nil at eof); the position stays
+  # where the consumer is (#2441).
+  def complete_with(entry, live)
+    @entry = entry
+    @live_ptr = live
     nil
   end
 end
@@ -684,6 +732,10 @@ class DbConn
       i += 1
     end
     @open.clear
+    # The lease is over: a replay its request never finalized (it raised
+    # first) is dropped here, since the cache toggles keep in-flight
+    # cursors (#2441).
+    @qc_cursors = []
     if rc != SQL::OK
       discard_closed
       raise "Db.release failed (" + rc.to_s + "): " + SQL.sqlite3_errmsg(@dbh)
@@ -764,19 +816,84 @@ class DbConn
     @qc_on
   end
 
+  # Neither end of the cache drops `@qc_cursors`: a replay already being
+  # stepped keeps its rows until it is finalized (`qc_finalize` pops it),
+  # as a Rails read already being iterated does across `uncached`, which
+  # ends the cache for its block and starts it again after (#2441). The
+  # lease's `release_all` drops any its request abandoned.
   def qc_begin
     @qc_on = true
     @qc_by_sql = {}
     @qc_recording = {}
-    @qc_cursors = []
     nil
   end
 
   def qc_end
+    begin
+      qc_complete_partial_replays
+    ensure
+      # A completion that raised (its table dropped, say) still turns the
+      # cache off; that replay promotes as before if stepped on.
+      qc_close
+    end
+  end
+
+  # The cache off at a lease end: nothing there steps on, and
+  # `release_all` drops the cursors next.
+  def qc_close
     @qc_on = false
     @qc_by_sql = {}
     @qc_recording = {}
-    @qc_cursors = []
+    nil
+  end
+
+  # Rows `qc_end` reads ahead for one partial replay. Past them the replay
+  # goes on from the stmt itself, so a large result is not copied.
+  QC_COMPLETE_ROWS = 256
+
+  # A replay that has not yet passed its partial capture would re-run its
+  # SQL when it does, after whatever the cache-off block writes, and skip
+  # rows by count. Rails' read already holds its rows, so each such
+  # replay runs its SQL now, before that block: it keeps up to
+  # QC_COMPLETE_ROWS rows, and past them the stmt stays open where it
+  # is, to be stepped on as any live read is.
+  def qc_complete_partial_replays
+    i = 0
+    while i < @qc_cursors.length
+      c = @qc_cursors[i]
+      if !c.nil? && !c.promoted && c.live_ptr.nil? && !c.qc_entry.eof
+        sql = c.qc_entry.qc_sql
+        ptr = c.preparable ? prepare_cached(sql) : prepare_uncached(sql)
+        live = nil
+        begin
+          prefix = c.qc_entry
+          rows = qc_entry_for(ptr, sql)
+          # The captured rows stay as captured; the run supplies only
+          # what follows them.
+          rows.copy_rows(prefix, prefix.nrows)
+          more = true
+          skipped = 0
+          while more && skipped < prefix.nrows
+            more = step_checked(ptr)
+            skipped += 1
+          end
+          more = step_checked(ptr) if more
+          while more && rows.nrows < QC_COMPLETE_ROWS
+            rows.record_row(ptr)
+            more = step_checked(ptr)
+          end
+          if more
+            live = ptr
+          else
+            rows.mark_eof
+          end
+        ensure
+          release(ptr) if live.nil?
+        end
+        c.complete_with(rows, live)
+      end
+      i += 1
+    end
     nil
   end
 
@@ -786,6 +903,38 @@ class DbConn
   def qc_clear
     @qc_by_sql = {}
     @qc_recording = {}
+    # A replay going on from a stmt `qc_end` left open cannot keep its
+    # unread rows across this write (SQLite leaves an open SELECT's view
+    # of the same connection's later writes undefined); it raises when it
+    # next needs that stmt instead of answering rows that may be wrong.
+    qc_mark_open_stale
+    nil
+  end
+
+  # Replays reading from an open stmt that a write now crosses: one
+  # `qc_end` left open, or one already promoted while the cache is off
+  # (the `uncached` block main raised in). With the cache on, a promoted
+  # replay reads on as any live stmt does.
+  def qc_mark_open_stale
+    i = 0
+    while i < @qc_cursors.length
+      c = @qc_cursors[i]
+      c.mark_stale if !c.nil? && (!c.live_ptr.nil? || (c.promoted && !@qc_on))
+      i += 1
+    end
+    nil
+  end
+
+  # A write that reaches a stmt without `Db.write` (and so `qc_clear`),
+  # such as DML `SqliteAdapter.each_row` prepares: SQLite says whether
+  # the stmt writes, whatever its text looks like.
+  def qc_note_write(ptr)
+    return nil if SQL.sqlite3_stmt_readonly(ptr) != 0
+    qc_mark_open_stale
+  end
+
+  def qc_refuse_stale(c)
+    raise "a cached read stepping a live statement crossed a write made while the query cache was off; its remaining rows are no longer defined (see roundhouse #2441)" if c.stale
     nil
   end
 
@@ -813,6 +962,10 @@ class DbConn
   def qc_record(sql, ptr)
     return nil if !@qc_on || sql.include?("?")
     return nil if !@qc_recording[ptr].nil?
+    # A write (`UPDATE ... RETURNING`) is never replayed or run again by a
+    # promotion: Rails does not cache it, and SQLite writes at the first
+    # step whatever the reader does after.
+    return nil if SQL.sqlite3_stmt_readonly(ptr) == 0
     ncols = SQL.sqlite3_column_count(ptr)
     names = []
     i = 0
@@ -905,6 +1058,7 @@ class DbConn
   end
 
   def step_checked(ptr)
+    qc_note_write(ptr) if !@qc_cursors.empty?
     rc = SQL.sqlite3_step(ptr)
     return true if rc == SQL::ROW
     return false if rc == SQL::DONE
@@ -932,13 +1086,23 @@ class DbConn
 
   def qc_step?(handle)
     c = qc_cursor(handle)
-    return step_checked(c.real_ptr) if c.promoted
+    if c.promoted
+      qc_refuse_stale(c)
+      return step_checked(c.real_ptr)
+    end
     e = c.qc_entry
     if c.row_pos + 1 < e.nrows
       c.advance_row
       return true
     end
     return false if e.eof
+    if !c.live_ptr.nil?
+      # `qc_end` read ahead and left the stmt on the row after them.
+      qc_refuse_stale(c)
+      c.promote_to(c.live_ptr)
+      c.advance_row
+      return true
+    end
     # The first consumer stopped before the end and this one wants more:
     # re-run the real statement and fast-forward past what was replayed.
     ptr = c.preparable ? prepare_cached(e.qc_sql) : prepare_uncached(e.qc_sql)
@@ -966,6 +1130,8 @@ class DbConn
     return nil if c.nil?
     if c.promoted
       release(c.real_ptr)
+    elsif !c.live_ptr.nil?
+      release(c.live_ptr)
     end
     @qc_cursors[handle - 1] = nil
     @qc_cursors.pop while !@qc_cursors.empty? && @qc_cursors.last.nil?
@@ -2083,7 +2249,7 @@ module Db
           cleanup_error = e if cleanup_error.nil?
         end
         begin
-          conn.qc_end
+          conn.qc_close
           conn.release_all
         rescue StandardError => e
           cleanup_error = e if cleanup_error.nil?
