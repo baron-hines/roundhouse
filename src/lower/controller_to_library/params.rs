@@ -405,6 +405,13 @@ pub(crate) fn field_ty(spec: &ParamsSpec, field: &Symbol) -> Ty {
     }
 }
 
+/// Whether a merge writes `field` the value as written rather than as a
+/// request String: a merged-only key, or a carried array/hash key, whose
+/// field holds Ruby values (#2190).
+fn typed_write(spec: &ParamsSpec, field: &Symbol) -> bool {
+    merged_only_ty(spec, field).is_some() || (spec.ruby_values && spec.nested_fields.contains_key(field))
+}
+
 /// A scalar field's declared type when a merge or a `[]=` writes it a
 /// value other than a String; `None` for a field that holds only the
 /// request's String.
@@ -418,7 +425,11 @@ pub(crate) fn written_scalar_ty(spec: &ParamsSpec, field: &Symbol) -> Option<Ty>
 /// A merged-only key's type on the Ruby family: what the merges write, or
 /// nil before one runs.
 fn merged_only_ty(spec: &ParamsSpec, field: &Symbol) -> Option<Ty> {
-    if !spec.ruby_values || !spec.merged_only.contains(field) {
+    // A key the permit chain names as an array or hash (`tags: []`,
+    // `extras: {}`) and the struct carries is read from the request,
+    // though a merge also writes it: not merged-only. Its type is the
+    // request's joined with the written ones (`field_ty`) (#2190).
+    if !spec.ruby_values || !spec.merged_only.contains(field) || spec.nested_fields.contains_key(field) {
         return None;
     }
     let written = spec.written.get(field).filter(|w| !w.is_empty())?;
@@ -3203,7 +3214,7 @@ pub fn rewrite_to_from_raw(expr: &Expr, specs: &ParamsSpecs, guard: bool) -> Exp
                     _ => recv,
                 };
                 let arg = factory_arg(chain, guard, e.span);
-                return Some(build_from_raw_merge(&spec.class_id, entries, e.span, arg, &|k| merged_only_ty(spec, k).is_some()));
+                return Some(build_from_raw_merge(&spec.class_id, entries, e.span, arg, &|k| typed_write(spec, k)));
             }
         }
         // Reverse-merge form (Form 4). Under an explicit `return` at the
@@ -3213,10 +3224,15 @@ pub fn rewrite_to_from_raw(expr: &Expr, specs: &ParamsSpecs, guard: bool) -> Exp
             let (resource, fields, _) = match_reverse_merge(e)?;
             let ExprNode::Send { recv: Some(recv), args, .. } = &*e.node else { unreachable!() };
             let ExprNode::Hash { entries, .. } = &*recv.node else { unreachable!() };
-            let (_, permitted) = match_permit_call(&args[0])?;
+            let (_, mut permitted, nested) = match_permit_call_full(&args[0])?;
             let spec = specs.find(&resource, &fields, &nested_signature(e))?;
+            // An array or hash key the chain permits and the struct
+            // carries is permitted too: the request's value wins over its
+            // default, as a scalar's does (#2190). One the struct does not
+            // carry keeps the unconditional default.
+            permitted.extend(nested.into_iter().filter(|k| spec.nested_fields.contains_key(k)));
             let arg = factory_arg(&args[0], guard, e.span);
-            Some(build_from_raw_defaults(&spec.class_id, entries, &permitted, e.span, arg, &|k| merged_only_ty(spec, k).is_some()))
+            Some(build_from_raw_defaults(&spec.class_id, entries, &permitted, e.span, arg, &|k| typed_write(spec, k)))
         };
         if let ExprNode::Return { value } = &*e.node {
             if std::ptr::eq(value, tail) {
@@ -3249,13 +3265,39 @@ fn build_from_raw_defaults(
     arg: Expr,
     typed: &dyn Fn(&Symbol) -> bool,
 ) -> Expr {
+    // Rails evaluates every default, in order, whether or not the request
+    // provides its key; only the assignment is conditional. A value that
+    // is not a literal goes into a local first, and the setter reads it.
+    fn inert(e: &Expr) -> bool {
+        match &*e.node {
+            ExprNode::Lit { .. } => true,
+            ExprNode::Array { elements, .. } => elements.iter().all(inert),
+            ExprNode::Hash { entries, .. } => entries.iter().all(|(k, v)| inert(k) && inert(v)),
+            _ => false,
+        }
+    }
+    let mut hoisted = Vec::new();
+    let entries: Vec<(Expr, Expr)> = entries
+        .iter()
+        .map(|(k, v)| {
+            let ExprNode::Lit { value: Literal::Sym { value: name } } = &*k.node else { return (k.clone(), v.clone()) };
+            if inert(v) {
+                return (k.clone(), v.clone());
+            }
+            let temp = Symbol::from(format!("_p_default_{}", name.as_str()));
+            hoisted.push(Expr::new(span, ExprNode::Assign { target: LValue::Var { id: VarId(0), name: temp.clone() }, value: v.clone() }));
+            (k.clone(), Expr { node: Box::new(ExprNode::Var { id: VarId(0), name: temp }), ..v.clone() })
+        })
+        .collect();
+    let entries = &entries[..];
     let ExprNode::Seq { exprs } = *build_from_raw_merge(class_id, entries, span, arg, typed).node else {
         unreachable!("build_from_raw_merge returns a Seq")
     };
-    // `_p = from_raw(...)`, then a (value, flag) setter pair per Symbol
-    // key in entry order, then `_p`.
+    // `_p = from_raw(...)`, the hoisted defaults, then a (value, flag)
+    // setter pair per Symbol key in entry order, then `_p`.
     let mut setters = exprs[1..exprs.len() - 1].chunks(2);
     let mut out = vec![exprs[0].clone()];
+    out.extend(hoisted);
     for (k, _) in entries {
         let ExprNode::Lit { value: Literal::Sym { value: name } } = &*k.node else { continue };
         let pair = Expr::new(span, ExprNode::Seq { exprs: setters.next().unwrap().to_vec() });
