@@ -790,15 +790,18 @@ fn scan_lookup_demand(controllers: &[Controller], specs: &mut ParamsSpecs) {
                         (ExprNode::Hash { entries, .. }, _) => Some((entries, arg)),
                         _ => None,
                     }
-                    && let Some((_, permitted, _)) = match_permit_call_full(chain)
+                    && let Some((_, permitted, nested)) = match_permit_call_full(chain)
                     && let Some(class) = match_reverse_merge(expr).or_else(|| match_permit_call_full(expr))
                         .and_then(|(resource, fields, _)| {
                         specs.find(&resource, &fields, &nested_signature(expr)).map(|spec| spec.class_id.clone())
                     })
                 {
                     for (k, v) in entries {
+                        // An array or hash key the chain permits is a request
+                        // key too, not one only the merge sets (#2190).
                         if let (Some(key), Some(ty)) = (literal_key(k), v.ty.clone())
                             && !permitted.contains(&key)
+                            && !nested.contains(&key)
                         {
                             merged.push((class.clone(), key, ty));
                         }
@@ -1872,7 +1875,11 @@ fn match_reverse_merge(expr: &Expr) -> Option<(Symbol, Vec<Symbol>, Vec<Symbol>)
     let (resource, mut fields, nested) = match_permit_call_full(&args[0])?;
     for (k, _) in entries {
         let k = sym_of(k)?;
-        if !fields.contains(&k) {
+        // A default for an array or hash key the chain permits
+        // (`tags: []`, `extras: {}`) stays that nested key: made a
+        // scalar field, the struct would never read the request's value
+        // for it (#2190).
+        if !fields.contains(&k) && !nested.contains(&k) {
             fields.push(k);
         }
     }
@@ -3213,7 +3220,11 @@ pub fn rewrite_to_from_raw(expr: &Expr, specs: &ParamsSpecs, guard: bool) -> Exp
             let (resource, fields, _) = match_reverse_merge(e)?;
             let ExprNode::Send { recv: Some(recv), args, .. } = &*e.node else { unreachable!() };
             let ExprNode::Hash { entries, .. } = &*recv.node else { unreachable!() };
-            let (_, permitted) = match_permit_call(&args[0])?;
+            // The array and hash keys the chain permits are permitted
+            // too: the request's value wins over their default, as a
+            // scalar's does (#2190).
+            let (_, mut permitted, nested) = match_permit_call_full(&args[0])?;
+            permitted.extend(nested);
             let spec = specs.find(&resource, &fields, &nested_signature(e))?;
             let arg = factory_arg(&args[0], guard, e.span);
             Some(build_from_raw_defaults(&spec.class_id, entries, &permitted, e.span, arg, &|k| merged_only_ty(spec, k).is_some()))
