@@ -1088,3 +1088,11 @@ mod form_field_empty_value;
 mod template_iteration_app;
 #[path = "spinel_toolchain/template_iteration.rs"]
 mod template_iteration;
+#[path = "support/new_record_nil_id_app.rs"]
+mod new_record_nil_id_app;
+#[path = "spinel_toolchain/new_record_nil_id.rs"]
+mod new_record_nil_id;
+#[path = "support/setter_assignment_value_app.rs"]
+mod setter_assignment_value_app;
+#[path = "spinel_toolchain/setter_assignment_value.rs"]
+mod setter_assignment_value;

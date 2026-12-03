@@ -3495,6 +3495,12 @@ impl<'a> BodyTyper<'a> {
                         }
                         return t;
                     }
+                    // Not the writer's own return for a gradual value through a writer the app wrote: that return need not be
+                    // the value (campfire's `Current#session=` answers the user it sets), and nothing else says what was
+                    // assigned, so the value stays untyped.
+                    if matches!(args[0].ty, None | Some(Ty::Untyped | Ty::Var { .. })) && self.defines_writer_body(recv_ty.as_ref(), method) {
+                        return Ty::Untyped;
+                    }
                 }
                 // `authenticated_by.bot_key?` / `content_type.attachment?`
                 // — an inquirer predicate, decided on the receiver

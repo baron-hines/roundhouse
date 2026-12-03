@@ -23655,6 +23655,10 @@ mod form_field_empty_value;
 mod template_iteration_app;
 #[path = "emit_and_run/template_iteration.rs"]
 mod template_iteration;
+#[path = "support/new_record_nil_id_app.rs"]
+mod new_record_nil_id_app;
+#[path = "emit_and_run/new_record_nil_id.rs"]
+mod new_record_nil_id;
 
 #[test]
 fn a_root_with_controller_and_action_keywords_answers_slash() {
@@ -23676,3 +23680,7 @@ raise "root_path: #{RouteHelpers.root_path.inspect}" unless RouteHelpers.root_pa
         )
         .assert_passes();
 }
+#[path = "support/setter_assignment_value_app.rs"]
+mod setter_assignment_value_app;
+#[path = "emit_and_run/setter_assignment_value.rs"]
+mod setter_assignment_value;

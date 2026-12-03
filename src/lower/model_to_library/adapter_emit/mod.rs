@@ -494,7 +494,7 @@ fn synth_adapter_insert(owner: &ClassId, table: &Table, schema: &Schema, writes_
 fn uuid_key_mint_expr(key: &crate::schema::Column) -> Expr {
     use crate::expr::LValue;
 
-    let blank = Expr::new(
+    let empty = Expr::new(
         Span::synthetic(),
         ExprNode::Send {
             recv: Some(ivar_ref(&key.name)),
@@ -504,6 +504,16 @@ fn uuid_key_mint_expr(key: &crate::schema::Column) -> Expr {
             parenthesized: false,
         },
     );
+    // A key nil until saved (`Column::nil_until_saved`) is blank when nil, beside the strict targets' `""` sentinel.
+    let blank = if key.nil_until_saved {
+        let nil = Expr::new(
+            Span::synthetic(),
+            ExprNode::Send { recv: Some(ivar_ref(&key.name)), method: Symbol::from("nil?"), args: vec![], block: None, parenthesized: false },
+        );
+        Expr::new(Span::synthetic(), ExprNode::BoolOp { op: crate::expr::BoolOpKind::Or, surface: Default::default(), left: nil, right: empty })
+    } else {
+        empty
+    };
     let mint = Expr::new(
         Span::synthetic(),
         ExprNode::Send {
