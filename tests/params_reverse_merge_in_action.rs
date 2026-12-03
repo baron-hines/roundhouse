@@ -189,7 +189,8 @@ fn a_computed_default_is_hoisted_before_the_merge() {
     // The params lowering may copy the local again before its guard
     // (#2459); either way the setter's value comes from it.
     assert!(
-        controller.contains("_p.price = __defaults_price") || controller.contains("_p_default_price = __defaults_price"),
+        controller.contains("_p.price = __defaults_price")
+            || (controller.contains("_p_default_price = __defaults_price\n") && controller.contains("_p.price = _p_default_price")),
         "{controller}"
     );
     assert!(!controller.contains("__defaults_role"), "{controller}");
@@ -205,7 +206,8 @@ fn a_hoisted_default_takes_a_name_the_method_does_not_use() {
     );
     assert!(controller.contains("__defaults_price_2 = "), "{controller}");
     assert!(
-        controller.contains("_p.price = __defaults_price_2") || controller.contains("_p_default_price = __defaults_price_2"),
+        controller.contains("_p.price = __defaults_price_2")
+            || (controller.contains("_p_default_price = __defaults_price_2") && controller.contains("_p.price = _p_default_price")),
         "{controller}"
     );
 }
