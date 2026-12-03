@@ -175,6 +175,31 @@ module Db
   end
 end
 
+# A replay past a partial capture keeps the rows its read had when a
+# write ran with the cache off in between (`ActiveRecord::Base.uncached`):
+# ending the cache reads the rest of its result first (#2441).
+Db.exec("CREATE TABLE qc_partial_rows (id INTEGER PRIMARY KEY)")
+Db.exec("INSERT INTO qc_partial_rows VALUES (1), (2), (3)")
+Db.with_connection do
+  rows_sql = "SELECT id FROM qc_partial_rows ORDER BY id"
+  seed = Db.prepare(rows_sql)
+  raise "partial capture seed" if !Db.step?(seed)
+  Db.finalize(seed)
+  h = Db.prepare(rows_sql)
+  raise "partial replay first row" if !Db.step?(h)
+  expect_int("partial replay first id", 1, Db.column_int(h, 0))
+  Db.query_cache_end
+  Db.exec("DELETE FROM qc_partial_rows WHERE id = 2")
+  Db.query_cache_begin
+  raise "partial replay after the write" if !Db.step?(h)
+  expect_int("partial replay keeps the row the write deleted", 2, Db.column_int(h, 0))
+  raise "partial replay last row" if !Db.step?(h)
+  expect_int("partial replay last id", 3, Db.column_int(h, 0))
+  raise "partial replay did not end" if Db.step?(h)
+  Db.finalize(h)
+end
+Db.exec("DROP TABLE qc_partial_rows")
+
 Db.close
 before_shutdown = SQL.sqlite3_memory_used
 ENV["DATABASE_POOL_SIZE"] = "12"

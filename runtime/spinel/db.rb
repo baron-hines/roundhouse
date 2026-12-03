@@ -435,6 +435,13 @@ class QcCursor
     @real_ptr = ptr
     nil
   end
+
+  # The full result read when the cache ended, in place of the partial
+  # capture; the position stays where the consumer is (#2441).
+  def complete_with(entry)
+    @entry = entry
+    nil
+  end
 end
 
 class DbConn
@@ -781,9 +788,43 @@ class DbConn
   end
 
   def qc_end
+    qc_complete_partial_replays
+    qc_close
+  end
+
+  # The cache off at a lease end: nothing there steps on, and
+  # `release_all` drops the cursors next.
+  def qc_close
     @qc_on = false
     @qc_by_sql = {}
     @qc_recording = {}
+    nil
+  end
+
+  # A replay that has not yet passed its partial capture would re-run its
+  # SQL when it does, after whatever the cache-off block writes, and skip
+  # rows by count. Rails' read already holds its rows, so each such
+  # replay reads the rest of its result now, before that block runs.
+  def qc_complete_partial_replays
+    i = 0
+    while i < @qc_cursors.length
+      c = @qc_cursors[i]
+      if !c.nil? && !c.promoted && !c.qc_entry.eof
+        sql = c.qc_entry.qc_sql
+        ptr = prepare_uncached(sql)
+        begin
+          full = qc_entry_for(ptr, sql)
+          while step_checked(ptr)
+            full.record_row(ptr)
+          end
+          full.mark_eof
+        ensure
+          release(ptr)
+        end
+        c.complete_with(full)
+      end
+      i += 1
+    end
     nil
   end
 
@@ -2090,7 +2131,7 @@ module Db
           cleanup_error = e if cleanup_error.nil?
         end
         begin
-          conn.qc_end
+          conn.qc_close
           conn.release_all
         rescue StandardError => e
           cleanup_error = e if cleanup_error.nil?
