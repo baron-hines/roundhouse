@@ -23659,6 +23659,10 @@ mod template_iteration;
 mod new_record_nil_id_app;
 #[path = "emit_and_run/new_record_nil_id.rs"]
 mod new_record_nil_id;
+#[path = "support/insert_all_check.rs"]
+mod insert_all_check_contract;
+#[path = "emit_and_run/insert_all_check.rs"]
+mod insert_all_check;
 
 #[test]
 fn a_root_with_controller_and_action_keywords_answers_slash() {

@@ -149,7 +149,7 @@ pub(crate) fn with_futamura_box<R>(f: impl FnOnce() -> R) -> R {
     r
 }
 
-pub(super) fn in_futamura_box() -> bool {
+pub(crate) fn in_futamura_box() -> bool {
     FUTAMURA_BOX.with(Cell::get)
 }
 
