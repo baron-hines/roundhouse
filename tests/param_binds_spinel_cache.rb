@@ -275,6 +275,98 @@ Db.with_connection do
 end
 Db.exec("DROP TABLE qc_long_rows")
 
+# A write is never recorded, so it is never replayed: the second
+# `UPDATE ... RETURNING` runs and answers 2, and the cache end runs
+# nothing (the counter stays 2).
+Db.exec("CREATE TABLE qc_counters (id INTEGER PRIMARY KEY, value INTEGER)")
+Db.exec("INSERT INTO qc_counters VALUES (1, 0)")
+Db.with_connection do
+  bump = "UPDATE qc_counters SET value = value + 1 WHERE id = 1 RETURNING value"
+  w = Db.prepare(bump)
+  raise "first bump" if !Db.step?(w)
+  expect_int("first bump", 1, Db.column_int(w, 0))
+  Db.finalize(w)
+  w = Db.prepare(bump)
+  raise "second bump" if !Db.step?(w)
+  expect_int("a write is run again, not replayed", 2, Db.column_int(w, 0))
+  Db.finalize(w)
+  Db.query_cache_end
+  Db.query_cache_begin
+end
+r = Db.prepare_uncached("SELECT value FROM qc_counters WHERE id = 1")
+raise "counter row" if !Db.step?(r)
+expect_int("the cache end runs no write", 2, Db.column_int(r, 0))
+Db.finalize(r)
+Db.exec("DROP TABLE qc_counters")
+
+# A replay promoted before the cache ends, then a write with the cache
+# off: it refuses rather than step its open SELECT across the write.
+Db.exec("CREATE TABLE qc_promoted_rows (id INTEGER PRIMARY KEY)")
+Db.exec("INSERT INTO qc_promoted_rows VALUES (1), (2), (3)")
+Db.with_connection do
+  sql = "SELECT id FROM qc_promoted_rows ORDER BY id"
+  seed = Db.prepare(sql)
+  raise "promoted seed" if !Db.step?(seed)
+  Db.finalize(seed)
+  h = Db.prepare(sql)
+  raise "promoted replay row 1" if !Db.step?(h)
+  raise "promoted replay row 2" if !Db.step?(h)
+  expect_int("promoted replay row 2", 2, Db.column_int(h, 0))
+  Db.query_cache_end
+  Db.exec("DELETE FROM qc_promoted_rows WHERE id = 3")
+  Db.query_cache_begin
+  refused = false
+  begin
+    Db.step?(h)
+  rescue RuntimeError => e
+    refused = e.message.include?("crossed a write")
+  end
+  raise "a promoted replay crossing a cache-off write was not refused" if !refused
+  Db.finalize(h)
+end
+Db.exec("DROP TABLE qc_promoted_rows")
+
+# The row a replay sits on keeps the value it read when the cache end
+# runs the SQL again (here a query whose run differs each time).
+Db.with_connection do
+  sql = "SELECT abs(random()) % 1000000000 AS v UNION ALL SELECT -1"
+  seed = Db.prepare(sql)
+  raise "random seed" if !Db.step?(seed)
+  Db.finalize(seed)
+  h = Db.prepare(sql)
+  raise "random replay row" if !Db.step?(h)
+  read = Db.column_int(h, 0)
+  Db.query_cache_end
+  expect_int("the row read keeps its value", read, Db.column_int(h, 0))
+  raise "random replay next row" if !Db.step?(h)
+  expect_int("the row after it", -1, Db.column_int(h, 0))
+  Db.query_cache_begin
+  Db.finalize(h)
+end
+
+# A completion that raises still turns the cache off.
+Db.exec("CREATE TABLE qc_temporary_items (id INTEGER PRIMARY KEY)")
+Db.exec("INSERT INTO qc_temporary_items VALUES (1), (2)")
+Db.with_connection do
+  sql = "SELECT id FROM qc_temporary_items ORDER BY id"
+  seed = Db.prepare(sql)
+  raise "dropped seed" if !Db.step?(seed)
+  Db.finalize(seed)
+  h = Db.prepare(sql)
+  raise "dropped replay row" if !Db.step?(h)
+  Db.exec("DROP TABLE qc_temporary_items")
+  failed = false
+  begin
+    Db.query_cache_end
+  rescue StandardError => e
+    failed = true
+  end
+  raise "completion over a dropped table did not raise" if !failed
+  raise "the cache stayed on after a failed completion" if Db.query_cache_enabled?
+  Db.query_cache_begin
+  Db.finalize(h)
+end
+
 Db.close
 before_shutdown = SQL.sqlite3_memory_used
 ENV["DATABASE_POOL_SIZE"] = "12"

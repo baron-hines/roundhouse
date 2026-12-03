@@ -392,6 +392,25 @@ class QcEntry
     v = @texts[row * @ncols + i]
     v.nil? ? "" : v
   end
+
+  # The first `rows` rows of `other` (same SQL), cell for cell: rows a
+  # replay has already read keep the values it read (#2441).
+  def copy_rows(other, rows)
+    r = 0
+    while r < rows
+      i = 0
+      while i < @ncols
+        @kinds.push(other.cell_kind(r, i))
+        @ints.push(other.cell_int(r, i))
+        @floats.push(other.cell_float(r, i))
+        @texts.push(other.cell_text(r, i))
+        i += 1
+      end
+      @nrows += 1
+      r += 1
+    end
+    nil
+  end
 end
 
 # A replay in progress: which entry, which row the cursor sits on (-1
@@ -810,8 +829,13 @@ class DbConn
   end
 
   def qc_end
-    qc_complete_partial_replays
-    qc_close
+    begin
+      qc_complete_partial_replays
+    ensure
+      # A completion that raised (its table dropped, say) still turns the
+      # cache off; that replay promotes as before if stepped on.
+      qc_close
+    end
   end
 
   # The cache off at a lease end: nothing there steps on, and
@@ -842,8 +866,18 @@ class DbConn
         ptr = c.preparable ? prepare_cached(sql) : prepare_uncached(sql)
         live = nil
         begin
+          prefix = c.qc_entry
           rows = qc_entry_for(ptr, sql)
-          more = step_checked(ptr)
+          # The captured rows stay as captured; the run supplies only
+          # what follows them.
+          rows.copy_rows(prefix, prefix.nrows)
+          more = true
+          skipped = 0
+          while more && skipped < prefix.nrows
+            more = step_checked(ptr)
+            skipped += 1
+          end
+          more = step_checked(ptr) if more
           while more && rows.nrows < QC_COMPLETE_ROWS
             rows.record_row(ptr)
             more = step_checked(ptr)
@@ -873,10 +907,19 @@ class DbConn
     # unread rows across this write (SQLite leaves an open SELECT's view
     # of the same connection's later writes undefined); it raises when it
     # next needs that stmt instead of answering rows that may be wrong.
+    qc_mark_open_stale
+    nil
+  end
+
+  # Replays reading from an open stmt that a write now crosses: one
+  # `qc_end` left open, or one already promoted while the cache is off
+  # (the `uncached` block main raised in). With the cache on, a promoted
+  # replay reads on as any live stmt does.
+  def qc_mark_open_stale
     i = 0
     while i < @qc_cursors.length
       c = @qc_cursors[i]
-      c.mark_stale if !c.nil? && !c.live_ptr.nil?
+      c.mark_stale if !c.nil? && (!c.live_ptr.nil? || (c.promoted && !@qc_on))
       i += 1
     end
     nil
@@ -887,17 +930,11 @@ class DbConn
   # the stmt writes, whatever its text looks like.
   def qc_note_write(ptr)
     return nil if SQL.sqlite3_stmt_readonly(ptr) != 0
-    i = 0
-    while i < @qc_cursors.length
-      c = @qc_cursors[i]
-      c.mark_stale if !c.nil? && !c.live_ptr.nil?
-      i += 1
-    end
-    nil
+    qc_mark_open_stale
   end
 
   def qc_refuse_stale(c)
-    raise "a cached read past its first " + QC_COMPLETE_ROWS.to_s + " rows crossed a write made while the query cache was off; its remaining rows are no longer defined (see roundhouse #2441)" if c.stale
+    raise "a cached read stepping a live statement crossed a write made while the query cache was off; its remaining rows are no longer defined (see roundhouse #2441)" if c.stale
     nil
   end
 
@@ -925,6 +962,10 @@ class DbConn
   def qc_record(sql, ptr)
     return nil if !@qc_on || sql.include?("?")
     return nil if !@qc_recording[ptr].nil?
+    # A write (`UPDATE ... RETURNING`) is never replayed or run again by a
+    # promotion: Rails does not cache it, and SQLite writes at the first
+    # step whatever the reader does after.
+    return nil if SQL.sqlite3_stmt_readonly(ptr) == 0
     ncols = SQL.sqlite3_column_count(ptr)
     names = []
     i = 0
@@ -1046,7 +1087,7 @@ class DbConn
   def qc_step?(handle)
     c = qc_cursor(handle)
     if c.promoted
-      qc_refuse_stale(c) if !c.live_ptr.nil?
+      qc_refuse_stale(c)
       return step_checked(c.real_ptr)
     end
     e = c.qc_entry
