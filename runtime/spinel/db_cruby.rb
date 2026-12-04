@@ -1326,11 +1326,33 @@ module Db
   QC_CAPTURE_ROWS = 16
 
   def self.query_cache_begin
-    # Replays from an earlier cache (an abandoned request's) are not
-    # completed: nothing steps them on.
-    Fiber[:rh_qc_partials] = nil
+    # The partial replays stay registered: `uncached` and `exec_params`
+    # turn the cache back on inside the same request, and a later write
+    # must still reach them. A lease's end drops an abandoned request's
+    # (`release_open_statements`).
     Fiber[:rh_qcache] = {}
   end
+  # Whether a statement's SQL writes, for one prepared rather than run
+  # through `Db.write`. The Spinel shim asks SQLite (`sqlite3_stmt_readonly`);
+  # these bindings do not expose it, so the leading verb decides, and a CTE
+  # counts when its body holds a DML verb.
+  QC_WRITE_VERB = /\A\s*(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER)\b/i
+  QC_CTE_WRITE = /\A\s*WITH\b.*\b(INSERT|UPDATE|DELETE|REPLACE)\b/im
+
+  def self.write_sql?(sql)
+    s = sql.to_s
+    s.match?(QC_WRITE_VERB) || s.match?(QC_CTE_WRITE)
+  end
+
+  # A prepared write first completes this fiber's partial replays and marks
+  # the ones reading on from an open statement stale, as `Db.write` does.
+  def self.note_prepared_write(sql)
+    partials = own_partials(false)
+    return nil if partials.nil? || partials.empty? || !write_sql?(sql)
+    complete_partial_replays
+    mark_live_replays_stale
+  end
+
 
   def self.query_cache_end
     complete_partial_replays
@@ -1488,6 +1510,8 @@ module Db
   # Abandoned handles must not publish a partial replay capture. Called
   # before checkin (including exceptions) and before pool shutdown.
   def self.release_open_statements(conn)
+    # The lease ends: replays it left partial are abandoned with it.
+    Fiber[:rh_qc_partials] = nil
     open = conn.instance_variable_get(:@rh_open)
     error = nil
     open.each_value do |entry|
@@ -1586,7 +1610,7 @@ module Db
       kept = recent.delete(stmt)
       recent[stmt] = kept.nil? ? -sql : kept
     end
-    handle = { stmt: stmt, row: nil, cached: cached, capture: nil, open: open }
+    handle = { stmt: stmt, row: nil, cached: cached, capture: nil, open: open, sql: sql }
     open[stmt] = handle
     handle[:capture] = { rows: [], names: stmt.columns, eof: false, sql: sql, gen: qc_generation } if !qcache.nil? && !parameterized
     handle
@@ -1643,7 +1667,7 @@ module Db
   # Transient handles use the same ownership and bounded capture contract.
   # The cached path constructs its handle inline on the query hot path.
   def self.statement_handle(open, stmt, sql, cached, capture_rows)
-    handle = { stmt: stmt, row: nil, cached: cached, capture: nil, open: open }
+    handle = { stmt: stmt, row: nil, cached: cached, capture: nil, open: open, sql: sql }
     open[stmt] = handle
     handle[:capture] = { rows: [], names: stmt.columns, eof: false, sql: sql, gen: qc_generation } if capture_rows
     handle
@@ -1689,6 +1713,10 @@ module Db
       return !row.nil?
     end
     raise ActiveRecord::StatementInvalid, "a cached read crossed a write before it could read its remaining rows; they are no longer defined (see roundhouse #2475)" if entry[:stale]
+    if !entry[:stepped]
+      entry[:stepped] = true
+      note_prepared_write(entry[:sql])
+    end
     row = entry[:stmt].step
     entry[:row] = row
     if (c = entry[:capture])

@@ -732,6 +732,7 @@ module Db
   # latch it so the other reuses the same cursor.
   def self.ensure_executed(stmt)
     return if stmt.executed
+    note_prepared_write(stmt.sql)
     stmt.rs = stmt.pstmt.execute_query
     stmt.executed = true
   end
@@ -823,10 +824,32 @@ module Db
   # thread-local under Puma's thread-per-request, so each worker thread
   # has its own cache. Same design as db_cruby.rb and db.rb.
   def self.query_cache_begin
-    # Replays from an earlier cache (an abandoned request's) are not
-    # completed: nothing steps them on.
-    Fiber[:rh_qc_partials] = nil
+    # The partial replays stay registered: `uncached` and `exec_params`
+    # turn the cache back on inside the same request, and a later write
+    # must still reach them. A lease's end drops an abandoned request's
+    # (`release_open_statements`).
     Fiber[:rh_qcache] = {}
+  end
+
+  # Whether a statement's SQL writes, for one prepared rather than run
+  # through `Db.write`. The Spinel shim asks SQLite (`sqlite3_stmt_readonly`);
+  # these bindings do not expose it, so the leading verb decides, and a CTE
+  # counts when its body holds a DML verb.
+  QC_WRITE_VERB = /\A\s*(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER)\b/i
+  QC_CTE_WRITE = /\A\s*WITH\b.*\b(INSERT|UPDATE|DELETE|REPLACE)\b/im
+
+  def self.write_sql?(sql)
+    s = sql.to_s
+    s.match?(QC_WRITE_VERB) || s.match?(QC_CTE_WRITE)
+  end
+
+  # A prepared write first completes this fiber's partial replays and marks
+  # the ones reading on from an open statement stale, as `Db.write` does.
+  def self.note_prepared_write(sql)
+    partials = own_partials(false)
+    return nil if partials.nil? || partials.empty? || !write_sql?(sql)
+    complete_partial_replays
+    mark_live_replays_stale
   end
 
   def self.query_cache_end
@@ -1098,6 +1121,8 @@ module Db
   # Lease cleanup also covers raises before finalize and replay promotion;
   # abandoned captures must not enter the request's result cache.
   def self.release_open_statements(conn)
+    # The lease ends: replays it left partial are abandoned with it.
+    Fiber[:rh_qc_partials] = nil
     error = nil
     conn.open_statements.each_value do |stmt|
       begin

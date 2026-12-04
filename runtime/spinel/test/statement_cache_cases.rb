@@ -520,8 +520,61 @@ class StatementCacheTest
       end
       raise "a replay past its completed rows read on across a write" if !refused
     end
+    # Restoring the cache (as `uncached` and `exec_params` do) keeps the
+    # replay registered, so the write still makes it raise past its rows.
+    Db.with_connection do
+      Db.query_cache_begin
+      seed = Db.prepare(sql)
+      expect_row("restore seed", seed, 1)
+      Db.finalize(seed)
+      replay = Db.prepare(sql)
+      expect_row("restore replay prefix", replay, 1)
+      Db.query_cache_end
+      Db.query_cache_begin
+      Db.exec("INSERT INTO qc_bounded_other VALUES (3)")
+      n = 1
+      refused = false
+      begin
+        while Db.step?(replay)
+          n += 1
+        end
+      rescue StandardError => e
+        raise e if !e.message.include?("no longer defined")
+        refused = true
+      ensure
+        Db.finalize(replay)
+      end
+      raise "a restored cache let a replay read on across a write" if !refused
+      raise "restored replay stopped at " + n.to_s + ", not 256" if n != 256
+      Db.query_cache_end
+    end
     Db.exec("DROP TABLE qc_bounded_other")
     Db.exec("DROP TABLE qc_bounded_rows")
+  end
+
+  # A write run through a prepared statement, not `Db.write`, completes the
+  # partial replays first, as `Db.write` does.
+  def test_prepared_write_completes_replay
+    Db.exec("CREATE TABLE qc_prepared_rows (id INTEGER PRIMARY KEY)")
+    Db.exec("INSERT INTO qc_prepared_rows VALUES (1), (2), (3)")
+    Db.with_connection do
+      Db.query_cache_begin
+      sql = "SELECT id FROM qc_prepared_rows ORDER BY id"
+      seed = Db.prepare(sql)
+      expect_row("prepared write seed", seed, 1)
+      Db.finalize(seed)
+      replay = Db.prepare(sql)
+      expect_row("prepared write replay prefix", replay, 1)
+      write = Db.prepare("DELETE FROM qc_prepared_rows WHERE id = 2 RETURNING id")
+      expect_row("prepared write", write, 2)
+      Db.finalize(write)
+      expect_row("replay after a prepared write", replay, 2)
+      expect_row("replay after a prepared write", replay, 3)
+      raise "replay after a prepared write: extra row" if Db.step?(replay)
+      Db.finalize(replay)
+      Db.query_cache_end
+    end
+    Db.exec("DROP TABLE qc_prepared_rows")
   end
 
   def run
@@ -543,6 +596,7 @@ class StatementCacheTest
     test_failed_completion_keeps_later_replays
     test_rollback_runs_when_completion_fails
     test_completion_is_bounded
+    test_prepared_write_completes_replay
     nil
   end
 end
