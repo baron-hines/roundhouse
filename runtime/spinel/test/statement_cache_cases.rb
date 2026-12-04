@@ -606,6 +606,7 @@ class StatementCacheTest
     prepared_write_completes_replay("DELETE FROM qc_prepared_rows WHERE id = 2 RETURNING id")
     prepared_write_completes_replay("/* import */ DELETE FROM qc_prepared_rows WHERE id = 2 RETURNING id")
     prepared_write_completes_replay("-- import\nDELETE FROM qc_prepared_rows WHERE id = 2 RETURNING id")
+    prepared_write_completes_replay("WITH select1 AS (SELECT 2 AS id) DELETE FROM qc_prepared_rows WHERE id IN (SELECT id FROM select1) RETURNING id")
   end
 
   def run

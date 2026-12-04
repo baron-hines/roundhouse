@@ -1348,7 +1348,7 @@ module Db
     # A CTE's own statement is the first verb outside its parenthesised
     # definitions; a DML word inside them (or a `REPLACE()` call) is not it.
     depth = 0
-    s.gsub(QC_NOT_SQL_WORDS, " ").scan(/[()]|[A-Za-z_]+/) do |tok|
+    s.gsub(QC_NOT_SQL_WORDS, " ").scan(/[()]|[[:alnum:]_$]+/) do |tok|
       if tok == "("
         depth += 1
       elsif tok == ")"
