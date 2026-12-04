@@ -2360,7 +2360,7 @@ fn build_filter_preamble(
                     if filter.target.as_str() == VERIFY_AUTHENTICITY_TOKEN {
                         let is_forgery = |p: &PreambleStmt| {
                             matches!(p, PreambleStmt::Call { filter, .. }
-                                if filter.target.as_str().starts_with(VERIFY_AUTHENTICITY_TOKEN))
+                                if FORGERY_HANDLERS.contains(&filter.target.as_str()))
                         };
                         preamble.retain(|p| !is_forgery(p));
                         prepends.retain(|p| !is_forgery(p));
@@ -2445,6 +2445,13 @@ fn build_filter_preamble(
     }
     (preamble, wraps)
 }
+
+/// The forgery check's handlers, one per `protect_from_forgery with:` strategy.
+const FORGERY_HANDLERS: [&str; 3] = [
+    VERIFY_AUTHENTICITY_TOKEN,
+    "verify_authenticity_token_or_null_session",
+    "verify_authenticity_token_or_reset_session",
+];
 
 /// The filter ActionController::Base registers on itself under Rails'
 /// `default_protect_from_forgery` — see `build_filter_preamble`.

@@ -1257,8 +1257,9 @@ module ActionController
 
     # Rails' `:reset_session`: the action runs on, with the session emptied.
     def verify_authenticity_token_or_reset_session
-      reset_session unless verified_request?
-      nil
+      unless verified_request?
+        reset_session
+      end
     end
 
     def verified_request?
