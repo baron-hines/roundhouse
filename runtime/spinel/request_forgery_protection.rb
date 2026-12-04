@@ -46,7 +46,14 @@ module ActionController
       expected = session[:_csrf_token].to_s
       RequestForgeryProtection.any_token_valid?(
         [Params.str(params, "authenticity_token", ""), req.env.fetch("HTTP_X_CSRF_TOKEN", "").to_s],
-        expected, req.path.to_s, verb)
+        expected, req.path.to_s, routed_verb(verb))
+    end
+
+    # The verb a `_method` override routed (`PUT` for an edit form posted as POST): the one a form's own token was
+    # minted for, as Rails reads `request.request_method` after Rack::MethodOverride.
+    def routed_verb(verb)
+      routed = @request_method.to_s
+      routed.empty? ? verb : routed
     end
   end
 

@@ -2,6 +2,7 @@
 module ActionController
   class Base
     def verified_request?: () -> bool
+    def routed_verb: (String verb) -> String
   end
 
   module RequestForgeryProtection
