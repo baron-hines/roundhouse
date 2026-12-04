@@ -22,7 +22,7 @@ fn a_model_never_cloned_carries_nothing() {
         files.iter().find(|f| f.path.to_string_lossy().ends_with(stem)).map(|f| f.content.clone()).unwrap_or_default()
     };
     let account = source("models/account.rb");
-    assert!(account.contains("def __share_columns") && account.contains("def __unshared_token_set"), "{account}");
+    assert!(account.contains("def __share_columns") && account.contains("def __unshared_token_3d"), "{account}");
     let note = source("models/note.rb");
     assert!(!note.is_empty() && !note.contains("__share_columns") && !note.contains("def clone"), "{note}");
 }

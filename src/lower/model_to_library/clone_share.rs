@@ -30,7 +30,7 @@ pub(super) fn apply(
     let Some(table) = table else { return };
     let columns: Vec<(Symbol, Ty)> =
         table.columns.iter().map(|c| (super::schema::col_storage_name(c), super::ty_of_column_slot(c))).collect();
-    let column_ivars: crate::det::HashSet<&str> = columns.iter().map(|(n, _)| n.as_str()).collect();
+    let column_ivars: crate::det::HashSet<&str> = columns.iter().map(|(n, _)| n.as_str().trim_start_matches('@')).collect();
 
     let mut added: Vec<MethodDef> = Vec::new();
     for method in methods.iter_mut() {
@@ -74,13 +74,13 @@ pub(super) fn apply(
 
     // Positional names, not the columns': a column may be named like a keyword (`end`), which no local can be.
     let params = (0..columns.len()).map(|i| format!("v{i}")).collect::<Vec<_>>();
-    let assigns = params.iter().zip(&columns).map(|(p, (ivar, _))| format!("  {} = {p}\n", ivar.as_str())).collect::<String>();
+    let assigns = params.iter().zip(&columns).map(|(p, (ivar, _))| format!("  @{} = {p}\n", ivar.as_str().trim_start_matches('@'))).collect::<String>();
     let source = format!(
         "def clone\n  {PEERS} = [self] if {PEERS}.nil?\n  copy = super\n  {PEERS} << copy\n  copy\nend\n\
          def __share_columns\n  peers = {PEERS}\n  return nil if peers.nil?\n  \
          peers.each {{ |peer| peer.__adopt_columns({ivars}) unless peer.equal?(self) }}\n  nil\nend\n\
          def __adopt_columns({list})\n{assigns}  nil\nend\n",
-        ivars = columns.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", "),
+        ivars = columns.iter().map(|(n, _)| format!("@{}", n.as_str().trim_start_matches('@'))).collect::<Vec<_>>().join(", "),
         list = params.join(", "),
     );
     let synth = crate::runtime_src::parse_methods(&source)
@@ -106,7 +106,7 @@ fn yields(expr: &Expr) -> bool {
 fn writes_any(expr: &Expr, ivars: &crate::det::HashSet<&str>) -> bool {
     let hit = match &*expr.node {
         ExprNode::Assign { target: LValue::Ivar { name }, .. }
-        | ExprNode::OpAssign { target: LValue::Ivar { name }, .. } => ivars.contains(name.as_str()),
+        | ExprNode::OpAssign { target: LValue::Ivar { name }, .. } => ivars.contains(name.as_str().trim_start_matches('@')),
         _ => false,
     };
     let mut found = hit;
