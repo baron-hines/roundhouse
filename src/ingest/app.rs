@@ -9495,6 +9495,7 @@ fn filter_from_send(
                 only_present,
                 block: None,
                 prepend,
+                forgery_strategy: None,
             })
             .collect(),
     )

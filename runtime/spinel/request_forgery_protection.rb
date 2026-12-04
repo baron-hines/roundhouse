@@ -49,6 +49,22 @@ module ActionController
         expected, req.path.to_s, routed_verb(verb))
     end
 
+    # Rails' `:null_session` (`NullSession#handle_unverified_request`): the action runs against an empty session,
+    # flash and cookie jar, and none of them is written back.
+    def verify_authenticity_token_or_null_session
+      return nil if verified_request?
+      empty = ActionDispatch::Session.new
+      assign_http_session(empty)
+      @flash = ActionDispatch::Flash.new
+      self.cookies = ActionController::CookieJar.new.discard_writes
+      req = ActionController::Current.request
+      unless req.nil?
+        req.session = empty
+        req.session_options[:skip] = true
+      end
+      nil
+    end
+
     # The verb a `_method` override routed (`PUT` for an edit form posted as POST): the one a form's own token was
     # minted for, as Rails reads `request.request_method` after Rack::MethodOverride.
     def routed_verb(verb)

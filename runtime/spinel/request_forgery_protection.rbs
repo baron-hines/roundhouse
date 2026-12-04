@@ -3,6 +3,7 @@ module ActionController
   class Base
     def verified_request?: () -> bool
     def routed_verb: (String verb) -> String
+    def verify_authenticity_token_or_null_session: () -> nil
   end
 
   module RequestForgeryProtection

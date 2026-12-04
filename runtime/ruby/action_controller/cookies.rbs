@@ -24,6 +24,7 @@ module ActionController
     @flag_secure: Hash[String, String]
     @flag_expires: Hash[String, String]
     @deleted: Hash[String, String]
+    @discard: bool
 
     def self.parse_header: (String header) -> Hash[String, String]
     def self.unescape_component: (String s) -> String
@@ -52,6 +53,7 @@ module ActionController
     def record_expires: (String | Symbol key, ::Time at) -> String
     def deleted?: (String | Symbol key) -> bool
     def pending: () -> Hash[String, String]
+    def discard_writes: () -> ActionController::CookieJar
     def to_h: () -> Hash[String, String]
     def to_hash: () -> Hash[String, String]
     def each: () { (String, String) -> void } -> ActionController::CookieJar

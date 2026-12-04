@@ -1250,6 +1250,18 @@ module ActionController
       end
     end
 
+    # Not a null session here: the strict targets have no request to mark its session unwritten, so this stays 422.
+    def verify_authenticity_token_or_null_session
+      verify_authenticity_token
+    end
+
+    # Rails' `:reset_session`: the action runs on, with the session emptied.
+    def verify_authenticity_token_or_reset_session
+      unless verified_request?
+        reset_session
+      end
+    end
+
     def verified_request?
       return true unless ActionController.forgery_flag
       verb = @request_method.to_s

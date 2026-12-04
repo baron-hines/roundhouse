@@ -1962,6 +1962,10 @@ pub struct Filter {
     /// `build_filter_preamble` is where the hoist happens.
     #[serde(default)]
     pub prepend: bool,
+    /// `protect_from_forgery with:` — what Rails does with a request that fails the check (`:exception`,
+    /// `:null_session`, `:reset_session`); a bare `protect_from_forgery` is `:null_session`. `None` on every other filter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forgery_strategy: Option<Symbol>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -922,6 +922,7 @@ pub(super) fn parse_filter_call_on(
                 only_present,
                 block: None,
                 prepend,
+                forgery_strategy: None,
             })
             .collect(),
     ))
@@ -956,8 +957,9 @@ pub const VERIFY_AUTHENTICITY_TOKEN: &str = "verify_authenticity_token";
 ///
 /// Rails' handler for an unverified request depends on `with:`
 /// (`:exception` 422, `:null_session` empty session, `:reset_session`
-/// wipe). This runtime has one handler — 422 — so every known strategy
-/// registers the same before/skip filter. A `prepend:` or custom
+/// wipe; a bare `protect_from_forgery` is `:null_session`). The filter
+/// carries it as `forgery_strategy`, and `build_filter_preamble` picks the
+/// handler from the last one the chain declares. A `prepend:` or custom
 /// `store:` still returns `Ok(None)` (unrecognized-macro survey). An
 /// `only:`/`except:` `is_recognized_scope_value` declines returns `Err`
 /// instead — skipping CSRF verification on every action instead of just
@@ -980,6 +982,7 @@ fn parse_forgery_macro(
     let mut if_cond_expr: Option<Expr> = None;
     let mut unless_cond_expr: Option<Expr> = None;
     let mut known_with = true;
+    let mut strategy = Symbol::from("null_session");
 
     for arg in call.arguments().iter().flat_map(|a| a.arguments().iter()) {
         let Some(kh) = arg.as_keyword_hash_node() else { return Ok(None) };
@@ -989,10 +992,11 @@ fn parse_forgery_macro(
             let value = assoc.value();
             match key.as_str() {
                 "with" if protect => {
-                    known_with = matches!(
-                        symbol_value(&value).as_deref(),
-                        Some("exception" | "null_session" | "reset_session")
-                    );
+                    let with = symbol_value(&value);
+                    known_with = matches!(with.as_deref(), Some("exception" | "null_session" | "reset_session"));
+                    if let Some(with) = with {
+                        strategy = Symbol::from(with.as_str());
+                    }
                 }
                 "only" => {
                     if !is_recognized_scope_value(&value) {
@@ -1066,6 +1070,7 @@ fn parse_forgery_macro(
         only_present: false,
         block: None,
         prepend: false,
+        forgery_strategy: protect.then_some(strategy),
     }]))
 }
 
@@ -1869,6 +1874,7 @@ pub(super) fn around_block_filter(
         only_present: false,
         block: None,
         prepend: false,
+        forgery_strategy: None,
     };
     let action = Action {
         name_span: Span::synthetic(),
