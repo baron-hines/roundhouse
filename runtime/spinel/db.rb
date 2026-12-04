@@ -98,6 +98,9 @@ module SQL
   ffi_func :sqlite3_prepare_v2,        [:ptr, :str, :int, :ptr, :ptr],        :int
   ffi_func :sqlite3_step,              [:ptr],                                :int
   ffi_func :sqlite3_stmt_readonly,     [:ptr],                                :int
+  # A stmt's SQL text: `qc_note_write` reads it only for a read-only stmt with
+  # no columns (transaction control), to tell a ROLLBACK apart.
+  ffi_func :sqlite3_sql,               [:ptr],                                :str
   ffi_func :sqlite3_finalize,          [:ptr],                                :int
   # Prepared-statement reuse (roundhouse#12, Path A.1). `reset` rewinds a
   # stepped stmt so it can be re-stepped; `clear_bindings` drops any bound
@@ -959,8 +962,22 @@ class DbConn
   # A write that reaches a stmt without `Db.write` (and so `qc_clear`),
   # such as DML `SqliteAdapter.each_row` prepares: SQLite says whether
   # the stmt writes, whatever its text looks like.
+  #
+  # SQLite counts a ROLLBACK read-only, but it restores rows a partial
+  # replay would re-run against: it completes the replays first too, and
+  # runs even when a completion fails (`qc_clear_rollback`).
   def qc_note_write(ptr)
-    return nil if SQL.sqlite3_stmt_readonly(ptr) != 0
+    if SQL.sqlite3_stmt_readonly(ptr) != 0
+      return nil if SQL.sqlite3_column_count(ptr) > 0
+      return nil if !SQL.sqlite3_sql(ptr).strip.upcase.start_with?("ROLLBACK")
+      begin
+        qc_complete_partial_replays
+      rescue StandardError
+        qc_mark_partial_stale
+      end
+      qc_mark_open_stale
+      return nil
+    end
     qc_complete_partial_replays
     qc_mark_open_stale
   end

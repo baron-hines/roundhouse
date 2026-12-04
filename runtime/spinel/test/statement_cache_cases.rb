@@ -609,6 +609,37 @@ class StatementCacheTest
     prepared_write_completes_replay("WITH select1 AS (SELECT 2 AS id) DELETE FROM qc_prepared_rows WHERE id IN (SELECT id FROM select1) RETURNING id")
   end
 
+  # A ROLLBACK run through a prepared statement completes the partial
+  # replays first, as one through `Db.exec` does: the replay answers the
+  # rows it read inside the transaction, not a re-run against the
+  # restored table skipped by count.
+  def test_prepared_rollback_completes_replay
+    Db.exec("CREATE TABLE qc_prepared_rollback_rows (id INTEGER PRIMARY KEY)")
+    Db.exec("INSERT INTO qc_prepared_rollback_rows VALUES (1), (2)")
+    Db.with_connection do
+      Db.query_cache_begin
+      sql = "SELECT id FROM qc_prepared_rollback_rows ORDER BY id"
+      start = Db.prepare("BEGIN")
+      Db.step?(start)
+      Db.finalize(start)
+      Db.exec("INSERT INTO qc_prepared_rollback_rows VALUES (0)")
+      seed = Db.prepare(sql)
+      expect_row("prepared rollback seed", seed, 0)
+      Db.finalize(seed)
+      replay = Db.prepare(sql)
+      expect_row("prepared rollback replay prefix", replay, 0)
+      undo = Db.prepare("ROLLBACK")
+      Db.step?(undo)
+      Db.finalize(undo)
+      expect_row("replay after a prepared rollback", replay, 1)
+      expect_row("replay after a prepared rollback", replay, 2)
+      raise "replay after a prepared rollback: extra row" if Db.step?(replay)
+      Db.finalize(replay)
+      Db.query_cache_end
+    end
+    Db.exec("DROP TABLE qc_prepared_rollback_rows")
+  end
+
   def run
     test_uncached_bind_and_step_errors
     test_finalize_after_bind_error
@@ -629,6 +660,7 @@ class StatementCacheTest
     test_rollback_runs_when_completion_fails
     test_completion_is_bounded
     test_prepared_write_completes_replay
+    test_prepared_rollback_completes_replay
     nil
   end
 end

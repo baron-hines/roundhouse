@@ -1337,7 +1337,7 @@ module Db
   # these bindings do not expose it, so the leading verb decides (past any
   # leading comments), and for a CTE the verb after its definitions.
   QC_LEADING_TRIVIA = %r{\A(?:\s+|/\*.*?\*/|--[^\n]*(?:\n|\z))*}m
-  QC_WRITE_VERB = /\A(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER)\b/i
+  QC_WRITE_VERB = /\A(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER|ROLLBACK)\b/i
   # Quoted literals, quoted identifiers and comments, whose words are not verbs.
   QC_NOT_SQL_WORDS = %r{'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\]|/\*.*?\*/|--[^\n]*}m
 
@@ -1361,13 +1361,14 @@ module Db
     false
   end
 
-  # A prepared write first completes this fiber's partial replays and marks
-  # the ones reading on from an open statement stale, as `Db.write` does.
+  # A prepared write (a ROLLBACK too) first completes this fiber's partial
+  # replays and marks the ones reading on from an open statement stale, as
+  # `Db.write` does.
   def self.note_prepared_write(sql)
     partials = own_partials(false)
     return nil if partials.nil? || partials.empty? || !write_sql?(sql)
-    complete_partial_replays
-    mark_live_replays_stale
+    # A ROLLBACK runs even when a completion fails, as through `Db.write`.
+    complete_before_write(sql.to_s.sub(QC_LEADING_TRIVIA, ""))
   end
 
 
