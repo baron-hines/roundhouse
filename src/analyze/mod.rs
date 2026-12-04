@@ -9386,6 +9386,7 @@ fn build_sourced_filter_chain(
                                 only_present: false,
                                 block: Some(expr.clone()),
                                 prepend: false,
+                                forgery_strategy: None,
                             },
                             source,
                         ));
@@ -9437,6 +9438,7 @@ fn build_sourced_filter_chain(
                                 only_present: target_info.only_present,
                                 block: Some(expr.clone()),
                                 prepend: target_info.prepend,
+                                forgery_strategy: None,
                             },
                             source,
                         ));

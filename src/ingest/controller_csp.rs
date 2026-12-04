@@ -204,5 +204,6 @@ fn filter(method: &str, only: &[Symbol], except: &[Symbol]) -> Filter {
         only_present: !only.is_empty(),
         block: None,
         prepend: false,
+        forgery_strategy: None,
     }
 }

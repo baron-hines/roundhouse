@@ -72,6 +72,7 @@ module ActionController
       @flag_secure = {}
       @flag_expires = {}
       @deleted = {}
+      @discard = false
       # Copy via `.each` (pair iteration), not `.keys`: the inbound hash is
       # the request's `Tep.str_hash` (a `Hash.new("")`), whose `.keys`
       # intrinsic yields a null array through the loosely-typed `req.cookies`
@@ -249,7 +250,14 @@ module ActionController
     # any zero-arg `x.to_set` to `Set.new(x.to_a)` whenever a Set class is in
     # the program, overriding the user-defined method — matz/spinel#3378.)
     def pending
+      @out.clear if @discard
       @out
+    end
+
+    # Rails' `NullCookieJar`: what this request writes is never sent.
+    def discard_writes
+      @discard = true
+      self
     end
 
     # The whole jar as a Hash — inbound overlaid by this request's pending

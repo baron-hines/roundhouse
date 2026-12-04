@@ -2241,6 +2241,17 @@ fn build_filter_preamble(
         }
         Some(f)
     };
+    // Rails' `forgery_protection_strategy` is a class attribute: the last `protect_from_forgery` up the chain sets
+    // it for the one callback, wherever that callback sits; the implicit default is `:exception`.
+    let forgery_strategy = chain
+        .iter()
+        .copied()
+        .chain(std::iter::once(controller))
+        .flat_map(|c| c.filters())
+        .filter_map(|f| f.forgery_strategy.as_ref())
+        .last()
+        .map(|s| s.as_str().to_string())
+        .unwrap_or_default();
     let push_call = |f: &Filter, preamble: &mut Vec<PreambleStmt>| {
         let Some(f) = narrow(f) else { return };
         let f = &f;
@@ -2250,7 +2261,17 @@ fn build_filter_preamble(
             // answers 422 on a forged request — so the chain halts
             // after it.
             if f.target.as_str() == VERIFY_AUTHENTICITY_TOKEN {
-                preamble.push(PreambleStmt::Call { filter: f.clone(), halt_check: true });
+                // The other two strategies answer nothing, so the chain runs on into the action.
+                let handler = match forgery_strategy.as_str() {
+                    "null_session" => Some("verify_authenticity_token_or_null_session"),
+                    "reset_session" => Some("verify_authenticity_token_or_reset_session"),
+                    _ => None,
+                };
+                let filter = match handler {
+                    Some(name) => Filter { target: Symbol::from(name), ..f.clone() },
+                    None => f.clone(),
+                };
+                preamble.push(PreambleStmt::Call { filter, halt_check: handler.is_none() });
             }
             return;
         };
@@ -2287,9 +2308,7 @@ fn build_filter_preamble(
     // `verify_authenticity_token` lives on the shared Base. An
     // ActionController::API parent is still skipped. Emitted tests keep
     // `allow_forgery_protection = false`, as Rails' test.rb does.
-    // Residual: `:null_session` / `:reset_session` still run this same
-    // 422 handler — those strategies are not modeled as empty-session
-    // pass-throughs.
+    // `:null_session` / `:reset_session` swap the handler in `push_call`.
     const IMPLICIT_DEFAULT: bool = true;
     let root_parent = chain.first().copied().unwrap_or(controller).parent.as_ref();
     let redeclared = chain.iter().copied().chain(std::iter::once(controller)).any(|c| {
@@ -2439,6 +2458,7 @@ fn default_forgery_protection() -> Filter {
         only_present: false,
         block: None,
         prepend: false,
+        forgery_strategy: None,
     }
 }
 
@@ -3052,6 +3072,9 @@ fn insert_baseline_controller_methods(info: &mut crate::analyze::ClassInfo) {
     info.instance_methods
         .entry(Symbol::from("verify_authenticity_token"))
         .or_insert_with(|| fn_sig(vec![], Ty::Nil));
+    for handler in ["verify_authenticity_token_or_null_session", "verify_authenticity_token_or_reset_session"] {
+        info.instance_methods.entry(Symbol::from(handler)).or_insert_with(|| fn_sig(vec![], Ty::Nil));
+    }
     info.instance_methods
         .entry(Symbol::from("verified_request?"))
         .or_insert_with(|| fn_sig(vec![], Ty::Bool));

@@ -8048,6 +8048,7 @@ fn content_security_policy_filter(
         only_present: false,
         block: Some(expr),
         prepend: false,
+        forgery_strategy: None,
     })
 }
 
@@ -8143,6 +8144,7 @@ fn block_form_concern_filter(stmt: &ruby_prism::Node<'_>, file: &str) -> Option<
         only_present: false,
         block: Some(expr),
         prepend: false,
+        forgery_strategy: None,
     })
 }
 
