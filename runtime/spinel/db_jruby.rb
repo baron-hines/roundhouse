@@ -90,7 +90,7 @@ module Db
   # need. A replay handle has no PreparedStatement until it is promoted
   # (see `step?`).
   class Stmt
-    attr_accessor :pstmt, :rs, :executed, :cached, :sql, :capture, :replay, :row, :pos, :open
+    attr_accessor :pstmt, :rs, :executed, :cached, :sql, :capture, :replay, :row, :pos, :open, :done
 
     def initialize(pstmt, cached)
       @pstmt = pstmt
@@ -103,6 +103,7 @@ module Db
       @row = nil
       @pos = 0
       @open = nil
+      @done = false
     end
   end
 
@@ -497,6 +498,8 @@ module Db
     record_query(sql)
     # Any exec is (per the Db contract) DDL or a write — Rails
     # invalidates the whole query cache on write; so do we.
+    complete_partial_replays
+    Fiber[:rh_qc_gen] = qc_generation + 1
     qcache = Fiber[:rh_qcache]
     qcache.clear unless qcache.nil?
     word = sql.strip.split(" ", 2).first.to_s.upcase
@@ -527,6 +530,8 @@ module Db
       raise "Db.exec_returning: RETURNING needs SQLite 3.35 or newer; this driver bundles " + v.to_s
     end
     record_query(sql)
+    complete_partial_replays
+    Fiber[:rh_qc_gen] = qc_generation + 1
     qcache = Fiber[:rh_qcache]
     qcache.clear unless qcache.nil?
     rows = []
@@ -644,10 +649,7 @@ module Db
       # A replay is not a round trip, and `capture_sql` does not count
       # it — Rails' SQLCounter skips CACHE events, and so do the other
       # two shims.
-      st = Stmt.new(nil, false)
-      st.sql = sql
-      st.replay = hit
-      return st
+      return replay_handle(hit, sql)
     end
     record_query(sql)
     conn   = current_dbh
@@ -669,7 +671,7 @@ module Db
     st.open = conn.open_statements
     st.open[pstmt] = st
     st.sql = sql
-    st.capture = { rows: [], names: nil, eof: false } if !qcache.nil? && !parameterized
+    st.capture = { rows: [], names: nil, eof: false, gen: qc_generation } if !qcache.nil? && !parameterized
     st
   end
 
@@ -686,10 +688,7 @@ module Db
     qcache = Fiber[:rh_qcache]
     cacheable = !qcache.nil? && !key.include?("?")
     if cacheable && (hit = qcache[key])
-      st = Stmt.new(nil, false)
-      st.sql = key
-      st.replay = hit
-      return st
+      return replay_handle(hit, key)
     end
     st = prepare_plain(sql)
     i = 2
@@ -701,7 +700,7 @@ module Db
       end
       i += 2
     end
-    st.capture = { rows: [], names: nil, eof: false, key: key } if cacheable
+    st.capture = { rows: [], names: nil, eof: false, key: key, gen: qc_generation } if cacheable
     st
   end
 
@@ -711,10 +710,7 @@ module Db
     qcache = Fiber[:rh_qcache]
     parameterized = sql.include?("?")
     if !qcache.nil? && !parameterized && (hit = qcache[sql])
-      st = Stmt.new(nil, false)
-      st.sql = sql
-      st.replay = hit
-      return st
+      return replay_handle(hit, sql)
     end
     record_query(sql)
     conn = current_dbh
@@ -723,7 +719,7 @@ module Db
     st.open = conn.open_statements
     st.open[pstmt] = st
     st.sql = sql
-    st.capture = { rows: [], names: nil, eof: false } if !qcache.nil? && !parameterized
+    st.capture = { rows: [], names: nil, eof: false, gen: qc_generation } if !qcache.nil? && !parameterized
     st
   end
 
@@ -807,11 +803,76 @@ module Db
   # thread-local under Puma's thread-per-request, so each worker thread
   # has its own cache. Same design as db_cruby.rb and db.rb.
   def self.query_cache_begin
+    # Replays from an earlier cache (an abandoned request's) are not
+    # completed: nothing steps them on.
+    Fiber[:rh_qc_partials] = nil
     Fiber[:rh_qcache] = {}
   end
 
   def self.query_cache_end
+    complete_partial_replays
     Fiber[:rh_qcache] = nil
+  end
+
+  # Writes this fiber has made, for `finalize` to tell a capture a write
+  # crossed.
+  def self.qc_generation
+    Fiber[:rh_qc_gen] || 0
+  end
+
+  # A replay handle over a cached result. One whose result is partial (the
+  # first consumer stopped early) would re-run its SQL once its consumer
+  # passes the captured rows; it is kept so `complete_partial_replays` can
+  # read the rest first.
+  def self.replay_handle(hit, sql)
+    st = Stmt.new(nil, false)
+    st.sql = sql
+    st.replay = hit
+    (Fiber[:rh_qc_partials] ||= []) << st if !hit[:eof]
+    st
+  end
+
+  # As in db_cruby.rb: before a write, and before a block the cache is off
+  # for, each partial replay reads the rest of its rows, so it never
+  # re-runs its SQL after the write and skips rows by count (#2475).
+  def self.complete_partial_replays
+    partials = Fiber[:rh_qc_partials]
+    return nil if partials.nil?
+    Fiber[:rh_qc_partials] = nil
+    partials.each do |st|
+      hit = st.replay
+      next if hit.nil? || hit[:eof] || st.done
+      pstmt = current_dbh.raw.prepare_statement(st.sql)
+      rows = hit[:rows].dup
+      begin
+        rs = pstmt.execute_query
+        n = rs.get_meta_data.get_column_count
+        ok = rs.next
+        skipped = 0
+        while ok && skipped < hit[:rows].length
+          skipped += 1
+          ok = rs.next
+        end
+        while ok
+          row = Array.new(n)
+          i = 0
+          while i < n
+            row[i] = rs.get_object(i + 1)
+            i += 1
+          end
+          rows << row
+          ok = rs.next
+        end
+      ensure
+        pstmt.close
+      end
+      done = { rows: rows, names: hit[:names], eof: true }
+      done[:key] = hit[:key] if hit.key?(:key)
+      st.replay = done
+    end
+    nil
+  rescue Java::JavaSql::SQLException => e
+    Db.raise_statement_error(e.message, e.message.include?("SQLITE_BUSY"))
   end
 
   # Is the replay cache on for this fiber? (`ActiveRecord::Base.uncached`)
@@ -908,14 +969,20 @@ module Db
   # close the ResultSet (if a query ran); a cached PreparedStatement
   # stays open with no bound values for reuse, a transient one is closed.
   def self.finalize(stmt)
-    return nil if stmt.pstmt.nil?
+    if stmt.pstmt.nil?
+      # A replay handle: nothing to close, and nothing left to complete.
+      stmt.done = true
+      return nil
+    end
     if (c = stmt.capture)
       # A capture that never stepped has no column names yet; the next
       # consumer would find an empty, eof-less prefix and promote, which
       # is correct but pointless — leave it out.
       qcache = Fiber[:rh_qcache]
       key = c[:key] || stmt.sql
-      if !c[:names].nil? && !qcache.nil? && !qcache.key?(key)
+      # A capture a write crossed holds rows from both sides of it; Rails'
+      # cache never sees those, so it is not published.
+      if !c[:names].nil? && !qcache.nil? && !qcache.key?(key) && c[:gen] == qc_generation
         qcache[key] = c
       end
     end

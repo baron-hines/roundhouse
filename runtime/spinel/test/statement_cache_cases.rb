@@ -287,6 +287,68 @@ class StatementCacheTest
     end
   end
 
+  # A replay still inside a partial capture when a write runs keeps the
+  # rows its read had: Rails' read holds them, and the write only empties
+  # the cache for the next read (#2475). With the cache on, and with the
+  # write in a block the cache is off for (`ActiveRecord::Base.uncached`).
+  def write_crosses_partial_replay(label, cache_off)
+    Db.exec("CREATE TABLE qc_write_rows (id INTEGER)")
+    Db.exec("INSERT INTO qc_write_rows VALUES (1), (2), (3)")
+    Db.with_connection do
+      Db.query_cache_begin
+      sql = "SELECT id FROM qc_write_rows ORDER BY id"
+      seed = Db.prepare(sql)
+      expect_row(label + " seed", seed, 1)
+      Db.finalize(seed)
+      replay = Db.prepare(sql)
+      expect_row(label + " replay prefix", replay, 1)
+      Db.query_cache_end if cache_off
+      Db.exec("DELETE FROM qc_write_rows WHERE id = 2")
+      Db.query_cache_begin if cache_off
+      expect_row(label + " replay keeps the deleted row", replay, 2)
+      expect_row(label + " replay last", replay, 3)
+      raise label + " replay has extra rows" if Db.step?(replay)
+      Db.finalize(replay)
+      fresh = Db.prepare(sql)
+      expect_row(label + " fresh first", fresh, 1)
+      expect_row(label + " fresh after the delete", fresh, 3)
+      raise label + " fresh read has extra rows" if Db.step?(fresh)
+      Db.finalize(fresh)
+      Db.query_cache_end
+    end
+    Db.exec("DROP TABLE qc_write_rows")
+  end
+
+  def test_write_keeps_partial_replay_rows
+    write_crosses_partial_replay("cache-on write", false)
+  end
+
+  def test_uncached_write_keeps_partial_replay_rows
+    write_crosses_partial_replay("cache-off write", true)
+  end
+
+  # A read a write crossed is not cached: its rows come from both sides of
+  # the write, and Rails' cache, emptied by the write, never holds them.
+  def test_capture_crossed_by_write_is_not_cached
+    Db.exec("CREATE TABLE qc_crossed_rows (id INTEGER)")
+    Db.exec("INSERT INTO qc_crossed_rows VALUES (1), (2), (3)")
+    Db.with_connection do
+      Db.query_cache_begin
+      sql = "SELECT id FROM qc_crossed_rows ORDER BY id"
+      seed = Db.prepare(sql)
+      expect_row("crossed seed", seed, 1)
+      Db.exec("DELETE FROM qc_crossed_rows WHERE id = 1")
+      Db.finalize(seed)
+      after = Db.prepare(sql)
+      expect_row("crossed read first", after, 2)
+      expect_row("crossed read last", after, 3)
+      raise "crossed read has extra rows" if Db.step?(after)
+      Db.finalize(after)
+      Db.query_cache_end
+    end
+    Db.exec("DROP TABLE qc_crossed_rows")
+  end
+
   def run
     test_uncached_bind_and_step_errors
     test_finalize_after_bind_error
@@ -300,6 +362,9 @@ class StatementCacheTest
     test_lease_cleans_abandoned_cursors
     test_overlapping_replay_promotions
     test_lease_cleans_abandoned_replay
+    test_write_keeps_partial_replay_rows
+    test_uncached_write_keeps_partial_replay_rows
+    test_capture_crossed_by_write_is_not_cached
     nil
   end
 end

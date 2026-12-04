@@ -796,6 +796,8 @@ module Db
     note_data_write(sql)
     # Any exec is (per the Db contract) DDL or a write — Rails
     # invalidates the whole query cache on write; so do we.
+    complete_partial_replays
+    Fiber[:rh_qc_gen] = qc_generation + 1
     qcache = Fiber[:rh_qcache]
     qcache.clear unless qcache.nil?
     conn = sql == "BEGIN" && !in_lease? ? reserve_txn_connection : current_dbh
@@ -1324,11 +1326,66 @@ module Db
   QC_CAPTURE_ROWS = 16
 
   def self.query_cache_begin
+    # Replays from an earlier cache (an abandoned request's) are not
+    # completed: nothing steps them on.
+    Fiber[:rh_qc_partials] = nil
     Fiber[:rh_qcache] = {}
   end
 
   def self.query_cache_end
+    complete_partial_replays
     Fiber[:rh_qcache] = nil
+  end
+
+  # Writes this fiber has made, for `finalize` to tell a capture a write
+  # crossed.
+  def self.qc_generation
+    Fiber[:rh_qc_gen] || 0
+  end
+
+  # A replay handle over a cached result. One whose result is partial (the
+  # first consumer stopped early) would re-run its SQL once its consumer
+  # passes the captured rows; it is kept so `complete_partial_replays` can
+  # read the rest first.
+  def self.replay_handle(hit, sql)
+    handle = { stmt: nil, row: nil, cached: false, replay: hit, pos: 0, sql: sql }
+    (Fiber[:rh_qc_partials] ||= []) << handle if !hit[:eof]
+    handle
+  end
+
+  # A partial replay that re-ran its SQL after a write, or after a block
+  # the cache is off for, would skip rows by count and drop or repeat
+  # rows. Rails' read already holds its rows, so before either each such
+  # replay reads the rest of its rows now; the captured ones stay as
+  # captured (#2475).
+  def self.complete_partial_replays
+    partials = Fiber[:rh_qc_partials]
+    return nil if partials.nil?
+    Fiber[:rh_qc_partials] = nil
+    partials.each do |handle|
+      hit = handle[:replay]
+      next if hit.nil? || hit[:eof] || handle[:done] || handle[:closed]
+      conn = current_dbh
+      begin_snapshot(conn)
+      stmt = conn.prepare(handle[:sql])
+      rows = hit[:rows].dup
+      begin
+        row = stmt.step
+        skipped = 0
+        while !row.nil? && skipped < hit[:rows].length
+          skipped += 1
+          row = stmt.step
+        end
+        while !row.nil?
+          rows << row
+          row = stmt.step
+        end
+      ensure
+        stmt.close
+      end
+      handle[:replay] = { rows: rows, names: hit[:names], eof: true, sql: hit[:sql] }
+    end
+    nil
   end
 
   # Is the replay cache on for this fiber? (`ActiveRecord::Base.uncached`)
@@ -1388,7 +1445,7 @@ module Db
       # A replay is not a round trip, and `capture_sql` does not count
       # it — the same rule as Rails' SQLCounter, which skips CACHE
       # events, and as the spinel lane's `Db.prepare`.
-      return { stmt: nil, row: nil, cached: false, replay: hit, pos: 0, sql: sql }
+      return replay_handle(hit, sql)
     end
     record_query(sql)
     conn  = current_dbh
@@ -1450,7 +1507,7 @@ module Db
     end
     handle = { stmt: stmt, row: nil, cached: cached, capture: nil, open: open }
     open[stmt] = handle
-    handle[:capture] = { rows: [], names: stmt.columns, eof: false, sql: sql } if !qcache.nil? && !parameterized
+    handle[:capture] = { rows: [], names: stmt.columns, eof: false, sql: sql, gen: qc_generation } if !qcache.nil? && !parameterized
     handle
   end
 
@@ -1470,7 +1527,7 @@ module Db
     qcache = Fiber[:rh_qcache]
     cacheable = !qcache.nil? && !key.include?("?")
     if cacheable && (hit = qcache[key])
-      return { stmt: nil, row: nil, cached: false, replay: hit, pos: 0, sql: key }
+      return replay_handle(hit, key)
     end
     handle = prepare_plain(sql)
     i = 2
@@ -1482,7 +1539,7 @@ module Db
       end
       i += 2
     end
-    handle[:capture] = { rows: [], names: handle[:stmt].columns, eof: false, sql: key } if cacheable
+    handle[:capture] = { rows: [], names: handle[:stmt].columns, eof: false, sql: key, gen: qc_generation } if cacheable
     handle
   end
 
@@ -1493,7 +1550,7 @@ module Db
     qcache = Fiber[:rh_qcache]
     parameterized = sql.include?("?")
     if !qcache.nil? && !parameterized && (hit = qcache[sql])
-      return { stmt: nil, row: nil, cached: false, replay: hit, pos: 0, sql: sql }
+      return replay_handle(hit, sql)
     end
     record_query(sql)
     conn = current_dbh
@@ -1507,7 +1564,7 @@ module Db
   def self.statement_handle(open, stmt, sql, cached, capture_rows)
     handle = { stmt: stmt, row: nil, cached: cached, capture: nil, open: open }
     open[stmt] = handle
-    handle[:capture] = { rows: [], names: stmt.columns, eof: false, sql: sql } if capture_rows
+    handle[:capture] = { rows: [], names: stmt.columns, eof: false, sql: sql, gen: qc_generation } if capture_rows
     handle
   end
 
@@ -1638,10 +1695,20 @@ module Db
   # identical SELECT replays the consumed prefix and promotes past it
   # only if it wants more.
   def self.finalize(entry)
-    return if entry.nil? || entry[:stmt].nil?
+    return if entry.nil?
+    if entry[:stmt].nil?
+      # A replay handle: nothing to close, and nothing left to complete.
+      entry[:done] = true
+      return
+    end
     if (c = entry[:capture])
       qcache = Fiber[:rh_qcache]
-      qcache[c[:sql]] = c if !qcache.nil? && !qcache.key?(c[:sql])
+      # A capture a write crossed holds rows from both sides of it;
+      # Rails' cache never sees those (the write empties it after the
+      # read), so it is not published.
+      if !qcache.nil? && !qcache.key?(c[:sql]) && c[:gen] == qc_generation
+        qcache[c[:sql]] = c
+      end
     end
     release_statement(entry)
   end

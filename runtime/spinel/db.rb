@@ -852,9 +852,10 @@ class DbConn
   QC_COMPLETE_ROWS = 256
 
   # A replay that has not yet passed its partial capture would re-run its
-  # SQL when it does, after whatever the cache-off block writes, and skip
-  # rows by count. Rails' read already holds its rows, so each such
-  # replay runs its SQL now, before that block: it keeps up to
+  # SQL when it does, after whatever a write or a cache-off block changes,
+  # and skip rows by count. Rails' read already holds its rows, so each
+  # such replay runs its SQL now, before that write or block (`qc_clear`,
+  # `qc_note_write`, `qc_end`): it keeps up to
   # QC_COMPLETE_ROWS rows, and past them the stmt stays open where it
   # is, to be stepped on as any live read is.
   def qc_complete_partial_replays
@@ -899,8 +900,12 @@ class DbConn
 
   # A write: Rails empties the whole cache. In-flight captures are
   # abandoned too, so a SELECT that began before the write cannot
-  # install pre-write rows after it.
+  # install pre-write rows after it. A replay that has not passed its
+  # partial capture reads the rest of its rows first: Rails' read holds
+  # them already, and a re-run after the write would skip rows by count
+  # (#2475).
   def qc_clear
+    qc_complete_partial_replays if !@qc_cursors.empty?
     @qc_by_sql = {}
     @qc_recording = {}
     # A replay going on from a stmt `qc_end` left open cannot keep its
@@ -930,11 +935,12 @@ class DbConn
   # the stmt writes, whatever its text looks like.
   def qc_note_write(ptr)
     return nil if SQL.sqlite3_stmt_readonly(ptr) != 0
+    qc_complete_partial_replays
     qc_mark_open_stale
   end
 
   def qc_refuse_stale(c)
-    raise "a cached read stepping a live statement crossed a write made while the query cache was off; its remaining rows are no longer defined (see roundhouse #2441)" if c.stale
+    raise "a cached read stepping a live statement crossed a write; its remaining rows are no longer defined (see roundhouse #2441)" if c.stale
     nil
   end
 
