@@ -26,6 +26,8 @@ module ActionController
   def self.set_forgery_switched_off: (bool value) -> void
   def self.masked_authenticity_token: () -> String
   def self.csrf_token_valid?: (String given, String expected) -> bool
+  def self.masked_authenticity_token_for: (String action, String method) -> String
+  def self.csrf_per_form_valid?: (String given, String expected, String path, String method) -> bool
 
   class HeaderStore
     @keys: Array[String]

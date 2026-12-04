@@ -66,6 +66,15 @@ module ActionController
     given.length > 0 && given == expected
   end
 
+  # A form's own token (Rails' per-form CSRF tokens): the strict targets mint none, so the form carries the page's token.
+  def self.masked_authenticity_token_for(action, method)
+    masked_authenticity_token
+  end
+
+  def self.csrf_per_form_valid?(given, expected, path, method)
+    false
+  end
+
   # WHATWG URL-parser preprocessing: drop tab/CR/LF/NUL anywhere, then
   # strip leading and trailing C0 controls and spaces. A tab in the
   # middle (`/\t/evil`) becomes `//evil` so host classification sees it.
@@ -1250,7 +1259,9 @@ module ActionController
       # `&str`; an Untyped local would pass an owned String).
       token = params.fetch("authenticity_token", "")
       return true if ActionController.csrf_token_valid?(token.to_s, csrf_session_secret)
-      ActionController.csrf_token_valid?(csrf_header_token, csrf_session_secret)
+      return true if ActionController.csrf_token_valid?(csrf_header_token, csrf_session_secret)
+      # Rails' `valid_per_form_csrf_token?`: a form's own token passes only for the path and method it was minted for.
+      ActionController.csrf_per_form_valid?(token.to_s, csrf_session_secret, @request_path.to_s, verb)
     end
 
     # Nil-then-`to_s` — not `session[:k].to_s` alone. Strict-target

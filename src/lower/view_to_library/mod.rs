@@ -1789,6 +1789,10 @@ pub(crate) fn insert_framework_stubs(
         fn_sig(vec![], Ty::Str),
     );
     vh.class_methods.insert(
+        Symbol::from("csrf_token_hidden_input_for"),
+        fn_sig(vec![(Symbol::from("action"), Ty::Str), (Symbol::from("method"), Ty::Str)], Ty::Str),
+    );
+    vh.class_methods.insert(
         Symbol::from("method_override_input"),
         fn_sig(vec![(Symbol::from("method"), Ty::Sym)], Ty::Str),
     );

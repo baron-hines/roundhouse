@@ -1967,11 +1967,10 @@ fn lowered_show_view_form_with_nested_array_model_dispatches_form_builder() {
         src.contains("form_method = :post"),
         "expected form_method = :post for nested-resource child; got:\n{src}",
     );
-    // Nested action lands in the open form tag's action attribute.
+    // Nested action is bound once and lands in the open form tag's action attribute (and the form's own token).
     assert!(
-        src.contains(
-            "ActionView::ViewHelpers.html_escape(RouteHelpers.article_comments_path(article.id))"
-        ),
+        src.contains("form_action = RouteHelpers.article_comments_path(article.id)")
+            && src.contains("ActionView::ViewHelpers.html_escape(form_action)"),
         "expected nested collection path in form action; got:\n{src}",
     );
     // Inline form.X expansions read attributes through form_record.

@@ -109,6 +109,72 @@ module ActionController
     def self.hmac_global(raw)
       MessageDigest.hmac_sha256(raw, GLOBAL_SCOPE)
     end
+
+    # Rails' `per_form_csrf_token`: the secret's HMAC of `"#{action_path}##{method}"`, masked as the page's token is.
+    def self.masked_for(action, method)
+      raw_b64 = ensure_session_token
+      return "" if raw_b64.empty?
+      raw = secret_bytes(raw_b64)
+      return "" if raw.length != 32
+      pad = MessageDigest.secure_random_bytes(32)
+      return "" if pad.length != 32
+      Base64.urlsafe_encode64_nopad(pad + xor(pad, hmac_form(raw, action_path(action), method)))
+    end
+
+    # Rails' `valid_per_form_csrf_token?`: the request's path, its trailing "/" dropped, and its method.
+    def self.valid_for?(given, expected_b64, path, method)
+      return false if expected_b64.empty?
+      return false if given.empty?
+      expected = decode(expected_b64)
+      return false if expected.length != 32
+      actual = unmask(given)
+      return false if actual.length != 32
+      MessageDigest.secure_compare(actual, hmac_form(expected, chomp_slash(path), method))
+    end
+
+    def self.hmac_form(raw, path, method)
+      MessageDigest.hmac_sha256(raw, path + "#" + method.downcase)
+    end
+
+    # Rails' `normalize_action_path`: the URL's path alone (its query and fragment off first, so a URL in the query is no
+    # authority), its trailing "/" dropped; a relative one appended to the request's path, as
+    # `normalize_relative_action_path` appends it.
+    def self.action_path(action)
+      path = action
+      cut = path.index("?")
+      path = path[0, cut].to_s unless cut.nil?
+      cut = path.index("#")
+      path = path[0, cut].to_s unless cut.nil?
+      authority = path.start_with?("//") ? 0 : scheme_end(path)
+      if authority >= 0
+        rest = path[authority + 2, path.length - authority - 2].to_s
+        slash = rest.index("/")
+        path = slash.nil? ? "" : rest[slash, rest.length - slash].to_s
+      elsif !path.empty? && !path.start_with?("/")
+        req = Current.request
+        base = req.nil? ? "" : req.path.to_s
+        path = (base + "/" + path).gsub("/./", "/")
+      end
+      chomp_slash(path)
+    end
+
+    # Where a leading `scheme:` ends, before its "//": a letter, then letters, digits, "+", "-" or "."; -1 for none.
+    def self.scheme_end(path)
+      colon = path.index("://")
+      return -1 if colon.nil? || colon == 0
+      i = 0
+      while i < colon
+        c = path[i, 1].to_s
+        letter = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z")
+        return -1 unless letter || (i > 0 && ((c >= "0" && c <= "9") || c == "+" || c == "-" || c == "."))
+        i += 1
+      end
+      colon + 1
+    end
+
+    def self.chomp_slash(path)
+      path.end_with?("/") ? path[0, path.length - 1].to_s : path
+    end
   end
 
   def self.masked_authenticity_token
@@ -117,6 +183,16 @@ module ActionController
 
   def self.csrf_token_valid?(given, expected)
     AuthenticityToken.valid?(given, expected)
+  end
+
+  def self.masked_authenticity_token_for(action, method)
+    AuthenticityToken.masked_for(action, method)
+  end
+
+  # The request's path where the controller was given none: the ruby family's servers set it on the request alone.
+  def self.csrf_per_form_valid?(given, expected, path, method)
+    req = Current.request
+    AuthenticityToken.valid_for?(given, expected, path.empty? && !req.nil? ? req.path.to_s : path, method)
   end
 
   # Real masked tokens are available — turn the shared flag on. Extras
