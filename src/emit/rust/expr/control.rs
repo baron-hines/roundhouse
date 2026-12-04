@@ -62,7 +62,11 @@ fn emit_cond(cond: &Expr) -> String {
 // answer, `reset_session`'s session) does not type; its `;` discards it. Not after a `;` or a block's `}`, where the
 // extra one is rustc's `redundant_semicolons` warning.
 fn discard_value(branch: &Expr, text: String) -> String {
-    let valued = branch.ty.as_ref().is_some_and(|t| !matches!(t, crate::ty::Ty::Nil | crate::ty::Ty::Var { .. }));
+    // (nor a branch that leaves, a raise's `panic!` or a return, whose `!` any type takes)
+    let diverges = matches!(&*branch.node, ExprNode::Raise { .. } | ExprNode::Return { .. })
+        || text.trim_start().starts_with("panic!(");
+    let valued = !diverges
+        && branch.ty.as_ref().is_some_and(|t| !matches!(t, crate::ty::Ty::Nil | crate::ty::Ty::Var { .. }));
     let trimmed = text.trim_end();
     if valued && !trimmed.ends_with(';') && !trimmed.ends_with('}') { format!("{trimmed};") } else { text }
 }
