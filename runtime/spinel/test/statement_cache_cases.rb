@@ -349,6 +349,63 @@ class StatementCacheTest
     Db.exec("DROP TABLE qc_crossed_rows")
   end
 
+  # A completion that fails (here `abs` overflows on the row past the
+  # saved prefix) raises ActiveRecord's error and stops the write; the
+  # replays after it stay partial and are read before the retried write.
+  # A failing completion at the cache's end still turns the cache off.
+  def test_failed_completion_keeps_later_replays
+    Db.exec("CREATE TABLE qc_fail_rows (id INTEGER PRIMARY KEY, value INTEGER)")
+    Db.exec("INSERT INTO qc_fail_rows VALUES (1, 1), (2, -9223372036854775808)")
+    Db.exec("CREATE TABLE qc_later_rows (id INTEGER)")
+    Db.exec("INSERT INTO qc_later_rows VALUES (1), (2), (3)")
+    Db.with_connection do
+      Db.query_cache_begin
+      failing = "SELECT abs(value) FROM qc_fail_rows ORDER BY id"
+      later = "SELECT id FROM qc_later_rows ORDER BY id"
+      [failing, later].each do |sql|
+        seed = Db.prepare(sql)
+        expect_row("failed completion seed", seed, 1)
+        Db.finalize(seed)
+      end
+      a = Db.prepare(failing)
+      expect_row("failing replay prefix", a, 1)
+      b = Db.prepare(later)
+      expect_row("later replay prefix", b, 1)
+      raised = false
+      begin
+        Db.exec("DELETE FROM qc_later_rows WHERE id = 1")
+      rescue ActiveRecord::StatementInvalid
+        raised = true
+      ensure
+        Db.finalize(a)
+      end
+      raise "a failing completion did not raise StatementInvalid" if !raised
+      Db.exec("DELETE FROM qc_later_rows WHERE id = 1")
+      expect_row("later replay keeps its second row", b, 2)
+      expect_row("later replay last row", b, 3)
+      raise "later replay has extra rows" if Db.step?(b)
+      Db.finalize(b)
+      Db.query_cache_end
+      Db.query_cache_begin
+      seed = Db.prepare(failing)
+      expect_row("failing seed at the cache end", seed, 1)
+      Db.finalize(seed)
+      a = Db.prepare(failing)
+      expect_row("failing replay prefix at the cache end", a, 1)
+      raised = false
+      begin
+        Db.query_cache_end
+      rescue ActiveRecord::StatementInvalid
+        raised = true
+      end
+      raise "a failing completion at the cache end did not raise" if !raised
+      raise "the cache stayed on after a failing completion" if Db.query_cache_enabled?
+      Db.finalize(a)
+    end
+    Db.exec("DROP TABLE qc_fail_rows")
+    Db.exec("DROP TABLE qc_later_rows")
+  end
+
   def run
     test_uncached_bind_and_step_errors
     test_finalize_after_bind_error
@@ -365,6 +422,7 @@ class StatementCacheTest
     test_write_keeps_partial_replay_rows
     test_uncached_write_keeps_partial_replay_rows
     test_capture_crossed_by_write_is_not_cached
+    test_failed_completion_keeps_later_replays
     nil
   end
 end

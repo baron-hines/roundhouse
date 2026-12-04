@@ -811,6 +811,8 @@ module Db
 
   def self.query_cache_end
     complete_partial_replays
+  ensure
+    # Off even when a completion raised, as the Spinel shim's `qc_end`.
     Fiber[:rh_qcache] = nil
   end
 
@@ -838,10 +840,14 @@ module Db
   def self.complete_partial_replays
     partials = Fiber[:rh_qc_partials]
     return nil if partials.nil?
-    Fiber[:rh_qc_partials] = nil
-    partials.each do |st|
+    # A handle leaves the list once its rows are read (or it is done), so
+    # one that raises keeps itself and every later one for a retried write.
+    while (st = partials.first)
       hit = st.replay
-      next if hit.nil? || hit[:eof] || st.done
+      if hit.nil? || hit[:eof] || st.done
+        partials.shift
+        next
+      end
       pstmt = current_dbh.raw.prepare_statement(st.sql)
       rows = hit[:rows].dup
       begin
@@ -869,6 +875,7 @@ module Db
       done = { rows: rows, names: hit[:names], eof: true }
       done[:key] = hit[:key] if hit.key?(:key)
       st.replay = done
+      partials.shift
     end
     nil
   rescue Java::JavaSql::SQLException => e

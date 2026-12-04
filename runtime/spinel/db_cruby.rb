@@ -1334,6 +1334,8 @@ module Db
 
   def self.query_cache_end
     complete_partial_replays
+  ensure
+    # Off even when a completion raised, as the Spinel shim's `qc_end`.
     Fiber[:rh_qcache] = nil
   end
 
@@ -1361,15 +1363,20 @@ module Db
   def self.complete_partial_replays
     partials = Fiber[:rh_qc_partials]
     return nil if partials.nil?
-    Fiber[:rh_qc_partials] = nil
-    partials.each do |handle|
+    # A handle leaves the list once its rows are read (or it is done), so
+    # one that raises keeps itself and every later one for a retried write.
+    while (handle = partials.first)
       hit = handle[:replay]
-      next if hit.nil? || hit[:eof] || handle[:done] || handle[:closed]
+      if hit.nil? || hit[:eof] || handle[:done] || handle[:closed]
+        partials.shift
+        next
+      end
       conn = current_dbh
       begin_snapshot(conn)
-      stmt = conn.prepare(handle[:sql])
+      stmt = nil
       rows = hit[:rows].dup
       begin
+        stmt = conn.prepare(handle[:sql])
         row = stmt.step
         skipped = 0
         while !row.nil? && skipped < hit[:rows].length
@@ -1380,10 +1387,13 @@ module Db
           rows << row
           row = stmt.step
         end
+      rescue SQLite3::Exception => e
+        Db.raise_statement_error(e.message, e.is_a?(SQLite3::BusyException))
       ensure
-        stmt.close
+        stmt.close if !stmt.nil?
       end
       handle[:replay] = { rows: rows, names: hit[:names], eof: true, sql: hit[:sql] }
+      partials.shift
     end
     nil
   end

@@ -77,6 +77,9 @@ Db.with_connection do
   Db.finalize(seed)
   replay = Db.prepare(sql)
   raise "missing completion error prefix" if !replay.is_a?(Integer) || !Db.step?(replay)
+  # Taken before the write: the completion's checkout of the cached stmt
+  # must be back once the replay is finalized.
+  before = native_statement_count(conn)
   failed = false
   begin
     Db.exec("UPDATE completion_error_rows SET value = 3 WHERE id = 1")
@@ -87,14 +90,17 @@ Db.with_connection do
     Db.finalize(replay)
   end
   raise "a failed completion was ignored" if !failed
+  # With the cache off the read reaches the statement cache: a checkout
+  # the completion kept would make it prepare a transient (one more stmt).
+  Db.query_cache_end
+  current = Db.prepare(sql)
+  expect_int("failed completion releases cached ownership", before, native_statement_count(conn))
+  Db.finalize(current)
+  Db.query_cache_begin
   check = Db.prepare("SELECT value FROM completion_error_rows WHERE id = 1")
   raise "missing completion error check row" if !Db.step?(check)
   expect_int("a failed completion keeps the write from running", 1, Db.column_int(check, 0))
   Db.finalize(check)
-  before = native_statement_count(conn)
-  current = Db.prepare(sql)
-  expect_int("failed completion releases cached ownership", before, native_statement_count(conn))
-  Db.finalize(current)
   Db.exec("DROP TABLE completion_error_rows")
 end
 puts "runtime: a failed completion stops its write and releases ownership passed"
