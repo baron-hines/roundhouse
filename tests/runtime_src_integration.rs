@@ -1437,7 +1437,10 @@ fn every_runtime_method_body_concretely_typed() {
     // binds is an element of the caller's mixed-type `params`, which
     // connection.rbs declares `Array[untyped]`, as the pg gem takes any
     // value (+1 in active_record/connection.rb, #2168).
-    const CEILING: usize = 1039;
+    // MEASURED 1040 on `Relation#reject` (1039): the block's answer it
+    // tests is the caller's, untyped as `filter`'s and `filter_map`'s are
+    // (+1 in active_record/relation.rb, #2466).
+    const CEILING: usize = 1040;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"

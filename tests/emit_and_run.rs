@@ -23351,6 +23351,10 @@ mod record_as_json_in_literal;
 mod empty_base_list_override;
 #[path = "emit_and_run/relation_argument.rs"]
 mod relation_argument;
+#[path = "support/relation_block_select.rs"]
+mod relation_block_select_contract;
+#[path = "emit_and_run/relation_block_select.rs"]
+mod relation_block_select;
 #[path = "emit_and_run/params_permit_key_args.rs"]
 mod params_permit_key_args;
 #[path = "emit_and_run/params_permit_splat_keys.rs"]
@@ -23659,6 +23663,10 @@ mod template_iteration;
 mod new_record_nil_id_app;
 #[path = "emit_and_run/new_record_nil_id.rs"]
 mod new_record_nil_id;
+#[path = "support/insert_all_check.rs"]
+mod insert_all_check_contract;
+#[path = "emit_and_run/insert_all_check.rs"]
+mod insert_all_check;
 
 #[test]
 fn a_root_with_controller_and_action_keywords_answers_slash() {

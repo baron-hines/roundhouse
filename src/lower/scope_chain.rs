@@ -59,6 +59,8 @@ pub struct UniqueKey {
     pub predicate: Option<String>,
 }
 
+const CHECK_BATCH_REFUSAL: &str = "a CHECK constraint requires an atomic batch";
+
 /// Read the unique keys off the schema, keyed by model.
 pub fn build_unique_keys(app: &crate::App) -> UniqueKeys {
     let mut out: UniqueKeys = HashMap::default();
@@ -67,7 +69,7 @@ pub fn build_unique_keys(app: &crate::App) -> UniqueKeys {
         let refusal = if table.indexes.iter().any(|i| i.unique && i.expression.is_some()) {
             Some("a unique expression index requires atomic conflict handling")
         } else if !table.check_constraints.is_empty() {
-            Some("a CHECK constraint requires an atomic batch")
+            Some(CHECK_BATCH_REFUSAL)
         } else {
             None
         };
@@ -5119,6 +5121,15 @@ fn rewrite_send(expr: &mut Expr, ctx: &Ctx, locals: &mut Locals) -> Option<Class
                     let refusal = ctx.unique_keys.get(&m).and_then(|keys| {
                         if method.as_str() == "insert_all" { keys.insert_all_refusal } else { keys.insert_all_bang_refusal }
                     });
+                    // CHECK-only tables keep `insert_all!` for the runtime's single INSERT
+                    // on Ruby, JRuby, and Spinel; Futamura's inner Ruby lowering keeps main's refusal.
+                    if method.as_str() == "insert_all!"
+                        && refusal == Some(CHECK_BATCH_REFUSAL)
+                        && !crate::emit::ruby::expr::in_futamura_box()
+                    {
+                        *expr = put(span, Some(r), method, args, block, parenthesized);
+                        return None;
+                    }
                     if let Some(reason) = refusal {
                         crate::emit::diagnostics::push(crate::diagnostic::Diagnostic::unsupported(
                             span, None, method.as_str(),

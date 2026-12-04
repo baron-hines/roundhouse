@@ -68,6 +68,10 @@ module ActiveRecord
   class RawConnection
     def self._rollback_savepoint: (String name) -> nil
     def self._placeholder_count: (String sql) -> Integer
+    def self._digit?: (String c) -> bool
+    def self._ident_char?: (String c) -> bool
+    def self._quoted_end: (String sql, Integer start, String quote) -> Integer
+    def self._block_comment_end: (String sql, Integer start) -> Integer
     def exec_params: (String sql, ?Array[untyped] params) -> Array[Hash[String, String?]]
     def _exec_params: (String sql, Array[untyped] params) -> Array[Hash[String, String?]]
     def transaction: (?Symbol mode) { () -> untyped } -> untyped

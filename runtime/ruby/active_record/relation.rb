@@ -2217,6 +2217,12 @@ module ActiveRecord
       out
     end
 
+    # `relation.reject { … }` — Rails delegates it to the loaded records
+    # and answers an Array, as `filter` does (#2466).
+    def reject
+      loaded_records.reject { |x| yield x }
+    end
+
     # `relation + array` — Rails materializes and concatenates
     # (`to_a + other`), yielding a plain Array. The set operations
     # (`&`, `|`, `-`) are delegated to the loaded records the same

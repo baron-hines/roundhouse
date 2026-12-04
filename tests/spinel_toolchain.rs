@@ -494,6 +494,10 @@ mod concern_define_loop;
 mod active_model_serializer_app;
 #[path = "spinel_toolchain/active_model_serializer.rs"]
 mod active_model_serializer;
+#[path = "support/insert_all_check.rs"]
+mod insert_all_check_contract;
+#[path = "spinel_toolchain/insert_all_check.rs"]
+mod insert_all_check;
 
 /// The native counterpart of the generic emitted-Ruby regression test.
 #[test]
@@ -1100,3 +1104,7 @@ mod setter_assignment_value;
 mod required_ignored_lib_file_contract;
 #[path = "spinel_toolchain/required_ignored_lib_file.rs"]
 mod required_ignored_lib_file;
+#[path = "support/relation_block_select.rs"]
+mod relation_block_select_contract;
+#[path = "spinel_toolchain/relation_block_select.rs"]
+mod relation_block_select;

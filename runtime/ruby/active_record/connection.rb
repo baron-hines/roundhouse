@@ -435,27 +435,86 @@ module ActiveRecord
     end
 
     # The highest `$n` in `sql`, the number of values PostgreSQL wants
-    # for it (0 when it has none). A `$n` inside a string literal counts
-    # too.
+    # for it (0 when it has none). The check runs off PostgreSQL, where
+    # SQLite reads the SQL: a `$n` inside a string literal, a quoted
+    # identifier ("x", `x` or [x]) or a comment is text, not a parameter, and so is one
+    # that continues an identifier (`a$1`) (#2443). SQLite has no
+    # dollar-quoted bodies and does not nest block comments.
     def self._placeholder_count(sql)
       max = 0
       i = 0
       n = sql.length
       while i < n
-        if sql[i] == "$"
-          j = i + 1
-          v = 0
-          while j < n && "0123456789".include?(sql[j].to_s)
-            v = v * 10 + sql[j].to_s.to_i
-            j += 1
+        c = sql[i].to_s
+        if c == "'" || c == "\"" || c == "`"
+          i = RawConnection._quoted_end(sql, i, c)
+        elsif c == "["
+          # SQLite's bracket identifier ends at the first `]`.
+          i += 1
+          i += 1 while i < n && sql[i].to_s != "]"
+          i += 1
+        elsif c == "-" && i + 1 < n && sql[i + 1].to_s == "-"
+          i += 2
+          i += 1 while i < n && sql[i].to_s != "\n"
+        elsif c == "/" && i + 1 < n && sql[i + 1].to_s == "*"
+          i = RawConnection._block_comment_end(sql, i)
+        elsif c == "$"
+          prev = i > 0 ? sql[i - 1].to_s : ""
+          if prev != "" && RawConnection._ident_char?(prev)
+            i += 1
+          elsif i + 1 < n && RawConnection._digit?(sql[i + 1].to_s)
+            j = i + 1
+            v = 0
+            while j < n && RawConnection._digit?(sql[j].to_s)
+              v = v * 10 + sql[j].to_s.to_i
+              j += 1
+            end
+            max = v if v > max
+            i = j
+          else
+            i += 1
           end
-          max = v if v > max
-          i = j
         else
           i += 1
         end
       end
       max
+    end
+
+    def self._digit?(c)
+      c != "" && "0123456789".include?(c)
+    end
+
+    def self._ident_char?(c)
+      c != "" && "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789".include?(c)
+    end
+
+    # Just past the quote that closes the literal or identifier opened by
+    # `quote` at `start`; a doubled quote stays inside it.
+    def self._quoted_end(sql, start, quote)
+      n = sql.length
+      j = start + 1
+      while j < n
+        if sql[j].to_s == quote
+          return j + 1 if j + 1 >= n || sql[j + 1].to_s != quote
+          j += 2
+        else
+          j += 1
+        end
+      end
+      n
+    end
+
+    # Just past the `*/` that closes the comment at `start` (SQLite does
+    # not nest them).
+    def self._block_comment_end(sql, start)
+      n = sql.length
+      j = start + 2
+      while j < n
+        return j + 2 if sql[j].to_s == "*" && j + 1 < n && sql[j + 1].to_s == "/"
+        j += 1
+      end
+      n
     end
 
     def transaction(mode = :deferred)
