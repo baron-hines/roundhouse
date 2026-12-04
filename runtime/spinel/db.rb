@@ -969,7 +969,7 @@ class DbConn
   def qc_note_write(ptr)
     if SQL.sqlite3_stmt_readonly(ptr) != 0
       return nil if SQL.sqlite3_column_count(ptr) > 0
-      return nil if !SQL.sqlite3_sql(ptr).strip.upcase.start_with?("ROLLBACK")
+      return nil if !qc_skip_sql_trivia(SQL.sqlite3_sql(ptr)).upcase.start_with?("ROLLBACK")
       begin
         qc_complete_partial_replays
       rescue StandardError
@@ -980,6 +980,25 @@ class DbConn
     end
     qc_complete_partial_replays
     qc_mark_open_stale
+  end
+
+  # `sql` past its leading whitespace and block/line comments: the text
+  # `sqlite3_sql` returns is the statement as written.
+  def qc_skip_sql_trivia(sql)
+    t = sql.strip
+    while true
+      if t.start_with?("/*")
+        i = t.index("*/")
+        return "" if i.nil?
+        t = t[i + 2, t.length].strip
+      elsif t.start_with?("--")
+        i = t.index("\n")
+        return "" if i.nil?
+        t = t[i + 1, t.length].strip
+      else
+        return t
+      end
+    end
   end
 
   def qc_refuse_stale(c)
