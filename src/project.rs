@@ -2059,7 +2059,13 @@ fn untype_string_returns(text: &str, methods: &crate::det::HashSet<(String, bool
         if decl.lines().skip(1).any(|line| line.trim_start().starts_with('|')) {
             continue;
         }
-        let end = d.span.start + decl.trim_end().len();
+        let body = decl.trim_end();
+        let last = body.rfind('\n').map_or(0, |n| n + 1);
+        let body = match body[last..].find('#') {
+            Some(at) => body[..last + at].trim_end(),
+            None => body,
+        };
+        let end = d.span.start + body.len();
         if text[..end].ends_with("String") {
             ends.push(end);
         }
@@ -16797,14 +16803,15 @@ mod tests {
             ("Ui::Button".to_string(), true, "label".to_string()),
             ("Ui::Button".to_string(), false, "pick".to_string()),
             ("Ui::Button".to_string(), false, "count".to_string()),
+            ("Ui::Button".to_string(), false, "tag".to_string()),
         ]
         .into_iter()
         .collect();
-        let text = "module Ui\n  class Button\n    def call: () -> String\n    def self.label: () { () -> untyped } -> String\n    def pick: () -> String\n            | (Integer) -> String\n    def count: () -> Integer\n    def name: () -> String\n  end\nend\n";
+        let text = "module Ui\n  class Button\n    def call: () -> String\n    def self.label: () { () -> untyped } -> String\n    def pick: () -> String\n            | (Integer) -> String\n    def count: () -> Integer\n    def name: () -> String\n    def tag: () -> String # the markup\n  end\nend\n";
         let out = super::untype_string_returns(text, &methods).unwrap();
         assert_eq!(
             out,
-            "module Ui\n  class Button\n    def call: () -> untyped\n    def self.label: () { () -> untyped } -> untyped\n    def pick: () -> String\n            | (Integer) -> String\n    def count: () -> Integer\n    def name: () -> String\n  end\nend\n"
+            "module Ui\n  class Button\n    def call: () -> untyped\n    def self.label: () { () -> untyped } -> untyped\n    def pick: () -> String\n            | (Integer) -> String\n    def count: () -> Integer\n    def name: () -> String\n    def tag: () -> untyped # the markup\n  end\nend\n"
         );
     }
 
