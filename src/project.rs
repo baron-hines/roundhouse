@@ -2022,12 +2022,54 @@ fn inject_spinel_active_support_requires(files: &mut Vec<(String, String)>, app:
         let anchor = "require_relative \"runtime/action_controller\"\n";
         let at = boot.find(anchor).ok_or("boot.rb missing the action_controller require (safe String anchor)")?;
         boot.insert_str(at + anchor.len(), "require_relative \"runtime/safe_string_spinel\"\n");
+        untype_safe_string_returns(files, app)?;
     }
     for stem in sigs {
         let rbs = crate::runtime_files::read_to_string(&format!("runtime/spinel/{stem}.rbs"))?;
         files.push((format!("sig/runtime/{stem}.rbs"), rbs));
     }
     Ok(())
+}
+
+// Not declared `SafeString`: a method can return a marked value on one path and a plain String on another, and a seed
+// Spinel finds contradicted by the body fails the build, where an untyped return leaves the type to its inference.
+fn untype_safe_string_returns(files: &mut [(String, String)], app: &App) -> Result<(), String> {
+    let mut marked = crate::lower::html_safe::spinel_marked_methods(app);
+    // The block's value it hands back can be a marked one.
+    marked.insert(("ActionView::ViewHelpers".to_string(), true, "capture".to_string()));
+    for (path, text) in files.iter_mut().filter(|(p, _)| p.ends_with(".rbs")) {
+        *text = untype_string_returns(text, &marked).map_err(|e| format!("untype_safe_string_returns: {path}: {e}"))?;
+    }
+    Ok(())
+}
+
+fn untype_string_returns(text: &str, methods: &crate::det::HashSet<(String, bool, String)>) -> Result<String, String> {
+    let mut ends = Vec::new();
+    for d in rbs_method_declarations(text)? {
+        let class_method = match d.receiver {
+            "" => false,
+            "self." => true,
+            _ => continue,
+        };
+        if !d.sig.ends_with("- > String") || !methods.contains(&(d.owner, class_method, d.name)) {
+            continue;
+        }
+        let decl = &text[d.span.clone()];
+        // An overload's other returns are left as declared, and so is this one.
+        if decl.lines().skip(1).any(|line| line.trim_start().starts_with('|')) {
+            continue;
+        }
+        let end = d.span.start + decl.trim_end().len();
+        if text[..end].ends_with("String") {
+            ends.push(end);
+        }
+    }
+    let mut out = text.to_string();
+    ends.sort_unstable();
+    for end in ends.into_iter().rev() {
+        out.replace_range(end - "String".len()..end, "untyped");
+    }
+    Ok(out)
 }
 
 /// The ruby overlay's `ActiveSupport::Gzip` only where a file of the tree names it, as Spinel's
@@ -16748,6 +16790,24 @@ fn walk_ruby(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn untype_string_returns_rewrites_only_the_named_single_returns() {
+        let methods: crate::det::HashSet<(String, bool, String)> = [
+            ("Ui::Button".to_string(), false, "call".to_string()),
+            ("Ui::Button".to_string(), true, "label".to_string()),
+            ("Ui::Button".to_string(), false, "pick".to_string()),
+            ("Ui::Button".to_string(), false, "count".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        let text = "module Ui\n  class Button\n    def call: () -> String\n    def self.label: () { () -> untyped } -> String\n    def pick: () -> String\n            | (Integer) -> String\n    def count: () -> Integer\n    def name: () -> String\n  end\nend\n";
+        let out = super::untype_string_returns(text, &methods).unwrap();
+        assert_eq!(
+            out,
+            "module Ui\n  class Button\n    def call: () -> untyped\n    def self.label: () { () -> untyped } -> untyped\n    def pick: () -> String\n            | (Integer) -> String\n    def count: () -> Integer\n    def name: () -> String\n  end\nend\n"
+        );
+    }
+
     use super::*;
 
     #[test]

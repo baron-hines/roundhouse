@@ -171,6 +171,25 @@ pub fn spinel_keeps_marks(app: &App) -> bool {
     app.library_classes.iter().any(|lc| lc.name.0.as_str() == "ViewComponent::Base")
 }
 
+/// The methods whose marks `lower_for_target` would erase, as `(class, class method?, name)`: where Spinel keeps the
+/// marks, what they return can be a `SafeString` the analyzer types as String.
+pub fn spinel_marked_methods(app: &App) -> crate::det::HashSet<(String, bool, String)> {
+    let components = components(app);
+    app.library_classes
+        .iter()
+        .flat_map(|lc| {
+            let keep_all = components.contains(lc.name.0.as_str());
+            lc.methods
+                .iter()
+                .filter(move |m| keep_all || from_source_gem(&app.sources, m))
+                .map(move |m| {
+                    let class_method = matches!(m.receiver, crate::dialect::MethodReceiver::Class);
+                    (lc.name.0.as_str().to_string(), class_method, m.name.as_str().to_string())
+                })
+        })
+        .collect()
+}
+
 pub fn lower_for_target(app: &App, target: crate::build_target::BuildTarget) -> Option<App> {
     use crate::build_target::BuildTarget;
     if matches!(target, BuildTarget::Ruby | BuildTarget::Jruby) {
