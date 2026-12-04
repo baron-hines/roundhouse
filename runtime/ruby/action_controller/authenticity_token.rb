@@ -169,8 +169,10 @@ module ActionController
     AuthenticityToken.masked_for(action, method)
   end
 
+  # The request's path where the controller was given none: the ruby family's servers set it on the request alone.
   def self.csrf_per_form_valid?(given, expected, path, method)
-    AuthenticityToken.valid_for?(given, expected, path, method)
+    req = Current.request
+    AuthenticityToken.valid_for?(given, expected, path.empty? && !req.nil? ? req.path.to_s : path, method)
   end
 
   # Real masked tokens are available — turn the shared flag on. Extras

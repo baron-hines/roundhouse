@@ -100,4 +100,15 @@ class AuthenticityTokenTest < Minitest::Test
     page = ActionView::ViewHelpers.csrf_token_hidden_input_for("", "post")[/value="([^"]+)"/, 1]
     assert ActionController::AuthenticityToken.valid?(page, secret)
   end
+
+  def test_verification_reads_the_path_off_the_request_when_the_controller_has_none
+    token = ActionController::AuthenticityToken.masked_for("/stories/x1/save", "post")
+    secret = ActionController::Current.session[:_csrf_token].to_s
+    req = ActionDispatch::Request.new
+    req.path = "/stories/x1/save"
+    ActionController::Current.request = req
+    assert ActionController.csrf_per_form_valid?(token, secret, "", "POST")
+    req.path = "/logout"
+    refute ActionController.csrf_per_form_valid?(token, secret, "", "POST")
+  end
 end
