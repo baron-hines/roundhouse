@@ -876,7 +876,9 @@ raise "edit #{status}" unless status == 200 && edit.include?(%(value="new@exampl
 status, headers, = req("POST", "/users", "_method=put&authenticity_token=#{token_of.(edit)}&user%5Bemail%5D=renamed%40example.com&user%5Bcurrent_password%5D=secret123")
 raise "update #{status} #{headers.inspect}" unless status == 302 && headers["location"] == "http://localhost/"
 raise "renamed" if User.find_by(email: "renamed@example.com").nil?
-status, headers, = req("POST", "/users", "_method=delete&authenticity_token=#{token_of.(edit)}")
+# The cancel button's own token (Rails' per-form tokens): its form follows "Cancel my account", the edit form's is PUT's.
+cancel_token = URI.encode_www_form_component(edit[edit.index("Cancel my account")..][/name="authenticity_token" value="([^"]*)"/, 1])
+status, headers, = req("POST", "/users", "_method=delete&authenticity_token=#{cancel_token}")
 raise "cancel #{status} #{headers.inspect}" unless status == 302 && headers["location"] == "http://localhost/" && User.count == 0
 status, = req("GET", "/secret")
 raise "cancelled #{status}" unless status == 302
@@ -928,7 +930,10 @@ fn a_devise_user_registers_edits_and_cancels_over_http_natively() {
     let token = form_encode(between(&edit.body, "name=\"authenticity_token\" value=\"", "\""));
     let updated = post(&mut jar, format!("_method=put&authenticity_token={token}&user%5Bemail%5D=renamed%40example.com&user%5Bcurrent_password%5D=secret123"));
     assert_eq!(updated.status, 302, "{}\n{}", updated.body, server.log());
-    let cancelled = post(&mut jar, format!("_method=delete&authenticity_token={token}"));
+    // The cancel button's own token (Rails' per-form tokens): the edit form's passes for PUT alone.
+    let cancel_form = &edit.body[edit.body.find("Cancel my account").expect("a cancel button")..];
+    let cancel_token = form_encode(between(cancel_form, "name=\"authenticity_token\" value=\"", "\""));
+    let cancelled = post(&mut jar, format!("_method=delete&authenticity_token={cancel_token}"));
     assert_eq!(cancelled.status, 302, "{}\n{}", cancelled.body, server.log());
     let cookie = header(&jar);
     let (secret, _) = server.request_with_set_cookies("GET", "/secret", &[("Cookie", cookie.as_str())], "");
