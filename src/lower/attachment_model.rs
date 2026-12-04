@@ -129,6 +129,7 @@ pub fn synthesize_attachment_model(app: &mut App) {
         enum_defaults: indexmap::IndexMap::new(),
         class_attr_defaults: indexmap::IndexMap::new(),
         lexical_json_shadow: false,
+        shares_attributes_with_clones: false,
         singleton_coders: Vec::new(),
     });
 }

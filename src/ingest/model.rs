@@ -680,6 +680,7 @@ pub(super) fn ingest_model_with_enum_constants(
         enum_defaults,
         class_attr_defaults,
         lexical_json_shadow: enum_constants.shadows_bare_json(&enum_owners) || body_json_shadow,
+        shares_attributes_with_clones: false,
         singleton_coders: Vec::new(),
         span: Span {
             file: super::sources::file_id(file),

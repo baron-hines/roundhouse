@@ -117,6 +117,11 @@ pub struct Model {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lexical_json_shadow: bool,
 
+    /// Some record of this model is `clone`d (Rails' `ActiveRecord::Core#clone`, whose copy shares the original's
+    /// attributes). Stamped by `lower::record_clone` after analysis; the Ruby-family model lowering reads it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shares_attributes_with_clones: bool,
+
     /// `serialize … coder: Const` paths that resolve to a program class with its own `load` and `dump` (stamped by
     /// `lower::serialize::stamp_singleton_coders` at the end of ingest). Only these are claimed as coder classes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -1086,6 +1086,10 @@ mod forwarding_spinel_native_tests;
 mod view_url_request_host;
 #[path = "support/form_field_empty_value_app.rs"]
 mod form_field_empty_value_app;
+#[path = "support/record_clone_app.rs"]
+mod record_clone_app;
+#[path = "spinel_toolchain/record_clone.rs"]
+mod record_clone;
 #[path = "spinel_toolchain/form_field_empty_value.rs"]
 mod form_field_empty_value;
 #[path = "support/template_iteration_app.rs"]
