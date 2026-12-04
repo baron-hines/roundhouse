@@ -1373,8 +1373,9 @@ module Db
   # refuse to re-run instead (they would skip rows by count).
   def self.complete_before_write(sql)
     complete_partial_replays
+    mark_live_replays_stale
   rescue StandardError
-    raise if !sql.to_s.start_with?("ROLLBACK")
+    raise if !sql.to_s.strip.upcase.start_with?("ROLLBACK")
     partials = own_partials(false)
     partials.each { |h| h[:stale] = true } if !partials.nil?
     Fiber[:rh_qc_partials] = nil
@@ -1387,20 +1388,33 @@ module Db
   # rows. Rails' read already holds its rows, so before either each such
   # replay reads the rest of its rows now; the captured ones stay as
   # captured (#2475).
+  # Rows a completion reads for one partial replay, as the Spinel shim's
+  # `QC_COMPLETE_ROWS`. Past them the replay goes on from the open stmt,
+  # so a large result is not copied.
+  QC_COMPLETE_ROWS = 256
+
   def self.complete_partial_replays
     partials = own_partials(false)
     return nil if partials.nil?
     # A handle leaves the list once its rows are read (or it is done), so
     # one that raises keeps itself and every later one for a retried write.
-    while (handle = partials.first)
+    # One left reading from an open stmt stays, for a write to mark stale.
+    i = 0
+    while i < partials.length
+      handle = partials[i]
       hit = handle[:replay]
       if hit.nil? || hit[:eof] || handle[:done] || handle[:closed]
-        partials.shift
+        partials.delete_at(i)
+        next
+      end
+      if handle[:live]
+        i += 1
         next
       end
       conn = current_dbh
       begin_snapshot(conn)
       stmt = nil
+      keep = false
       rows = hit[:rows].dup
       begin
         stmt = conn.prepare(handle[:sql])
@@ -1410,18 +1424,38 @@ module Db
           skipped += 1
           row = stmt.step
         end
-        while !row.nil?
+        while !row.nil? && rows.length < QC_COMPLETE_ROWS
           rows << row
           row = stmt.step
         end
+        keep = !row.nil?
       rescue SQLite3::Exception => e
         Db.raise_statement_error(e.message, e.is_a?(SQLite3::BusyException))
       ensure
-        stmt.close if !stmt.nil?
+        stmt.close if !stmt.nil? && !keep
       end
-      handle[:replay] = { rows: rows, names: hit[:names], eof: true, sql: hit[:sql] }
-      partials.shift
+      handle[:replay] = { rows: rows, names: hit[:names], eof: !keep, sql: hit[:sql] }
+      if keep
+        # The stmt is left on the row after them; the connection's open set
+        # owns it until the replay takes it over or is finalized.
+        open = open_statements(conn)
+        live = { stmt: stmt, row: row, cached: false, capture: nil, open: open }
+        open[stmt] = live
+        handle[:live] = live
+        i += 1
+      else
+        partials.delete_at(i)
+      end
     end
+    nil
+  end
+
+  # A write crosses each replay going on from an open stmt: SQLite leaves
+  # that stmt's view of the write undefined, so the replay raises when it
+  # next needs the stmt, as on the Spinel shim.
+  def self.mark_live_replays_stale
+    partials = own_partials(false)
+    partials.each { |h| h[:stale] = true if h[:live] } if !partials.nil?
     nil
   end
 
@@ -1615,7 +1649,18 @@ module Db
       end
       return false if hit[:eof]
       if entry[:stale]
-        raise ActiveRecord::StatementInvalid, "a cached read could not read its rows before a ROLLBACK; its remaining rows are no longer defined (see roundhouse #2475)"
+        raise ActiveRecord::StatementInvalid, "a cached read crossed a write before it could read its remaining rows; they are no longer defined (see roundhouse #2475)"
+      end
+      if (live = entry[:live])
+        # A completion read ahead and left the stmt on the next row.
+        entry[:live] = nil
+        entry[:stmt] = live[:stmt]
+        entry[:open] = live[:open]
+        entry[:open][live[:stmt]] = entry
+        entry[:replay] = nil
+        entry[:promoted] = true
+        entry[:row] = live[:row]
+        return true
       end
       # Cached prefix exhausted without eof (original consumer stopped
       # early) — promote to a real transient statement, fast-forwarded
@@ -1737,8 +1782,12 @@ module Db
   def self.finalize(entry)
     return if entry.nil?
     if entry[:stmt].nil?
-      # A replay handle: nothing to close, and nothing left to complete.
+      # A replay handle: nothing left to complete, and only the stmt a
+      # completion left open to close.
       entry[:done] = true
+      live = entry[:live]
+      entry[:live] = nil
+      release_statement(live) if !live.nil?
       return
     end
     if (c = entry[:capture])

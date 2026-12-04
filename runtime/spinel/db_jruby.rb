@@ -90,7 +90,7 @@ module Db
   # need. A replay handle has no PreparedStatement until it is promoted
   # (see `step?`).
   class Stmt
-    attr_accessor :pstmt, :rs, :executed, :cached, :sql, :capture, :replay, :row, :pos, :open, :done, :stale
+    attr_accessor :pstmt, :rs, :executed, :cached, :sql, :capture, :replay, :row, :pos, :open, :done, :stale, :live
 
     def initialize(pstmt, cached)
       @pstmt = pstmt
@@ -105,6 +105,7 @@ module Db
       @open = nil
       @done = false
       @stale = false
+      @live = nil
     end
   end
 
@@ -743,7 +744,19 @@ module Db
       end
       return false if hit[:eof]
       if stmt.stale
-        raise ActiveRecord::StatementInvalid, "a cached read could not read its rows before a ROLLBACK; its remaining rows are no longer defined (see roundhouse #2475)"
+        raise ActiveRecord::StatementInvalid, "a cached read crossed a write before it could read its remaining rows; they are no longer defined (see roundhouse #2475)"
+      end
+      if !(live = stmt.live).nil?
+        # A completion read ahead and left the ResultSet on the next row.
+        stmt.live = nil
+        stmt.pstmt = live.pstmt
+        stmt.rs = live.rs
+        stmt.executed = true
+        stmt.cached = false
+        stmt.replay = nil
+        stmt.open = live.open
+        stmt.open[live.pstmt] = stmt
+        return true
       end
       # Cached prefix exhausted without eof (the first consumer stopped
       # early) — promote to a real transient statement, fast-forwarded
@@ -856,8 +869,9 @@ module Db
   # refuse to re-run instead (they would skip rows by count).
   def self.complete_before_write(sql)
     complete_partial_replays
+    mark_live_replays_stale
   rescue StandardError
-    raise if !sql.to_s.start_with?("ROLLBACK")
+    raise if !sql.to_s.strip.upcase.start_with?("ROLLBACK")
     partials = own_partials(false)
     partials.each { |st| st.stale = true } if !partials.nil?
     Fiber[:rh_qc_partials] = nil
@@ -868,19 +882,34 @@ module Db
   # As in db_cruby.rb: before a write, and before a block the cache is off
   # for, each partial replay reads the rest of its rows, so it never
   # re-runs its SQL after the write and skips rows by count (#2475).
+  # Rows a completion reads for one partial replay, as the other shims'
+  # `QC_COMPLETE_ROWS`. Past them the replay goes on from the open
+  # ResultSet, so a large result is not copied.
+  QC_COMPLETE_ROWS = 256
+
   def self.complete_partial_replays
     partials = own_partials(false)
     return nil if partials.nil?
     # A handle leaves the list once its rows are read (or it is done), so
     # one that raises keeps itself and every later one for a retried write.
-    while (st = partials.first)
+    # One left reading from an open ResultSet stays, for a write to mark stale.
+    k = 0
+    while k < partials.length
+      st = partials[k]
       hit = st.replay
       if hit.nil? || hit[:eof] || st.done
-        partials.shift
+        partials.delete_at(k)
         next
       end
-      pstmt = current_dbh.raw.prepare_statement(st.sql)
+      if !st.live.nil?
+        k += 1
+        next
+      end
+      conn = current_dbh
+      pstmt = conn.raw.prepare_statement(st.sql)
       rows = hit[:rows].dup
+      keep = false
+      rs = nil
       begin
         rs = pstmt.execute_query
         n = rs.get_meta_data.get_column_count
@@ -890,7 +919,7 @@ module Db
           skipped += 1
           ok = rs.next
         end
-        while ok
+        while ok && rows.length < QC_COMPLETE_ROWS
           row = Array.new(n)
           i = 0
           while i < n
@@ -900,17 +929,39 @@ module Db
           rows << row
           ok = rs.next
         end
+        keep = ok
       ensure
-        pstmt.close
+        pstmt.close if !keep
       end
-      done = { rows: rows, names: hit[:names], eof: true }
+      done = { rows: rows, names: hit[:names], eof: !keep }
       done[:key] = hit[:key] if hit.key?(:key)
       st.replay = done
-      partials.shift
+      if keep
+        # The ResultSet is left on the row after them; the connection's open
+        # set owns it until the replay takes it over or is finalized.
+        live = Stmt.new(pstmt, false)
+        live.sql = st.sql
+        live.rs = rs
+        live.executed = true
+        live.open = conn.open_statements
+        live.open[pstmt] = live
+        st.live = live
+        k += 1
+      else
+        partials.delete_at(k)
+      end
     end
     nil
   rescue Java::JavaSql::SQLException => e
     Db.raise_statement_error(e.message, e.message.include?("SQLITE_BUSY"))
+  end
+
+  # A write crosses each replay going on from an open ResultSet: it raises
+  # when it next needs it, as on the other shims.
+  def self.mark_live_replays_stale
+    partials = own_partials(false)
+    partials.each { |st| st.stale = true if !st.live.nil? } if !partials.nil?
+    nil
   end
 
   # Is the replay cache on for this fiber? (`ActiveRecord::Base.uncached`)
@@ -1008,8 +1059,12 @@ module Db
   # stays open with no bound values for reuse, a transient one is closed.
   def self.finalize(stmt)
     if stmt.pstmt.nil?
-      # A replay handle: nothing to close, and nothing left to complete.
+      # A replay handle: nothing left to complete, and only the ResultSet a
+      # completion left open to close.
       stmt.done = true
+      live = stmt.live
+      stmt.live = nil
+      release_statement(live) if !live.nil?
       return nil
     end
     if (c = stmt.capture)

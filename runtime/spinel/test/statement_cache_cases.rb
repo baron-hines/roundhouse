@@ -408,37 +408,93 @@ class StatementCacheTest
 
   # A ROLLBACK ends the transaction even when a partial replay cannot read
   # its rows first; that replay then refuses to re-run past its prefix.
-  def test_rollback_runs_when_completion_fails
+  # The overflowing value exists only inside the transaction, so a replay
+  # that re-ran after the ROLLBACK would answer a row instead of raising.
+  def rollback_runs_when_completion_fails(rollback_sql)
     Db.exec("CREATE TABLE qc_rollback_rows (id INTEGER PRIMARY KEY, value INTEGER)")
-    Db.exec("INSERT INTO qc_rollback_rows VALUES (1, 1), (2, -9223372036854775808)")
+    Db.exec("INSERT INTO qc_rollback_rows VALUES (1, 1), (2, 2)")
     Db.with_connection do
       Db.query_cache_begin
       sql = "SELECT abs(value) FROM qc_rollback_rows ORDER BY id"
       Db.exec("BEGIN")
-      Db.exec("INSERT INTO qc_rollback_rows VALUES (3, 3)")
+      Db.exec("UPDATE qc_rollback_rows SET value = -9223372036854775808 WHERE id = 2")
       seed = Db.prepare(sql)
       expect_row("rollback seed", seed, 1)
       Db.finalize(seed)
       replay = Db.prepare(sql)
       expect_row("rollback replay prefix", replay, 1)
-      Db.exec("ROLLBACK")
+      Db.exec(rollback_sql)
       refused = false
       begin
         Db.step?(replay)
-      rescue StandardError
+      rescue StandardError => e
+        raise e if !e.message.include?("no longer defined")
         refused = true
       ensure
         Db.finalize(replay)
       end
       raise "a replay that could not complete before the ROLLBACK re-ran" if !refused
-      count = Db.prepare("SELECT count(*) FROM qc_rollback_rows")
-      expect_row("the ROLLBACK ran", count, 2)
-      Db.finalize(count)
+      after = Db.prepare("SELECT value FROM qc_rollback_rows WHERE id = 2")
+      expect_row("the ROLLBACK ran", after, 2)
+      Db.finalize(after)
       Db.exec("BEGIN")
       Db.exec("ROLLBACK")
       Db.query_cache_end
     end
     Db.exec("DROP TABLE qc_rollback_rows")
+  end
+
+  def test_rollback_runs_when_completion_fails
+    rollback_runs_when_completion_fails("ROLLBACK")
+    rollback_runs_when_completion_fails("  rollback")
+  end
+
+  # A completion reads at most QC_COMPLETE_ROWS rows for a replay; past them
+  # the replay goes on from the open statement. A write crosses that
+  # statement, so the replay raises once it needs it; with no write it
+  # answers every row.
+  def test_completion_is_bounded
+    Db.exec("CREATE TABLE qc_bounded_rows (id INTEGER PRIMARY KEY)")
+    Db.exec("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300) INSERT INTO qc_bounded_rows SELECT i FROM n")
+    Db.exec("CREATE TABLE qc_bounded_other (id INTEGER)")
+    sql = "SELECT id FROM qc_bounded_rows ORDER BY id"
+    [true, false].each do |write|
+      Db.with_connection do
+        Db.query_cache_begin
+        seed = Db.prepare(sql)
+        expect_row("bounded seed", seed, 1)
+        Db.finalize(seed)
+        replay = Db.prepare(sql)
+        expect_row("bounded replay prefix", replay, 1)
+        if write
+          Db.exec("INSERT INTO qc_bounded_other VALUES (1)")
+        else
+          Db.query_cache_end
+        end
+        n = 1
+        refused = false
+        begin
+          while Db.step?(replay)
+            n += 1
+            raise "bounded replay row #{n}" if Db.column_int(replay, 0) != n
+          end
+        rescue StandardError => e
+          raise e if !write || !e.message.include?("no longer defined")
+          refused = true
+        ensure
+          Db.finalize(replay)
+        end
+        if write
+          raise "a replay crossed by a write went on past its completed rows" if !refused
+          raise "completion read #{n} rows, not 256" if n != 256
+        else
+          raise "a replay past its completed rows stopped at #{n}" if n != 300
+        end
+        Db.query_cache_end if write
+      end
+    end
+    Db.exec("DROP TABLE qc_bounded_other")
+    Db.exec("DROP TABLE qc_bounded_rows")
   end
 
   def run
@@ -459,6 +515,7 @@ class StatementCacheTest
     test_capture_crossed_by_write_is_not_cached
     test_failed_completion_keeps_later_replays
     test_rollback_runs_when_completion_fails
+    test_completion_is_bounded
     nil
   end
 end
