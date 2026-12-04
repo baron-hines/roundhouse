@@ -32,6 +32,7 @@ pub(super) fn apply(
         table.columns.iter().map(|c| (super::schema::col_storage_name(c), super::ty_of_column_slot(c))).collect();
     let column_ivars: crate::det::HashSet<&str> = columns.iter().map(|(n, _)| n.as_str().trim_start_matches('@')).collect();
 
+    let mut taken: crate::det::HashSet<String> = methods.iter().map(|m| m.name.as_str().to_string()).collect();
     let mut added: Vec<MethodDef> = Vec::new();
     for (index, method) in methods.iter_mut().enumerate() {
         if method.receiver != MethodReceiver::Instance
@@ -41,7 +42,11 @@ pub(super) fn apply(
         {
             continue;
         }
-        let inner = unshared_name(index, method.name.as_str());
+        let mut inner = unshared_name(index, method.name.as_str());
+        while taken.contains(&inner) {
+            inner.push('_');
+        }
+        taken.insert(inner.clone());
         // A `yield` with no `&block` named: the wrapper names one, or the moved body would yield to nothing.
         let names_block = method.block_param.is_none() && yields(&method.body);
         let mut args = forwarded_args(method);

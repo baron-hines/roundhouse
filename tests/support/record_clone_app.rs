@@ -52,8 +52,9 @@ pub const MEMBER: &str = "class Member < ActiveRecord::Base\nend\n";
 
 /// A table-less STI subclass: only it is cloned.
 pub const SPECIAL: &str = r#"class Special < Member
-  def self.copied(id)
-    Special.find(id).clone
+  def self.pair(id)
+    original = Special.find(id)
+    [original, original.clone]
   end
 end
 "#;
@@ -100,13 +101,15 @@ raise "a writer named like another's spelled-out name keeps its own body: #{pc.n
 pr.note = "assigned"
 raise "and the setter keeps its own: #{pc.note.inspect}" unless pc.note == "assigned"
 sp = Special.create(name: "s")
-sc = Special.copied(sp.id)
+pair = Special.pair(sp.id)
+so = pair[0]
+sc = pair[1]
 sc.name = "from copy"
+raise "an STI subclass's original reads its clone's write: #{so.name.inspect}" unless so.name == "from copy"
+so.name = "from original"
+raise "and its clone reads the original's: #{sc.name.inspect}" unless sc.name == "from original"
 loaded = Special.find(sp.id)
 raise "a fresh find is its own record: #{loaded.name.inspect}" unless loaded.name == "s"
-sc2 = sc.clone
-sc2.name = "both ways"
-raise "an STI subclass's clone shares: #{sc.name.inspect}" unless sc.name == "both ways"
 puts "record clone passed"
 "##
     .to_string()
