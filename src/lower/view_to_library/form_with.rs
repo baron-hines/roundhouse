@@ -84,7 +84,7 @@ pub(super) fn emit_form_tag_inline(args: &[Expr], block: &Expr, ctx: &ViewCtx) -
         id_prefix: String::new(),
     };
     let mut out: Vec<Expr> = Vec::new();
-    let comps = bind_action(&mut out, comps, "form_tag_action");
+    let comps = bind_action(&mut out, comps, "tag_form_action");
     out.push(emit_open_form_tag(&comps, ctx, false));
     out.push(accumulator_append_call(csrf_token_input_for(&comps.action, &comps.method), ctx));
     out.extend(walk_body(body, &ctx.inlined()));
