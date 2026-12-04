@@ -554,7 +554,7 @@ class StatementCacheTest
 
   # A write run through a prepared statement, not `Db.write`, completes the
   # partial replays first, as `Db.write` does.
-  def test_prepared_write_completes_replay
+  def prepared_write_completes_replay(delete_sql)
     Db.exec("CREATE TABLE qc_prepared_rows (id INTEGER PRIMARY KEY)")
     Db.exec("INSERT INTO qc_prepared_rows VALUES (1), (2), (3)")
     Db.with_connection do
@@ -565,7 +565,7 @@ class StatementCacheTest
       Db.finalize(seed)
       replay = Db.prepare(sql)
       expect_row("prepared write replay prefix", replay, 1)
-      write = Db.prepare("DELETE FROM qc_prepared_rows WHERE id = 2 RETURNING id")
+      write = Db.prepare(delete_sql)
       expect_row("prepared write", write, 2)
       Db.finalize(write)
       expect_row("replay after a prepared write", replay, 2)
@@ -575,6 +575,12 @@ class StatementCacheTest
       Db.query_cache_end
     end
     Db.exec("DROP TABLE qc_prepared_rows")
+  end
+
+  def test_prepared_write_completes_replay
+    prepared_write_completes_replay("DELETE FROM qc_prepared_rows WHERE id = 2 RETURNING id")
+    prepared_write_completes_replay("/* import */ DELETE FROM qc_prepared_rows WHERE id = 2 RETURNING id")
+    prepared_write_completes_replay("-- import\nDELETE FROM qc_prepared_rows WHERE id = 2 RETURNING id")
   end
 
   def run

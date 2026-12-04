@@ -833,13 +833,14 @@ module Db
 
   # Whether a statement's SQL writes, for one prepared rather than run
   # through `Db.write`. The Spinel shim asks SQLite (`sqlite3_stmt_readonly`);
-  # these bindings do not expose it, so the leading verb decides, and a CTE
-  # counts when its body holds a DML verb.
-  QC_WRITE_VERB = /\A\s*(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER)\b/i
-  QC_CTE_WRITE = /\A\s*WITH\b.*\b(INSERT|UPDATE|DELETE|REPLACE)\b/im
+  # these bindings do not expose it, so the leading verb decides (past any
+  # leading comments), and a CTE counts when its body holds a DML verb.
+  QC_LEADING_TRIVIA = %r{\A(?:\s+|/\*.*?\*/|--[^\n]*(?:\n|\z))*}m
+  QC_WRITE_VERB = /\A(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER)\b/i
+  QC_CTE_WRITE = /\AWITH\b.*\b(INSERT|UPDATE|DELETE|REPLACE)\b/im
 
   def self.write_sql?(sql)
-    s = sql.to_s
+    s = sql.to_s.sub(QC_LEADING_TRIVIA, "")
     s.match?(QC_WRITE_VERB) || s.match?(QC_CTE_WRITE)
   end
 
