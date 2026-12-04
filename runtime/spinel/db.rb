@@ -906,6 +906,32 @@ class DbConn
   # (#2475).
   def qc_clear
     qc_complete_partial_replays if !@qc_cursors.empty?
+    qc_forget_after_write
+  end
+
+  # A ROLLBACK runs even when a partial replay's completion fails: the
+  # transaction must end. The replays that could not read their rows
+  # refuse to re-run instead (they would skip rows by count).
+  def qc_clear_rollback
+    begin
+      qc_complete_partial_replays if !@qc_cursors.empty?
+    rescue StandardError
+      qc_mark_partial_stale
+    end
+    qc_forget_after_write
+  end
+
+  def qc_mark_partial_stale
+    i = 0
+    while i < @qc_cursors.length
+      c = @qc_cursors[i]
+      c.mark_stale if !c.nil? && !c.promoted && c.live_ptr.nil? && !c.qc_entry.eof
+      i += 1
+    end
+    nil
+  end
+
+  def qc_forget_after_write
     @qc_by_sql = {}
     @qc_recording = {}
     # A replay going on from a stmt `qc_end` left open cannot keep its
@@ -1111,6 +1137,7 @@ class DbConn
     end
     # The first consumer stopped before the end and this one wants more:
     # re-run the real statement and fast-forward past what was replayed.
+    qc_refuse_stale(c)
     ptr = c.preparable ? prepare_cached(e.qc_sql) : prepare_uncached(e.qc_sql)
     c.promote_to(ptr)
     n = 0
@@ -2634,7 +2661,8 @@ module Db
     out = nil
     # Any exec is (per the Db contract) DDL or a write — Rails
     # invalidates the whole query cache on write; so do we.
-    conn.qc_clear
+    rollback = sql.start_with?("ROLLBACK")
+    rollback ? conn.qc_clear_rollback : conn.qc_clear
     # Every pool's on this thread, as Rails' `clear_query_caches_for_current_thread`:
     # a connection a block set aside, a reader's on the same file among them,
     # would otherwise replay a read from before this write.
@@ -2643,10 +2671,10 @@ module Db
         home = f.home
         next if !home.nil? && home.closed
         held = f.held
-        held.qc_clear if !held.nil?
+        (rollback ? held.qc_clear_rollback : held.qc_clear) if !held.nil?
         end_snapshot(held) if !held.nil? && @slots[f.from].permit == slot.permit
         parked = f.connection
-        parked.qc_clear if f.parked && !parked.nil?
+        (rollback ? parked.qc_clear_rollback : parked.qc_clear) if f.parked && !parked.nil?
         end_snapshot(parked) if f.parked && !parked.nil? && @slots[f.slot].permit == slot.permit
       end
     end

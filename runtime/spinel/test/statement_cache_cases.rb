@@ -406,6 +406,41 @@ class StatementCacheTest
     Db.exec("DROP TABLE qc_later_rows")
   end
 
+  # A ROLLBACK ends the transaction even when a partial replay cannot read
+  # its rows first; that replay then refuses to re-run past its prefix.
+  def test_rollback_runs_when_completion_fails
+    Db.exec("CREATE TABLE qc_rollback_rows (id INTEGER PRIMARY KEY, value INTEGER)")
+    Db.exec("INSERT INTO qc_rollback_rows VALUES (1, 1), (2, -9223372036854775808)")
+    Db.with_connection do
+      Db.query_cache_begin
+      sql = "SELECT abs(value) FROM qc_rollback_rows ORDER BY id"
+      Db.exec("BEGIN")
+      Db.exec("INSERT INTO qc_rollback_rows VALUES (3, 3)")
+      seed = Db.prepare(sql)
+      expect_row("rollback seed", seed, 1)
+      Db.finalize(seed)
+      replay = Db.prepare(sql)
+      expect_row("rollback replay prefix", replay, 1)
+      Db.exec("ROLLBACK")
+      refused = false
+      begin
+        Db.step?(replay)
+      rescue StandardError
+        refused = true
+      ensure
+        Db.finalize(replay)
+      end
+      raise "a replay that could not complete before the ROLLBACK re-ran" if !refused
+      count = Db.prepare("SELECT count(*) FROM qc_rollback_rows")
+      expect_row("the ROLLBACK ran", count, 2)
+      Db.finalize(count)
+      Db.exec("BEGIN")
+      Db.exec("ROLLBACK")
+      Db.query_cache_end
+    end
+    Db.exec("DROP TABLE qc_rollback_rows")
+  end
+
   def run
     test_uncached_bind_and_step_errors
     test_finalize_after_bind_error
@@ -423,6 +458,7 @@ class StatementCacheTest
     test_uncached_write_keeps_partial_replay_rows
     test_capture_crossed_by_write_is_not_cached
     test_failed_completion_keeps_later_replays
+    test_rollback_runs_when_completion_fails
     nil
   end
 end

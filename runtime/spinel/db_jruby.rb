@@ -90,7 +90,7 @@ module Db
   # need. A replay handle has no PreparedStatement until it is promoted
   # (see `step?`).
   class Stmt
-    attr_accessor :pstmt, :rs, :executed, :cached, :sql, :capture, :replay, :row, :pos, :open, :done
+    attr_accessor :pstmt, :rs, :executed, :cached, :sql, :capture, :replay, :row, :pos, :open, :done, :stale
 
     def initialize(pstmt, cached)
       @pstmt = pstmt
@@ -104,6 +104,7 @@ module Db
       @pos = 0
       @open = nil
       @done = false
+      @stale = false
     end
   end
 
@@ -498,7 +499,7 @@ module Db
     record_query(sql)
     # Any exec is (per the Db contract) DDL or a write — Rails
     # invalidates the whole query cache on write; so do we.
-    complete_partial_replays
+    complete_before_write(sql)
     Fiber[:rh_qc_gen] = qc_generation + 1
     qcache = Fiber[:rh_qcache]
     qcache.clear unless qcache.nil?
@@ -530,7 +531,7 @@ module Db
       raise "Db.exec_returning: RETURNING needs SQLite 3.35 or newer; this driver bundles " + v.to_s
     end
     record_query(sql)
-    complete_partial_replays
+    complete_before_write(sql)
     Fiber[:rh_qc_gen] = qc_generation + 1
     qcache = Fiber[:rh_qcache]
     qcache.clear unless qcache.nil?
@@ -741,6 +742,9 @@ module Db
         return true
       end
       return false if hit[:eof]
+      if stmt.stale
+        raise ActiveRecord::StatementInvalid, "a cached read could not read its rows before a ROLLBACK; its remaining rows are no longer defined (see roundhouse #2475)"
+      end
       # Cached prefix exhausted without eof (the first consumer stopped
       # early) — promote to a real transient statement, fast-forwarded
       # past the rows already replayed.
@@ -830,15 +834,42 @@ module Db
     st = Stmt.new(nil, false)
     st.sql = sql
     st.replay = hit
-    (Fiber[:rh_qc_partials] ||= []) << st if !hit[:eof]
+    own_partials(true) << st if !hit[:eof]
     st
   end
+
+  # The fiber's own partial replays. Fiber storage is inherited by child
+  # fibers and threads as a shallow copy, so the list carries the fiber
+  # that made it: another fiber starts its own and never completes,
+  # removes or reads these.
+  def self.own_partials(create)
+    reg = Fiber[:rh_qc_partials]
+    return reg[1] if !reg.nil? && reg[0].equal?(Fiber.current)
+    return nil if !create
+    reg = [Fiber.current, []]
+    Fiber[:rh_qc_partials] = reg
+    reg[1]
+  end
+
+  # A ROLLBACK runs even when a partial replay's completion fails: the
+  # transaction must end. The replays that could not read their rows
+  # refuse to re-run instead (they would skip rows by count).
+  def self.complete_before_write(sql)
+    complete_partial_replays
+  rescue StandardError
+    raise if !sql.to_s.start_with?("ROLLBACK")
+    partials = own_partials(false)
+    partials.each { |st| st.stale = true } if !partials.nil?
+    Fiber[:rh_qc_partials] = nil
+    nil
+  end
+
 
   # As in db_cruby.rb: before a write, and before a block the cache is off
   # for, each partial replay reads the rest of its rows, so it never
   # re-runs its SQL after the write and skips rows by count (#2475).
   def self.complete_partial_replays
-    partials = Fiber[:rh_qc_partials]
+    partials = own_partials(false)
     return nil if partials.nil?
     # A handle leaves the list once its rows are read (or it is done), so
     # one that raises keeps itself and every later one for a retried write.

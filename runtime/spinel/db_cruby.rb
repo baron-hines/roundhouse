@@ -796,7 +796,7 @@ module Db
     note_data_write(sql)
     # Any exec is (per the Db contract) DDL or a write — Rails
     # invalidates the whole query cache on write; so do we.
-    complete_partial_replays
+    complete_before_write(sql)
     Fiber[:rh_qc_gen] = qc_generation + 1
     qcache = Fiber[:rh_qcache]
     qcache.clear unless qcache.nil?
@@ -1351,9 +1351,36 @@ module Db
   # read the rest first.
   def self.replay_handle(hit, sql)
     handle = { stmt: nil, row: nil, cached: false, replay: hit, pos: 0, sql: sql }
-    (Fiber[:rh_qc_partials] ||= []) << handle if !hit[:eof]
+    own_partials(true) << handle if !hit[:eof]
     handle
   end
+
+  # The fiber's own partial replays. Fiber storage is inherited by child
+  # fibers and threads as a shallow copy, so the list carries the fiber
+  # that made it: another fiber starts its own and never completes,
+  # removes or reads these.
+  def self.own_partials(create)
+    reg = Fiber[:rh_qc_partials]
+    return reg[1] if !reg.nil? && reg[0].equal?(Fiber.current)
+    return nil if !create
+    reg = [Fiber.current, []]
+    Fiber[:rh_qc_partials] = reg
+    reg[1]
+  end
+
+  # A ROLLBACK runs even when a partial replay's completion fails: the
+  # transaction must end. The replays that could not read their rows
+  # refuse to re-run instead (they would skip rows by count).
+  def self.complete_before_write(sql)
+    complete_partial_replays
+  rescue StandardError
+    raise if !sql.to_s.start_with?("ROLLBACK")
+    partials = own_partials(false)
+    partials.each { |h| h[:stale] = true } if !partials.nil?
+    Fiber[:rh_qc_partials] = nil
+    nil
+  end
+
 
   # A partial replay that re-ran its SQL after a write, or after a block
   # the cache is off for, would skip rows by count and drop or repeat
@@ -1361,7 +1388,7 @@ module Db
   # replay reads the rest of its rows now; the captured ones stay as
   # captured (#2475).
   def self.complete_partial_replays
-    partials = Fiber[:rh_qc_partials]
+    partials = own_partials(false)
     return nil if partials.nil?
     # A handle leaves the list once its rows are read (or it is done), so
     # one that raises keeps itself and every later one for a retried write.
@@ -1587,6 +1614,9 @@ module Db
         return true
       end
       return false if hit[:eof]
+      if entry[:stale]
+        raise ActiveRecord::StatementInvalid, "a cached read could not read its rows before a ROLLBACK; its remaining rows are no longer defined (see roundhouse #2475)"
+      end
       # Cached prefix exhausted without eof (original consumer stopped
       # early) — promote to a real transient statement, fast-forwarded
       # past the rows already replayed.
