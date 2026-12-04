@@ -1024,8 +1024,9 @@ module ActionView
       # `||` short-circuits before `.to_s` runs on a real String value.
       form_attrs[:class] = (form_class || "button_to").to_s
       button_attrs = render_attrs({ type: "submit" }.merge(inner_opts))
-      method_input = if !method.nil? && method.to_s != "post"
-                       %(<input type="hidden" name="_method" value="#{method}"#{hidden_autocomplete_attr}>)
+      method_text = method.nil? ? "post" : method.to_s
+      method_input = if method_text != "post"
+                       %(<input type="hidden" name="_method" value="#{method_text}"#{hidden_autocomplete_attr}>)
                      else
                        ""
                      end
@@ -1035,7 +1036,7 @@ module ActionView
       # position Rails puts it.
       # Through the one choke point, so the broadcast-render omission
       # above covers button_to forms too.
-      auth_token_input = csrf_token_hidden_input_for(href.to_s, method.nil? ? "post" : method.to_s)
+      auth_token_input = csrf_token_hidden_input_for(href.to_s, method_text)
       %(<form#{render_attrs(form_attrs)}>#{method_input}<button#{button_attrs}>#{html_escape(text)}</button>#{auth_token_input}</form>)
     end
   
@@ -1660,14 +1661,15 @@ module ActionView
       attrs.delete(:format)
       attrs.delete(:builder)
       url = opts.fetch(:url, nil)
-      action = url.nil? ? "" : %( action="#{html_escape(url.to_s)}")
+      url_text = url.nil? ? nil : url.to_s
+      action = url_text.nil? ? "" : %( action="#{html_escape(url_text)}")
       # Stringify at this boundary: `opts.fetch` is Hash[Symbol, untyped]
       # and a gradual Value must not cross into `method_override_input`'s
       # `String | Symbol` param (rust `&str`). Same shape as `mail_to`.
-      method = opts.fetch(:method, :post)
+      method_text = opts.fetch(:method, :post).to_s
       %(<form#{render_attrs(attrs)}#{action} accept-charset="UTF-8" method="post">) +
-        method_override_input(method.to_s) +
-        csrf_token_hidden_input_for(url.nil? ? "" : url.to_s, method.to_s) +
+        method_override_input(method_text) +
+        csrf_token_hidden_input_for(url_text.to_s, method_text) +
         "</form>"
     end
 
