@@ -834,17 +834,30 @@ module Db
   # Whether a statement's SQL writes, for one prepared rather than run
   # through `Db.write`. The Spinel shim asks SQLite (`sqlite3_stmt_readonly`);
   # these bindings do not expose it, so the leading verb decides (past any
-  # leading comments), and a CTE counts when its body holds a DML verb.
+  # leading comments), and for a CTE the verb after its definitions.
   QC_LEADING_TRIVIA = %r{\A(?:\s+|/\*.*?\*/|--[^\n]*(?:\n|\z))*}m
   QC_WRITE_VERB = /\A(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER)\b/i
-  QC_CTE_WRITE = /\AWITH\b.*\b(INSERT|UPDATE|DELETE|REPLACE)\b/im
   # Quoted literals, quoted identifiers and comments, whose words are not verbs.
   QC_NOT_SQL_WORDS = %r{'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\]|/\*.*?\*/|--[^\n]*}m
 
   def self.write_sql?(sql)
     s = sql.to_s.sub(QC_LEADING_TRIVIA, "")
     return true if s.match?(QC_WRITE_VERB)
-    s.match?(/\AWITH\b/i) && s.gsub(QC_NOT_SQL_WORDS, " ").match?(QC_CTE_WRITE)
+    return false if !s.match?(/\AWITH\b/i)
+    # A CTE's own statement is the first verb outside its parenthesised
+    # definitions; a DML word inside them (or a `REPLACE()` call) is not it.
+    depth = 0
+    s.gsub(QC_NOT_SQL_WORDS, " ").scan(/[()]|[A-Za-z_]+/) do |tok|
+      if tok == "("
+        depth += 1
+      elsif tok == ")"
+        depth -= 1
+      elsif depth == 0
+        verb = tok.upcase
+        return %w[INSERT UPDATE DELETE REPLACE].include?(verb) if %w[SELECT VALUES INSERT UPDATE DELETE REPLACE].include?(verb)
+      end
+    end
+    false
   end
 
   # A prepared write first completes this fiber's partial replays and marks

@@ -562,6 +562,9 @@ class StatementCacheTest
       label = Db.prepare("WITH labels AS (SELECT 'DELETE' AS label) SELECT label FROM labels")
       raise "literal read row" if !Db.step?(label)
       Db.finalize(label)
+      swap = Db.prepare("WITH t AS (SELECT REPLACE('a', 'a', 'b') AS n) SELECT n FROM t")
+      raise "replace() read row" if !Db.step?(swap)
+      Db.finalize(swap)
       n = 1
       while Db.step?(replay)
         n += 1
