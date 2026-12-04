@@ -17,10 +17,26 @@ use crate::ty::Ty;
 
 pub fn mark_cloned_models(app: &mut App) {
     let models: HashSet<ClassId> = app.models.iter().map(|m| m.name.clone()).collect();
-    let mut cloned: HashSet<ClassId> = HashSet::default();
-    let mut visit = |body: &mut Expr| collect(body, &models, &mut cloned);
-    super::for_each_hook_body(app, &mut visit);
-    super::for_each_test_body(app, &mut visit);
+    // A table-less STI subclass is a library class: its clone is the model's it descends from.
+    let parents: crate::det::HashMap<ClassId, ClassId> = app
+        .library_classes
+        .iter()
+        .filter_map(|c| c.parent.clone().map(|p| (c.name.clone(), p)))
+        .collect();
+    let model_of = |id: &ClassId| -> Option<ClassId> {
+        let mut at = id.clone();
+        for _ in 0..32 {
+            if models.contains(&at) {
+                return Some(at);
+            }
+            at = parents.get(&at)?.clone();
+        }
+        None
+    };
+    let mut receivers: HashSet<ClassId> = HashSet::default();
+    super::for_each_owned_hook_body(app, &mut |owner, body| collect(body, owner, &mut receivers));
+    super::for_each_test_body(app, &mut |body| collect(body, None, &mut receivers));
+    let mut cloned: HashSet<ClassId> = receivers.iter().filter_map(model_of).collect();
     if cloned.is_empty() {
         return;
     }
@@ -42,15 +58,22 @@ pub fn mark_cloned_models(app: &mut App) {
     }
 }
 
-fn collect(expr: &Expr, models: &HashSet<ClassId>, out: &mut HashSet<ClassId>) {
-    expr.node.for_each_child(&mut |child| collect(child, models, out));
-    let ExprNode::Send { recv: Some(recv), method, args, block, .. } = &*expr.node else { return };
+fn collect(expr: &Expr, owner: Option<&ClassId>, out: &mut HashSet<ClassId>) {
+    expr.node.for_each_child(&mut |child| collect(child, owner, out));
+    let ExprNode::Send { recv, method, args, block, .. } = &*expr.node else { return };
     if method.as_str() != "clone" || !args.is_empty() || block.is_some() {
         return;
     }
-    if let Some(Ty::Class { id, .. }) = &recv.ty
-        && models.contains(id)
-    {
-        out.insert(id.clone());
+    match recv.as_ref().map(|r| (&*r.node, &r.ty)) {
+        Some((_, Some(Ty::Class { id, .. }))) => {
+            out.insert(id.clone());
+        }
+        // The implicit self of the class whose method this is.
+        None | Some((ExprNode::SelfRef, _)) => {
+            if let Some(owner) = owner {
+                out.insert(owner.clone());
+            }
+        }
+        _ => {}
     }
 }

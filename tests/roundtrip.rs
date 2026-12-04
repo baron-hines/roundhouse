@@ -86,6 +86,7 @@ fn tiny_blog_round_trips() {
         enum_defaults: Default::default(),
         class_attr_defaults: Default::default(),
         lexical_json_shadow: false,
+        shares_attributes_with_clones: false,
         singleton_coders: Vec::new(),
         sti_subclass_names: Vec::new(),
         mixin_sends: Vec::new(),

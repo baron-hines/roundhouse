@@ -42,14 +42,27 @@ pub(super) fn apply(
             continue;
         }
         let inner = unshared_name(method.name.as_str());
+        // A `yield` with no `&block` named: the wrapper names one, or the moved body would yield to nothing.
+        let names_block = method.block_param.is_none() && yields(&method.body);
+        let mut args = forwarded_args(method);
+        if names_block {
+            args = if args.is_empty() { "&__shared_block".to_string() } else { format!("{args}, &__shared_block") };
+        }
+        let formals = if names_block { "(&__shared_block)" } else { "" };
+        // `ensure`: a writer that raises after a write has still written it, and Rails' peers would read it.
+        let source = format!(
+            "def __wrap{formals}\n  begin\n    {inner}({args})\n  ensure\n    __share_columns\n  end\nend\n"
+        );
+        let mut parsed = crate::runtime_src::parse_methods(&source)
+            .unwrap_or_else(|e| panic!("clone_share wrapper for `{}` does not parse: {e}", method.name.as_str()));
+        let wrapper = parsed.remove(0);
         let mut moved = method.clone();
         moved.name = Symbol::from(inner.as_str());
-        let args = forwarded_args(method);
-        let source = format!(
-            "def __wrap\n  __shared_result = {inner}({args})\n  __share_columns\n  __shared_result\nend\n"
-        );
-        let Ok(mut parsed) = crate::runtime_src::parse_methods(&source) else { continue };
-        method.body = parsed.remove(0).body;
+        if names_block {
+            moved.block_param = wrapper.block_param.clone();
+            method.block_param = wrapper.block_param;
+        }
+        method.body = wrapper.body;
         if let Some(info) = classes.get_mut(&model.name)
             && let Some(sig) = info.instance_methods.get(&method.name).cloned()
         {
@@ -59,8 +72,9 @@ pub(super) fn apply(
     }
     methods.extend(added);
 
-    let params = columns.iter().map(|(n, _)| n.as_str().trim_start_matches('@')).collect::<Vec<_>>();
-    let assigns = params.iter().map(|p| format!("  @{p} = {p}\n")).collect::<String>();
+    // Positional names, not the columns': a column may be named like a keyword (`end`), which no local can be.
+    let params = (0..columns.len()).map(|i| format!("v{i}")).collect::<Vec<_>>();
+    let assigns = params.iter().zip(&columns).map(|(p, (ivar, _))| format!("  {} = {p}\n", ivar.as_str())).collect::<String>();
     let source = format!(
         "def clone\n  {PEERS} = [self] if {PEERS}.nil?\n  copy = super\n  {PEERS} << copy\n  copy\nend\n\
          def __share_columns\n  peers = {PEERS}\n  return nil if peers.nil?\n  \
@@ -69,17 +83,24 @@ pub(super) fn apply(
         ivars = columns.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", "),
         list = params.join(", "),
     );
-    let Ok(synth) = crate::runtime_src::parse_methods(&source) else { return };
+    let synth = crate::runtime_src::parse_methods(&source)
+        .unwrap_or_else(|e| panic!("clone_share methods for `{}` do not parse: {e}", model.name.0.as_str()));
     let model_ty = Ty::Class { id: model.name.clone(), args: vec![].into() };
     if let Some(info) = classes.get_mut(&model.name) {
         info.instance_methods.insert(Symbol::from("clone"), super::fn_sig(vec![], model_ty));
         info.instance_methods.insert(Symbol::from("__share_columns"), super::fn_sig(vec![], Ty::Nil));
         info.instance_methods.insert(
             Symbol::from("__adopt_columns"),
-            super::fn_sig(params.iter().zip(&columns).map(|(p, (_, ty))| (Symbol::from(*p), ty.clone())).collect(), Ty::Nil),
+            super::fn_sig(params.iter().zip(&columns).map(|(p, (_, ty))| (Symbol::from(p.as_str()), ty.clone())).collect(), Ty::Nil),
         );
     }
     methods.extend(synth);
+}
+
+fn yields(expr: &Expr) -> bool {
+    let mut found = matches!(&*expr.node, ExprNode::Yield { .. });
+    expr.node.for_each_child(&mut |child| found = found || yields(child));
+    found
 }
 
 fn writes_any(expr: &Expr, ivars: &crate::det::HashSet<&str>) -> bool {
@@ -123,11 +144,11 @@ fn forwarded_args(method: &MethodDef) -> String {
     out.join(", ")
 }
 
+// Every character outside an identifier's spelled out, so an operator's name (`[]=`, `-@`) makes one too.
 fn unshared_name(name: &str) -> String {
-    let stem = match name {
-        "[]=" => "index_set".to_string(),
-        "[]" => "index".to_string(),
-        _ => name.replace('=', "_set").replace('?', "_p").replace('!', "_bang"),
-    };
+    let stem: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c.to_string() } else { format!("_{:x}", c as u32) })
+        .collect();
     format!("__unshared_{stem}")
 }

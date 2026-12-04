@@ -12,6 +12,14 @@ pub const ACCOUNT: &str = r#"class Account < ActiveRecord::Base
     self.token = token + "!"
   end
 
+  def note_from
+    self.note = yield
+  end
+
+  def copy
+    clone
+  end
+
   def self.edited(id)
     account = Account.find(id)
     copy = account.clone
@@ -51,6 +59,9 @@ raise "a clone of a clone shares too" unless Account.chained(a.id).token == "thi
 other = Account.create(token: "u", note: "m")
 other.roll_token
 raise "an unrelated record: #{a.token.inspect}" unless a.token == "t"
+copy = a.copy
+copy.note_from { "yielded" }
+raise "an implicit-self clone shares, through a yielding writer: #{a.note.inspect}" unless a.note == "yielded"
 puts "record clone passed"
 "##
     .to_string()
