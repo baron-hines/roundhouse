@@ -33,7 +33,7 @@ pub(super) fn apply(
     let column_ivars: crate::det::HashSet<&str> = columns.iter().map(|(n, _)| n.as_str().trim_start_matches('@')).collect();
 
     let mut added: Vec<MethodDef> = Vec::new();
-    for method in methods.iter_mut() {
+    for (index, method) in methods.iter_mut().enumerate() {
         if method.receiver != MethodReceiver::Instance
             || method.name.as_str() == "initialize"
             || !writes_any(&method.body, &column_ivars)
@@ -41,7 +41,7 @@ pub(super) fn apply(
         {
             continue;
         }
-        let inner = unshared_name(method.name.as_str());
+        let inner = unshared_name(index, method.name.as_str());
         // A `yield` with no `&block` named: the wrapper names one, or the moved body would yield to nothing.
         let names_block = method.block_param.is_none() && yields(&method.body);
         let mut args = forwarded_args(method);
@@ -144,11 +144,12 @@ fn forwarded_args(method: &MethodDef) -> String {
     out.join(", ")
 }
 
-// Every character outside an identifier's spelled out, so an operator's name (`[]=`, `-@`) makes one too.
-fn unshared_name(name: &str) -> String {
+// Every character outside an identifier's spelled out, so an operator's name (`[]=`, `-@`) makes one too; the index
+// keeps two names that spell out alike (`token=`, `token_3d`) apart.
+fn unshared_name(index: usize, name: &str) -> String {
     let stem: String = name
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c.to_string() } else { format!("_{:x}", c as u32) })
         .collect();
-    format!("__unshared_{stem}")
+    format!("__unshared{index}_{stem}")
 }

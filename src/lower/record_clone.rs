@@ -34,8 +34,19 @@ pub fn mark_cloned_models(app: &mut App) {
         None
     };
     let mut receivers: HashSet<ClassId> = HashSet::default();
-    super::for_each_owned_hook_body(app, &mut |owner, body| collect(body, owner, &mut receivers));
+    super::for_each_hook_body(app, &mut |body| collect(body, None, &mut receivers));
     super::for_each_test_body(app, &mut |body| collect(body, None, &mut receivers));
+    // A bare `clone` is the record's only in an instance method; in a class method it copies the class.
+    for m in &app.models {
+        for method in m.methods().filter(|d| d.receiver == crate::dialect::MethodReceiver::Instance) {
+            collect(&method.body, Some(&m.name), &mut receivers);
+        }
+    }
+    for c in &app.library_classes {
+        for method in c.methods.iter().filter(|d| d.receiver == crate::dialect::MethodReceiver::Instance) {
+            collect(&method.body, Some(&c.name), &mut receivers);
+        }
+    }
     let mut cloned: HashSet<ClassId> = receivers.iter().filter_map(model_of).collect();
     if cloned.is_empty() {
         return;
