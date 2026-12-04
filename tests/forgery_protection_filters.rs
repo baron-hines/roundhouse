@@ -200,6 +200,7 @@ fn the_last_declared_strategy_picks_the_handler() {
     ]);
     let rooms = get(&files, "rooms_controller.rb");
     assert!(rooms.contains("verify_authenticity_token_or_reset_session"), "{rooms}");
+    assert_eq!(rooms.matches("verify_authenticity_token").count(), 1, "{rooms}");
     let notes = get(&files, "notes_controller.rb");
     assert!(notes.contains("verify_authenticity_token") && !notes.contains("_or_"), "{notes}");
 }

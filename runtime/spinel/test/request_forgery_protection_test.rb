@@ -209,11 +209,13 @@ class RequestForgeryProtectionTest < Minitest::Test
   def test_a_null_session_runs_the_action_on_an_empty_unwritten_session
     c = controller(method: "POST")
     c.session[:user_id] = "7"
+    ActionController::Current.request.session[:user_id] = "7"
     c.flash[:notice] = "kept"
     c.cookies["tag_filters"] = "x"
     c.verify_authenticity_token_or_null_session
     refute c.performed?
     assert_nil c.session[:user_id]
+    assert_nil ActionController::Current.request.session[:user_id]
     assert_nil c.flash[:notice]
     c.cookies["later"] = "y"
     assert_empty c.cookies.pending

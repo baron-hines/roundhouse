@@ -2261,7 +2261,6 @@ fn build_filter_preamble(
             // answers 422 on a forged request — so the chain halts
             // after it.
             if f.target.as_str() == VERIFY_AUTHENTICITY_TOKEN {
-                // The other two strategies answer nothing, so the chain runs on into the action.
                 let handler = match forgery_strategy.as_str() {
                     "null_session" => Some("verify_authenticity_token_or_null_session"),
                     "reset_session" => Some("verify_authenticity_token_or_reset_session"),
@@ -2271,7 +2270,8 @@ fn build_filter_preamble(
                     Some(name) => Filter { target: Symbol::from(name), ..f.clone() },
                     None => f.clone(),
                 };
-                preamble.push(PreambleStmt::Call { filter, halt_check: handler.is_none() });
+                // (a halt check on every handler: the strict targets' null session still answers 422)
+                preamble.push(PreambleStmt::Call { filter, halt_check: true });
             }
             return;
         };
@@ -2355,6 +2355,15 @@ fn build_filter_preamble(
                         && filter_is_spliceable(filter, own_privs)
                     {
                         continue; // inlined into action bodies upstream
+                    }
+                    // Rails re-registers the one forgery callback where it is declared again, so an earlier one goes.
+                    if filter.target.as_str() == VERIFY_AUTHENTICITY_TOKEN {
+                        let is_forgery = |p: &PreambleStmt| {
+                            matches!(p, PreambleStmt::Call { filter, .. }
+                                if filter.target.as_str().starts_with(VERIFY_AUTHENTICITY_TOKEN))
+                        };
+                        preamble.retain(|p| !is_forgery(p));
+                        prepends.retain(|p| !is_forgery(p));
                     }
                     push_call(filter, if filter.prepend { &mut prepends } else { &mut preamble });
                 }

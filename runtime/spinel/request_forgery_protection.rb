@@ -53,11 +53,15 @@ module ActionController
     # flash and cookie jar, and none of them is written back.
     def verify_authenticity_token_or_null_session
       return nil if verified_request?
-      assign_http_session(ActionDispatch::Session.new)
+      empty = ActionDispatch::Session.new
+      assign_http_session(empty)
       @flash = ActionDispatch::Flash.new
       self.cookies = ActionController::CookieJar.new.discard_writes
       req = ActionController::Current.request
-      req.session_options[:skip] = true unless req.nil?
+      unless req.nil?
+        req.session = empty
+        req.session_options[:skip] = true
+      end
       nil
     end
 
