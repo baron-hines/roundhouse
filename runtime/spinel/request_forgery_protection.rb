@@ -20,9 +20,8 @@ module ActionController
         verb = @request_method.to_s
         return true if verb == "" || verb == "GET" || verb == "HEAD"
         expected = session[:_csrf_token].to_s
-        return true if AuthenticityToken.valid?(
-          Params.str(params, "authenticity_token", ""), expected)
-        return AuthenticityToken.valid?(csrf_header_token, expected)
+        return RequestForgeryProtection.any_token_valid?(
+          [Params.str(params, "authenticity_token", ""), csrf_header_token], expected, @request_path.to_s, verb)
       end
       verb = req.request_method
       return true if verb == "GET" || verb == "HEAD"
@@ -45,10 +44,9 @@ module ActionController
         return site == "" && !req.ssl?
       end
       expected = session[:_csrf_token].to_s
-      return true if AuthenticityToken.valid?(
-        Params.str(params, "authenticity_token", ""), expected)
-      AuthenticityToken.valid?(
-        req.env.fetch("HTTP_X_CSRF_TOKEN", "").to_s, expected)
+      RequestForgeryProtection.any_token_valid?(
+        [Params.str(params, "authenticity_token", ""), req.env.fetch("HTTP_X_CSRF_TOKEN", "").to_s],
+        expected, req.path.to_s, verb)
     end
   end
 
@@ -113,6 +111,15 @@ module ActionController
       return false if origin.empty?
       return true if app.action_cable_allow_same_origin_as_host && origin == host_origin
       app.action_cable_origin_listed?(origin)
+    end
+
+    # Rails' `any_authenticity_token_valid?`: the form's token or the header's, each the page's (global or real) or the
+    # token of the form that posts to this path with this method (per-form CSRF tokens).
+    def self.any_token_valid?(tokens, expected, path, verb)
+      tokens.any? do |given|
+        ActionController::AuthenticityToken.valid?(given, expected) ||
+          ActionController::AuthenticityToken.valid_for?(given, expected, path, verb)
+      end
     end
 
     # Constant-time unmask + compare (AuthenticityToken).
