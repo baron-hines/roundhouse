@@ -203,6 +203,9 @@ def token_of(body, path = nil)
     body.scan(%r{<form\b[^>]*>.*?</form>}m).each do |f|
       action = f[/\baction="([^"]*)"/, 1].to_s.gsub("&amp;", "&").sub(%r{\Ahttps?://[^/]+}, "").sub(/[?#].*/, "").chomp("/")
       next unless action == want
+      # (a `_method` override's form has the token of that verb, not POST's)
+      override = f[/name="_method"[^>]*value="([^"]+)"/, 1] || f[/value="([^"]+)"[^>]*name="_method"/, 1]
+      next if override && override.downcase != "post"
       t = f[/name="authenticity_token"[^>]*value="([^"]+)"/, 1] || f[/value="([^"]+)"[^>]*name="authenticity_token"/, 1]
       return t if t
     end

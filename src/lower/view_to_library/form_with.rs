@@ -84,7 +84,7 @@ pub(super) fn emit_form_tag_inline(args: &[Expr], block: &Expr, ctx: &ViewCtx) -
         id_prefix: String::new(),
     };
     let mut out: Vec<Expr> = Vec::new();
-    let comps = bind_action(&mut out, comps, "tag_form_action");
+    let comps = bind_action(&mut out, comps, "tag_form_action_rh");
     out.push(emit_open_form_tag(&comps, ctx, false));
     out.push(accumulator_append_call(csrf_token_input_for(&comps.action, &comps.method), ctx));
     out.extend(walk_body(body, &ctx.inlined()));
@@ -184,9 +184,17 @@ pub(super) fn emit_form_with_blockless(args: &[Expr], ctx: &ViewCtx) -> Option<V
         id_prefix: String::new(),
     };
     let mut out: Vec<Expr> = form_with_entry(ctx).into_iter().collect();
-    let comps = bind_action(&mut out, comps, "form_action");
+    let comps = bind_action(&mut out, comps, "form_action_rh");
     out.push(emit_open_form_tag(&comps, ctx, false));
     if !is_get(&comps.method) {
+        // (bound once: the override and the token read one evaluation of `method:`)
+        let method_var = Symbol::from("form_method_rh");
+        out.push(Expr::new(
+            Span::synthetic(),
+            ExprNode::Assign { target: LValue::Var { id: VarId(0), name: method_var.clone() }, value: method },
+        ));
+        let method = Expr::new(Span::synthetic(), ExprNode::Var { id: VarId(0), name: method_var });
+        let comps = FormWithComponents { method: method.clone(), ..comps };
         out.push(accumulator_append_call(view_helpers_call("method_override_input", vec![method]), ctx));
         if sends_token(&comps.opts_entries) {
             out.push(accumulator_append_call(csrf_token_input_for(&comps.action, &comps.method), ctx));

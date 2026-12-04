@@ -1072,7 +1072,8 @@ module ActionView
     # with no action carries the page's token, as Rails gives one.
     def self.form_authenticity_token_for(action, method)
       return form_authenticity_token if action.empty?
-      ActionController.masked_authenticity_token_for(action, method)
+      # A `method: :get` form here still posts (its markup is method="post" with no override), so its token is POST's.
+      ActionController.masked_authenticity_token_for(action, method.downcase == "get" ? "post" : method)
     end
   
     # Empty when no policy is configured. The ruby family reopens this

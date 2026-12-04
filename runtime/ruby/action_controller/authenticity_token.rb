@@ -136,20 +136,40 @@ module ActionController
       MessageDigest.hmac_sha256(raw, path + "#" + method.downcase)
     end
 
-    # Rails' `normalize_action_path`: the URL's path alone, as `URI(action).path` reads it, its trailing "/" dropped.
+    # Rails' `normalize_action_path`: the URL's path alone (its query and fragment off first, so a URL in the query is no
+    # authority), its trailing "/" dropped; a relative one appended to the request's path, as
+    # `normalize_relative_action_path` appends it.
     def self.action_path(action)
       path = action
-      scheme = path.index("://")
-      if !scheme.nil?
-        rest = path[scheme + 3, path.length - scheme - 3].to_s
-        slash = rest.index("/")
-        path = slash.nil? ? "" : rest[slash, rest.length - slash].to_s
-      end
       cut = path.index("?")
       path = path[0, cut].to_s unless cut.nil?
       cut = path.index("#")
       path = path[0, cut].to_s unless cut.nil?
+      authority = path.start_with?("//") ? 0 : scheme_end(path)
+      if authority >= 0
+        rest = path[authority + 2, path.length - authority - 2].to_s
+        slash = rest.index("/")
+        path = slash.nil? ? "" : rest[slash, rest.length - slash].to_s
+      elsif !path.empty? && !path.start_with?("/")
+        req = Current.request
+        base = req.nil? ? "" : req.path.to_s
+        path = (base + "/" + path).gsub("/./", "/")
+      end
       chomp_slash(path)
+    end
+
+    # Where a leading `scheme:` ends, before its "//": a letter, then letters, digits, "+", "-" or "."; -1 for none.
+    def self.scheme_end(path)
+      colon = path.index("://")
+      return -1 if colon.nil? || colon == 0
+      i = 0
+      while i < colon
+        c = path[i, 1].to_s
+        letter = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z")
+        return -1 unless letter || (i > 0 && ((c >= "0" && c <= "9") || c == "+" || c == "-" || c == "."))
+        i += 1
+      end
+      colon + 1
     end
 
     def self.chomp_slash(path)

@@ -18,6 +18,7 @@ module ActionController
     def self.valid_for?: (String given, String expected_b64, String path, String method) -> bool
     def self.hmac_form: (String raw, String path, String method) -> String
     def self.action_path: (String action) -> String
+    def self.scheme_end: (String path) -> Integer
     def self.chomp_slash: (String path) -> String
   end
 

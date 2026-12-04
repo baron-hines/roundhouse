@@ -111,4 +111,24 @@ class AuthenticityTokenTest < Minitest::Test
     req.path = "/logout"
     refute ActionController.csrf_per_form_valid?(token, secret, "", "POST")
   end
+
+  def test_an_action_path_is_the_url_path_alone
+    at = ActionController::AuthenticityToken
+    assert_equal "/save", at.action_path("/save?return_to=https://example.com/done")
+    assert_equal "/save", at.action_path("//example.com/save/")
+    assert_equal "/save", at.action_path("https://example.com/save#x")
+    assert_equal "", at.action_path("https://example.com")
+    req = ActionDispatch::Request.new
+    req.path = "/settings/edit"
+    ActionController::Current.request = req
+    assert_equal "/settings/edit/save", at.action_path("save")
+    assert_equal "/settings/edit/save", at.action_path("./save")
+  end
+
+  def test_a_get_form_that_posts_carries_posts_token
+    html = ActionView::ViewHelpers.button_to("Go", "/search", method: :get)
+    token = html[/name="authenticity_token" value="([^"]+)"/, 1]
+    secret = ActionController::Current.session[:_csrf_token].to_s
+    assert ActionController::AuthenticityToken.valid_for?(token, secret, "/search", "POST")
+  end
 end
