@@ -39,11 +39,17 @@ pub fn mark_cloned_models(app: &mut App) {
     // A bare `clone` is the record's only in an instance method; in a class method it copies the class.
     for m in &app.models {
         for method in m.methods().filter(|d| d.receiver == crate::dialect::MethodReceiver::Instance) {
+            for default in method.params.iter().filter_map(|p| p.default.as_ref()) {
+                collect(default, Some(&m.name), &mut receivers);
+            }
             collect(&method.body, Some(&m.name), &mut receivers);
         }
     }
     for c in &app.library_classes {
         for method in c.methods.iter().filter(|d| d.receiver == crate::dialect::MethodReceiver::Instance) {
+            for default in method.params.iter().filter_map(|p| p.default.as_ref()) {
+                collect(default, Some(&c.name), &mut receivers);
+            }
             collect(&method.body, Some(&c.name), &mut receivers);
         }
     }
