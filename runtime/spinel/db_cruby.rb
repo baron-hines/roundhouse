@@ -1402,6 +1402,16 @@ module Db
     i = 0
     while i < partials.length
       handle = partials[i]
+      if handle[:read_ahead]
+        # It took over a completion's open stmt: it stays on the list while
+        # that stmt is open, so a later write still marks it stale.
+        if handle[:stmt].nil?
+          partials.delete_at(i)
+        else
+          i += 1
+        end
+        next
+      end
       hit = handle[:replay]
       if hit.nil? || hit[:eof] || handle[:done] || handle[:closed]
         partials.delete_at(i)
@@ -1455,7 +1465,7 @@ module Db
   # next needs the stmt, as on the Spinel shim.
   def self.mark_live_replays_stale
     partials = own_partials(false)
-    partials.each { |h| h[:stale] = true if h[:live] } if !partials.nil?
+    partials.each { |h| h[:stale] = true if h[:live] || h[:read_ahead] } if !partials.nil?
     nil
   end
 
@@ -1659,6 +1669,7 @@ module Db
         entry[:open][live[:stmt]] = entry
         entry[:replay] = nil
         entry[:promoted] = true
+        entry[:read_ahead] = true
         entry[:row] = live[:row]
         return true
       end
@@ -1677,6 +1688,7 @@ module Db
       entry[:row] = row
       return !row.nil?
     end
+    raise ActiveRecord::StatementInvalid, "a cached read crossed a write before it could read its remaining rows; they are no longer defined (see roundhouse #2475)" if entry[:stale]
     row = entry[:stmt].step
     entry[:row] = row
     if (c = entry[:capture])

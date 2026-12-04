@@ -493,6 +493,33 @@ class StatementCacheTest
         Db.query_cache_end if write
       end
     end
+    # A replay that took over the completion's open statement still
+    # refuses once a write crosses it.
+    Db.with_connection do
+      Db.query_cache_begin
+      seed = Db.prepare(sql)
+      expect_row("bounded seed", seed, 1)
+      Db.finalize(seed)
+      replay = Db.prepare(sql)
+      expect_row("bounded replay prefix", replay, 1)
+      Db.query_cache_end
+      n = 1
+      while n < 257
+        raise "bounded replay ended at " + n.to_s if !Db.step?(replay)
+        n += 1
+      end
+      Db.exec("INSERT INTO qc_bounded_other VALUES (2)")
+      refused = false
+      begin
+        Db.step?(replay)
+      rescue StandardError => e
+        raise e if !e.message.include?("no longer defined")
+        refused = true
+      ensure
+        Db.finalize(replay)
+      end
+      raise "a replay past its completed rows read on across a write" if !refused
+    end
     Db.exec("DROP TABLE qc_bounded_other")
     Db.exec("DROP TABLE qc_bounded_rows")
   end

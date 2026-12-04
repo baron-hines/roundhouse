@@ -90,7 +90,7 @@ module Db
   # need. A replay handle has no PreparedStatement until it is promoted
   # (see `step?`).
   class Stmt
-    attr_accessor :pstmt, :rs, :executed, :cached, :sql, :capture, :replay, :row, :pos, :open, :done, :stale, :live
+    attr_accessor :pstmt, :rs, :executed, :cached, :sql, :capture, :replay, :row, :pos, :open, :done, :stale, :live, :read_ahead
 
     def initialize(pstmt, cached)
       @pstmt = pstmt
@@ -106,6 +106,7 @@ module Db
       @done = false
       @stale = false
       @live = nil
+      @read_ahead = false
     end
   end
 
@@ -756,6 +757,7 @@ module Db
         stmt.replay = nil
         stmt.open = live.open
         stmt.open[live.pstmt] = stmt
+        stmt.read_ahead = true
         return true
       end
       # Cached prefix exhausted without eof (the first consumer stopped
@@ -772,6 +774,7 @@ module Db
       stmt.pos.times { stmt.rs.next }
       return stmt.rs.next
     end
+    raise ActiveRecord::StatementInvalid, "a cached read crossed a write before it could read its remaining rows; they are no longer defined (see roundhouse #2475)" if stmt.stale
     ensure_executed(stmt)
     ok = stmt.rs.next
     if (c = stmt.capture)
@@ -896,6 +899,16 @@ module Db
     k = 0
     while k < partials.length
       st = partials[k]
+      if st.read_ahead
+        # It took over a completion's open ResultSet: it stays on the list
+        # while that is open, so a later write still marks it stale.
+        if st.pstmt.nil?
+          partials.delete_at(k)
+        else
+          k += 1
+        end
+        next
+      end
       hit = st.replay
       if hit.nil? || hit[:eof] || st.done
         partials.delete_at(k)
@@ -960,7 +973,7 @@ module Db
   # when it next needs it, as on the other shims.
   def self.mark_live_replays_stale
     partials = own_partials(false)
-    partials.each { |st| st.stale = true if !st.live.nil? } if !partials.nil?
+    partials.each { |st| st.stale = true if !st.live.nil? || st.read_ahead } if !partials.nil?
     nil
   end
 
