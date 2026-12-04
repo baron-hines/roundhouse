@@ -1661,15 +1661,16 @@ module ActionView
       attrs.delete(:format)
       attrs.delete(:builder)
       url = opts.fetch(:url, nil)
-      url_text = url.nil? ? nil : url.to_s
-      action = url_text.nil? ? "" : %( action="#{html_escape(url_text)}")
+      has_url = !url.nil?
+      url_text = url.to_s
+      action = has_url ? %( action="#{html_escape(url_text)}") : ""
       # Stringify at this boundary: `opts.fetch` is Hash[Symbol, untyped]
       # and a gradual Value must not cross into `method_override_input`'s
       # `String | Symbol` param (rust `&str`). Same shape as `mail_to`.
       method_text = opts.fetch(:method, :post).to_s
       %(<form#{render_attrs(attrs)}#{action} accept-charset="UTF-8" method="post">) +
         method_override_input(method_text) +
-        csrf_token_hidden_input_for(url_text.to_s, method_text) +
+        csrf_token_hidden_input_for(url_text, method_text) +
         "</form>"
     end
 
