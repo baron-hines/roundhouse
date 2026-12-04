@@ -447,6 +447,7 @@ class StatementCacheTest
   def test_rollback_runs_when_completion_fails
     rollback_runs_when_completion_fails("ROLLBACK")
     rollback_runs_when_completion_fails("  rollback")
+    rollback_runs_when_completion_fails("/* cleanup */ ROLLBACK")
   end
 
   # A completion reads at most QC_COMPLETE_ROWS rows for a replay; past them

@@ -2697,7 +2697,7 @@ module Db
     out = nil
     # Any exec is (per the Db contract) DDL or a write — Rails
     # invalidates the whole query cache on write; so do we.
-    rollback = sql.strip.upcase.start_with?("ROLLBACK")
+    rollback = conn.qc_skip_sql_trivia(sql).upcase.start_with?("ROLLBACK")
     rollback ? conn.qc_clear_rollback : conn.qc_clear
     # Every pool's on this thread, as Rails' `clear_query_caches_for_current_thread`:
     # a connection a block set aside, a reader's on the same file among them,

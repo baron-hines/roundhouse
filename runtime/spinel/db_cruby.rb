@@ -1415,7 +1415,7 @@ module Db
     complete_partial_replays
     mark_live_replays_stale
   rescue StandardError
-    raise if !sql.to_s.strip.upcase.start_with?("ROLLBACK")
+    raise if !sql.to_s.sub(QC_LEADING_TRIVIA, "").upcase.start_with?("ROLLBACK")
     partials = own_partials(false)
     partials.each { |h| h[:stale] = true } if !partials.nil?
     Fiber[:rh_qc_partials] = nil
