@@ -548,6 +548,28 @@ class StatementCacheTest
       raise "restored replay stopped at " + n.to_s + ", not 256" if n != 256
       Db.query_cache_end
     end
+    # A read whose literal holds a DML word is not a write: the replay keeps
+    # its open statement and reads on.
+    Db.with_connection do
+      Db.query_cache_begin
+      seed = Db.prepare(sql)
+      expect_row("literal seed", seed, 1)
+      Db.finalize(seed)
+      replay = Db.prepare(sql)
+      expect_row("literal replay prefix", replay, 1)
+      Db.query_cache_end
+      Db.query_cache_begin
+      label = Db.prepare("WITH labels AS (SELECT 'DELETE' AS label) SELECT label FROM labels")
+      raise "literal read row" if !Db.step?(label)
+      Db.finalize(label)
+      n = 1
+      while Db.step?(replay)
+        n += 1
+      end
+      Db.finalize(replay)
+      raise "a read with a DML word in a literal stopped a replay at " + n.to_s if n != 300
+      Db.query_cache_end
+    end
     Db.exec("DROP TABLE qc_bounded_other")
     Db.exec("DROP TABLE qc_bounded_rows")
   end

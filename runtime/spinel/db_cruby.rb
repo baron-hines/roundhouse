@@ -1339,10 +1339,13 @@ module Db
   QC_LEADING_TRIVIA = %r{\A(?:\s+|/\*.*?\*/|--[^\n]*(?:\n|\z))*}m
   QC_WRITE_VERB = /\A(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER)\b/i
   QC_CTE_WRITE = /\AWITH\b.*\b(INSERT|UPDATE|DELETE|REPLACE)\b/im
+  # Quoted literals, quoted identifiers and comments, whose words are not verbs.
+  QC_NOT_SQL_WORDS = %r{'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\]|/\*.*?\*/|--[^\n]*}m
 
   def self.write_sql?(sql)
     s = sql.to_s.sub(QC_LEADING_TRIVIA, "")
-    s.match?(QC_WRITE_VERB) || s.match?(QC_CTE_WRITE)
+    return true if s.match?(QC_WRITE_VERB)
+    s.match?(/\AWITH\b/i) && s.gsub(QC_NOT_SQL_WORDS, " ").match?(QC_CTE_WRITE)
   end
 
   # A prepared write first completes this fiber's partial replays and marks
