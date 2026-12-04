@@ -1073,7 +1073,9 @@ module ActionView
     def self.form_authenticity_token_for(action, method)
       return form_authenticity_token if action.empty?
       # A `method: :get` form here still posts (its markup is method="post" with no override), so its token is POST's.
-      ActionController.masked_authenticity_token_for(action, method.downcase == "get" ? "post" : method)
+      # Not the conditional as the argument: the strict targets pass an `if` expression's String where the call takes a borrow.
+      token_method = method.downcase == "get" ? "post" : method
+      ActionController.masked_authenticity_token_for(action, token_method)
     end
   
     # Empty when no policy is configured. The ruby family reopens this
@@ -1663,7 +1665,8 @@ module ActionView
       attrs.delete(:builder)
       url = opts.fetch(:url, nil)
       has_url = !url.nil?
-      url_text = url.to_s
+      # Not `url.to_s`: the strict targets keep the nilable read an Option, which has no to_s.
+      url_text = opts.fetch(:url, "").to_s
       action = has_url ? %( action="#{html_escape(url_text)}") : ""
       # Stringify at this boundary: `opts.fetch` is Hash[Symbol, untyped]
       # and a gradual Value must not cross into `method_override_input`'s
