@@ -85,10 +85,7 @@ pub(super) fn emit_form_tag_inline(args: &[Expr], block: &Expr, ctx: &ViewCtx) -
     };
     let mut out: Vec<Expr> = Vec::new();
     out.push(emit_open_form_tag(&comps, ctx, false));
-    out.push(accumulator_append_call(
-        view_helpers_call("csrf_token_hidden_input", Vec::new()),
-        ctx,
-    ));
+    out.push(accumulator_append_call(csrf_token_input_for(&comps.action, &comps.method), ctx));
     out.extend(walk_body(body, &ctx.inlined()));
     out.push(accumulator_append_call(lit_str("</form>".to_string()), ctx));
     out
@@ -190,7 +187,7 @@ pub(super) fn emit_form_with_blockless(args: &[Expr], ctx: &ViewCtx) -> Option<V
     if !is_get(&comps.method) {
         out.push(accumulator_append_call(view_helpers_call("method_override_input", vec![method]), ctx));
         if sends_token(&comps.opts_entries) {
-            out.push(accumulator_append_call(view_helpers_call("csrf_token_hidden_input", Vec::new()), ctx));
+            out.push(accumulator_append_call(csrf_token_input_for(&comps.action, &comps.method), ctx));
         }
     }
     Some(out)
@@ -353,10 +350,8 @@ fn emit_form_inline(
             ctx,
         ));
         if sends_token(&comps.opts_entries) {
-            out.push(accumulator_append_call(
-                view_helpers_call("csrf_token_hidden_input", Vec::new()),
-                ctx,
-            ));
+            let method_ref = Expr::new(Span::synthetic(), ExprNode::Var { id: VarId(0), name: form_method_var.clone() });
+            out.push(accumulator_append_call(csrf_token_input_for(&comps.action, &method_ref), ctx));
         }
     }
 
@@ -548,6 +543,18 @@ fn tag_option(entries: &[(Expr, Expr)], name: &str) -> Option<Expr> {
 }
 
 /// `authenticity_token: false` drops Rails' token input (a form posting to another site).
+/// The form's own token input: Rails' `token_tag(nil, form_options: { action:, method: })`, which passes only for the
+/// path and method the form posts to (per-form CSRF tokens).
+pub(super) fn csrf_token_input_for(action: &Expr, method: &Expr) -> Expr {
+    view_helpers_call(
+        "csrf_token_hidden_input_for",
+        vec![
+            send(Some(action.clone()), "to_s", Vec::new(), None, false),
+            send(Some(method.clone()), "to_s", Vec::new(), None, false),
+        ],
+    )
+}
+
 fn sends_token(entries: &[(Expr, Expr)]) -> bool {
     !matches!(tag_option(entries, "authenticity_token").map(|v| v.node), Some(n) if matches!(&*n, ExprNode::Lit { value: Literal::Bool { value: false } }))
 }

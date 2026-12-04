@@ -109,6 +109,52 @@ module ActionController
     def self.hmac_global(raw)
       MessageDigest.hmac_sha256(raw, GLOBAL_SCOPE)
     end
+
+    # Rails' `per_form_csrf_token`: the secret's HMAC of `"#{action_path}##{method}"`, masked as the page's token is.
+    def self.masked_for(action, method)
+      raw_b64 = ensure_session_token
+      return "" if raw_b64.empty?
+      raw = secret_bytes(raw_b64)
+      return "" if raw.length != 32
+      pad = MessageDigest.secure_random_bytes(32)
+      return "" if pad.length != 32
+      Base64.urlsafe_encode64_nopad(pad + xor(pad, hmac_form(raw, action_path(action), method)))
+    end
+
+    # Rails' `valid_per_form_csrf_token?`: the request's path, its trailing "/" dropped, and its method.
+    def self.valid_for?(given, expected_b64, path, method)
+      return false if expected_b64.empty?
+      return false if given.empty?
+      expected = decode(expected_b64)
+      return false if expected.length != 32
+      actual = unmask(given)
+      return false if actual.length != 32
+      MessageDigest.secure_compare(actual, hmac_form(expected, chomp_slash(path), method))
+    end
+
+    def self.hmac_form(raw, path, method)
+      MessageDigest.hmac_sha256(raw, path + "#" + method.downcase)
+    end
+
+    # Rails' `normalize_action_path`: the URL's path alone, as `URI(action).path` reads it, its trailing "/" dropped.
+    def self.action_path(action)
+      path = action
+      scheme = path.index("://")
+      if !scheme.nil?
+        rest = path[scheme + 3, path.length - scheme - 3].to_s
+        slash = rest.index("/")
+        path = slash.nil? ? "" : rest[slash, rest.length - slash].to_s
+      end
+      cut = path.index("?")
+      path = path[0, cut].to_s unless cut.nil?
+      cut = path.index("#")
+      path = path[0, cut].to_s unless cut.nil?
+      chomp_slash(path)
+    end
+
+    def self.chomp_slash(path)
+      path.end_with?("/") ? path[0, path.length - 1].to_s : path
+    end
   end
 
   def self.masked_authenticity_token
@@ -117,6 +163,14 @@ module ActionController
 
   def self.csrf_token_valid?(given, expected)
     AuthenticityToken.valid?(given, expected)
+  end
+
+  def self.masked_authenticity_token_for(action, method)
+    AuthenticityToken.masked_for(action, method)
+  end
+
+  def self.csrf_per_form_valid?(given, expected, path, method)
+    AuthenticityToken.valid_for?(given, expected, path, method)
   end
 
   # Real masked tokens are available — turn the shared flag on. Extras

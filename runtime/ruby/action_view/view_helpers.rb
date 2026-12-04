@@ -1035,7 +1035,7 @@ module ActionView
       # position Rails puts it.
       # Through the one choke point, so the broadcast-render omission
       # above covers button_to forms too.
-      auth_token_input = csrf_token_hidden_input
+      auth_token_input = csrf_token_hidden_input_for(href.to_s, method.nil? ? "post" : method.to_s)
       %(<form#{render_attrs(form_attrs)}>#{method_input}<button#{button_attrs}>#{html_escape(text)}</button>#{auth_token_input}</form>)
     end
   
@@ -1064,6 +1064,14 @@ module ActionView
     # target whose dispatcher does not assign Current.controller).
     def self.form_authenticity_token
       ActionController.masked_authenticity_token
+    end
+
+    # Rails' `form_authenticity_token(form_options: { action:, method: })`: the token of the form that posts to
+    # `action` with `method`, which passes only there (per-form CSRF tokens, on since `load_defaults` 5.0). A form
+    # with no action carries the page's token, as Rails gives one.
+    def self.form_authenticity_token_for(action, method)
+      return form_authenticity_token if action.empty?
+      ActionController.masked_authenticity_token_for(action, method)
     end
   
     # Empty when no policy is configured. The ruby family reopens this
@@ -1356,7 +1364,7 @@ module ActionView
       attrs.delete(:form_class)
       # Rails' GET form carries neither a method override nor the token.
       form_method = method == "get" ? "get" : "post"
-      token = method == "get" ? "" : csrf_token_hidden_input
+      token = method == "get" ? "" : csrf_token_hidden_input_for(url.to_s, method)
       "<form action=\"#{html_escape(url.to_s)}\" method=\"#{form_method}\" class=\"#{html_escape(form_class)}\">#{method_override_input(method)}<button type=\"submit\"#{render_attrs(attrs)}>#{html}</button>#{token}</form>"
     end
 
@@ -1509,6 +1517,15 @@ module ActionView
       %(<input type="hidden" name="authenticity_token" value="#{html_escape(form_authenticity_token)}"#{hidden_autocomplete_attr}>)
     end
 
+    # The token input of a form that posts to `action` with `method` (its override, `delete` for a `method: :delete`
+    # button): that form's own token, as Rails' `token_tag(nil, form_options:)` writes it.
+    def self.csrf_token_hidden_input_for(action, method)
+      return "" if @broadcast_rendering == true
+      return "" if ActionController.forgery_switched_off
+      return "" if token_fields_omitted?
+      %(<input type="hidden" name="authenticity_token" value="#{html_escape(form_authenticity_token_for(action, method))}"#{hidden_autocomplete_attr}>)
+    end
+
     # Rails' `autocomplete="off"` on a hidden input, which `load_defaults` 8.1 drops: a view of an app before it turns it
     # on (`keep_hidden_autocomplete`, the lowered render's first call).
     def self.hidden_autocomplete_attr
@@ -1650,7 +1667,7 @@ module ActionView
       method = opts.fetch(:method, :post)
       %(<form#{render_attrs(attrs)}#{action} accept-charset="UTF-8" method="post">) +
         method_override_input(method.to_s) +
-        csrf_token_hidden_input +
+        csrf_token_hidden_input_for(url.nil? ? "" : url.to_s, method.to_s) +
         "</form>"
     end
 

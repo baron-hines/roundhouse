@@ -68,4 +68,36 @@ class AuthenticityTokenTest < Minitest::Test
     refute_equal secret, hidden_token
     assert ActionController::AuthenticityToken.valid?(hidden_token, secret)
   end
+
+  # Rails' per-form tokens: the HMAC of the form's path and method under the session secret, which passes only for
+  # that path and method, never as the page's token.
+  def test_a_form_token_passes_only_for_its_path_and_method
+    token = ActionController::AuthenticityToken.masked_for("https://example.com/stories/x1/save/?a=1#f", "post")
+    secret = ActionController::Current.session[:_csrf_token].to_s
+    assert ActionController::AuthenticityToken.valid_for?(token, secret, "/stories/x1/save", "POST")
+    assert ActionController::AuthenticityToken.valid_for?(token, secret, "/stories/x1/save/", "post")
+    refute ActionController::AuthenticityToken.valid_for?(token, secret, "/logout", "POST")
+    refute ActionController::AuthenticityToken.valid_for?(token, secret, "/stories/x1/save", "DELETE")
+    refute ActionController::AuthenticityToken.valid?(token, secret)
+    global = ActionController::AuthenticityToken.masked
+    refute ActionController::AuthenticityToken.valid_for?(global, secret, "/stories/x1/save", "POST")
+  end
+
+  def test_a_form_token_unmasks_to_rails_per_form_hmac
+    require "openssl"
+    token = ActionController::AuthenticityToken.masked_for("/settings", "patch")
+    raw = ActionController::AuthenticityToken.decode(ActionController::Current.session[:_csrf_token].to_s)
+    expected = OpenSSL::HMAC.digest("SHA256", raw, "/settings#patch")
+    assert_equal expected.bytes, ActionController::AuthenticityToken.unmask(token).bytes
+  end
+
+  def test_button_to_carries_the_token_of_its_own_form
+    html = ActionView::ViewHelpers.button_to("Hide", "/stories/x1/hide", method: :delete)
+    token = html[/name="authenticity_token" value="([^"]+)"/, 1]
+    secret = ActionController::Current.session[:_csrf_token].to_s
+    assert ActionController::AuthenticityToken.valid_for?(token, secret, "/stories/x1/hide", "DELETE")
+    refute ActionController::AuthenticityToken.valid_for?(token, secret, "/stories/x1/hide", "POST")
+    page = ActionView::ViewHelpers.csrf_token_hidden_input_for("", "post")[/value="([^"]+)"/, 1]
+    assert ActionController::AuthenticityToken.valid?(page, secret)
+  end
 end
