@@ -23,6 +23,7 @@
 
 mod adapter_emit;
 pub(crate) mod primary_key_guard;
+mod clone_share;
 pub(crate) mod accessor_surface;
 pub(crate) mod schema;
 pub use schema::col_storage_name;
@@ -592,6 +593,9 @@ pub(crate) fn lower_models_inner_with_ruby_values(
     };
     let mut out = Vec::new();
     for (mut methods, _, table, model) in all_methods {
+        if ruby_read_values && model.shares_attributes_with_clones {
+            self::clone_share::apply(&mut methods, model, table, &mut classes);
+        }
         for method in &mut methods {
             if runtime_relation == RuntimeRelation::Present && method.receiver == MethodReceiver::Class {
                 fn late_bound_self(expr: &mut Expr) {
