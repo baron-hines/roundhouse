@@ -1520,11 +1520,22 @@ impl<'a> BodyTyper<'a> {
             }
             hole || rest.is_empty()
         };
+        // Not the full name alone: each nested segment of `const_get` also finds its namespace's ancestors' constants, so any nested class whose last segment the tail admits may answer.
+        let inherited = |name: &str| -> bool {
+            let Some((_, last)) = name.rsplit_once("::") else { return false };
+            match pieces.last() {
+                Some(Some(text)) => match text.rsplit_once("::") {
+                    Some((_, tail)) => last == tail,
+                    None => last.ends_with(text.as_str()),
+                },
+                _ => true,
+            }
+        };
         let mut variants: Vec<Ty> = self
             .classes()
             .keys()
             // Not the name alone: constantize drops a leading `::`, which empty holes before a `::` leave.
-            .filter(|id| fits(id.0.as_str()) || fits(&format!("::{}", id.0.as_str())))
+            .filter(|id| fits(id.0.as_str()) || fits(&format!("::{}", id.0.as_str())) || inherited(id.0.as_str()))
             .map(|id| Ty::Class { id: ClassId(Symbol::from("Class")), args: vec![Ty::Class { id: id.clone(), args: vec![].into() }].into() })
             .collect();
         if variants.is_empty() || variants.len() > MOST {

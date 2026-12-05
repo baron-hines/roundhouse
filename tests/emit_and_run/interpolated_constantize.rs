@@ -39,3 +39,18 @@ fn an_apps_own_string_constantize_is_left_alone() {
     let sig = std::fs::read_to_string(emitted.join("sig/app/models/comment_lookup.rbs")).unwrap();
     assert!(!sig.contains("singleton(Comment)"), "{sig}");
 }
+
+const INHERITED: &str = "class Parent\n  class Note\n    def self.label\n      \"parent note\"\n    end\n  end\nend\n\nclass Child < Parent\n  class OtherNote\n  end\nend\n\nclass NoteLookup\n  def initialize(prefix)\n    @prefix = prefix\n  end\n\n  def klass\n    \"Child::#{@prefix}Note\".constantize\n  end\nend\n";
+
+/// `Child::Note` names `Parent::Note` through Child's ancestors, so the inherited class is a candidate too.
+#[test]
+fn a_nested_segment_reaches_its_namespaces_inherited_class() {
+    let overlay = || super::emit_and_run::real_blog().write("app/models/note_lookup.rb", INHERITED);
+    let (emitted, errors) = overlay().emit(BuildTarget::Ruby);
+    assert!(errors.is_empty(), "{errors:#?}");
+    let sig = std::fs::read_to_string(emitted.join("sig/app/models/note_lookup.rbs")).unwrap();
+    assert!(sig.contains("singleton(Parent::Note)") && sig.contains("singleton(Child::OtherNote)"), "{sig}");
+    let run = overlay().run_ruby("raise \"inherited\" unless NoteLookup.new(\"\").klass.label == \"parent note\"\nputs \"inherited note passed\"\n");
+    run.assert_passes();
+    assert!(run.stdout.contains("inherited note passed"), "{}", run.stdout);
+}
