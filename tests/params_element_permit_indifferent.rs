@@ -1,0 +1,71 @@
+//! A permitted element of `params.require(:list)` read by a Symbol key,
+//! in the helper that builds the list and in a caller's block over it.
+//!
+//! Rails' element is an `ActionController::Parameters`, and so is what
+//! its `permit` and `reverse_merge` answer: indifferent, so
+//! `permit(...).reverse_merge(size: 1)` fills the `"size"` the request
+//! left out, and a caller's `attrs[:kind]`, `attrs.except(:kind, :note)`
+//! and `attrs.merge(kind: ...)` name the keys the request sent. The
+//! lowered element is the request's String-keyed Hash (#2191), but only
+//! calls on the element itself took String keys: the defaults kept their
+//! Symbol keys beside the request's String ones, and the caller's block,
+//! over a helper rather than `params.require(:list)`, kept every Symbol.
+//!
+//! Rails 8.1.4 (actionpack 8.1.4) answers the rows below.
+
+#[path = "support/emit_and_run.rs"]
+#[allow(dead_code)]
+mod emit_and_run;
+
+const APPLICATION_RECORD: &str = "class ApplicationRecord < ActiveRecord::Base\n  primary_abstract_class\nend\n";
+
+fn app() -> emit_and_run::Overlay {
+    emit_and_run::empty_app()
+        .write(
+            "db/schema.rb",
+            "ActiveRecord::Schema.define do\n  create_table \"widgets\", force: :cascade do |t|\n    t.string \"name\"\n    t.string \"kind\"\n    t.integer \"size\"\n  end\nend\n",
+        )
+        .write("config/routes.rb", "Rails.application.routes.draw do\n  resources :widgets, only: :create\nend\n")
+        .write("app/models/application_record.rb", APPLICATION_RECORD)
+        .write("app/models/widget.rb", "class Widget < ApplicationRecord\nend\n")
+        .write("app/controllers/application_controller.rb", "class ApplicationController < ActionController::API\nend\n")
+        .write(
+            "app/controllers/widgets_controller.rb",
+            r#"class WidgetsController < ApplicationController
+  def create
+    widget_list_params.each do
+      kind = it[:kind]
+      Widget.create!(it.except(:kind, :note).merge(kind: kind.to_s.upcase))
+    end
+    head :created
+  end
+
+  private
+
+  def widget_list_params
+    params.require(:widgets).map do
+      it.expect(:kind)
+      it[:name] = it[:name].upcase if it[:name]
+      it.permit(:name, :kind, :size, :note).reverse_merge(size: 1)
+    end
+  end
+end
+"#,
+        )
+}
+
+const SCRIPT: &str = r##"
+require_relative "app/controllers/widgets_controller"
+controller = WidgetsController.new
+controller.params = { "widgets" => [{ "name" => "a", "kind" => "x", "size" => 3, "note" => "n" }, { "name" => "b", "kind" => "y" }] }
+controller.process_action(:create)
+got = Widget.all.order(:name).map { |w| [w.name, w.kind, w.size] }
+want = [["A", "X", 3], ["B", "Y", 1]]
+raise "created: #{got.inspect}" unless got == want
+puts "permitted element passed"
+"##;
+
+#[test]
+fn a_permitted_element_reads_its_keys_by_symbol() {
+    app().run_ruby(SCRIPT).assert_passes();
+}
