@@ -1522,8 +1522,9 @@ impl<'a> BodyTyper<'a> {
         };
         // Not the full name alone: each nested segment of `const_get` also finds its namespace's ancestors' constants (`Child::Note` is `Parent::Note`).
         let classes = self.classes();
+        let leading_hole = matches!(pieces.first(), Some(None));
         let mut descendants: HashMap<&str, Vec<&str>> = HashMap::default();
-        for (id, _) in classes.iter() {
+        for (id, _) in classes.iter().filter(|_| !leading_hole) {
             let mut seen: std::collections::HashSet<&ClassId> = std::collections::HashSet::new();
             let mut stack = vec![id];
             while let Some(at) = stack.pop() {
@@ -1536,21 +1537,76 @@ impl<'a> BodyTyper<'a> {
                 }
             }
         }
-        let inherited = |name: &str| -> bool {
-            name.match_indices("::").any(|(at, _)| {
-                let rest = &name[at..];
-                descendants.get(&name[..at]).is_some_and(|below| {
-                    below.iter().any(|n| fits(&format!("{n}{rest}")) || fits(&format!("::{n}{rest}")))
-                })
-            })
+        // Not one substitution: `Leaf::Branch::Note` reaches `Base::Note` through `Root::Branch < Base`, so a namespace's own paths compose.
+        // Not every head: one the pattern's leading literal already rules out cannot start a fitting name.
+        let opens = |head: &str| -> bool {
+            let starts = |mut rest: &str| -> bool {
+                for piece in &pieces {
+                    let Some(text) = piece else { return true };
+                    if rest.len() <= text.len() {
+                        return text.starts_with(rest);
+                    }
+                    let Some(after) = rest.strip_prefix(text.as_str()) else { return false };
+                    rest = after;
+                }
+                rest.is_empty()
+            };
+            starts(&format!("{head}::")) || starts(&format!("::{head}::"))
         };
-        let mut variants: Vec<Ty> = self
-            .classes()
-            .keys()
+        type Memo<'n> = HashMap<&'n str, Option<std::rc::Rc<Vec<String>>>>;
+        fn paths<'n>(name: &'n str, descendants: &HashMap<&'n str, Vec<&'n str>>, opens: &dyn Fn(&str) -> bool, memo: &mut Memo<'n>, budget: &mut usize) -> Option<std::rc::Rc<Vec<String>>> {
+            match memo.get(name) {
+                Some(Some(done)) => return Some(done.clone()),
+                // Not followed round a cycle (`OpenSSL::Digest::SHA1 < OpenSSL::Digest`): it only repeats a segment, `SHA1::SHA1`.
+                Some(None) => return Some(Default::default()),
+                None => {}
+            }
+            memo.insert(name, None);
+            let mut out = Vec::new();
+            match name.rsplit_once("::") {
+                None => out.push(name.to_string()),
+                Some((namespace, last)) => {
+                    let below = descendants.get(namespace).map(Vec::as_slice).unwrap_or_default();
+                    for owner in std::iter::once(&namespace).chain(below.iter()) {
+                        let heads = paths(owner, descendants, opens, memo, budget)?;
+                        for head in heads.iter().filter(|h| opens(h)) {
+                            *budget = budget.checked_sub(1)?;
+                            out.push(format!("{head}::{last}"));
+                        }
+                    }
+                }
+            }
+            let done = std::rc::Rc::new(out);
+            memo.insert(name, Some(done.clone()));
+            Some(done)
+        }
+        // Not unbounded: past these, the call stays untyped rather than miss a path.
+        let mut budget: usize = 1 << 16;
+        let mut memo: Memo<'_> = HashMap::default();
+        let mut variants: Vec<Ty> = Vec::new();
+        // Not searched behind a leading hole: no head is ruled out there, so any nested class whose last segment the tail admits stands in.
+        let tail_admits = |name: &str| -> bool {
+            let Some((_, last)) = name.rsplit_once("::") else { return false };
+            match pieces.last() {
+                Some(Some(text)) => match text.rsplit_once("::") {
+                    Some((_, tail)) => last == tail,
+                    None => last.ends_with(text.as_str()),
+                },
+                _ => true,
+            }
+        };
+        for id in self.classes().keys() {
+            let name = id.0.as_str();
             // Not the name alone: constantize drops a leading `::`, which empty holes before a `::` leave.
-            .filter(|id| fits(id.0.as_str()) || fits(&format!("::{}", id.0.as_str())) || inherited(id.0.as_str()))
-            .map(|id| Ty::Class { id: ClassId(Symbol::from("Class")), args: vec![Ty::Class { id: id.clone(), args: vec![].into() }].into() })
-            .collect();
+            let fitting = if leading_hole {
+                fits(name) || fits(&format!("::{name}")) || tail_admits(name)
+            } else {
+                paths(name, &descendants, &opens, &mut memo, &mut budget)?.iter().any(|n| fits(n) || fits(&format!("::{n}")))
+            };
+            if fitting {
+                variants.push(Ty::Class { id: ClassId(Symbol::from("Class")), args: vec![Ty::Class { id: id.clone(), args: vec![].into() }].into() });
+            }
+        }
         if variants.is_empty() || variants.len() > MOST {
             return None;
         }

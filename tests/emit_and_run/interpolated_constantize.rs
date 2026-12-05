@@ -54,3 +54,18 @@ fn a_nested_segment_reaches_its_namespaces_inherited_class() {
     run.assert_passes();
     assert!(run.stdout.contains("inherited note passed"), "{}", run.stdout);
 }
+
+const COMPOSED: &str = "class Base\n  class Note\n    def self.label\n      \"base note\"\n    end\n  end\nend\n\nclass Root\n  class Branch < Base\n  end\nend\n\nclass Leaf < Root\n  class OtherNote\n  end\nend\n\nclass LeafLookup\n  def initialize(prefix)\n    @prefix = prefix\n  end\n\n  def klass\n    \"Leaf::#{@prefix}Note\".constantize\n  end\nend\n";
+
+/// `Leaf::Branch::Note` is `Root::Branch::Note`, which is `Base::Note`: inherited segments compose.
+#[test]
+fn inherited_segments_compose_across_namespaces() {
+    let overlay = || super::emit_and_run::real_blog().write("app/models/leaf_lookup.rb", COMPOSED);
+    let (emitted, errors) = overlay().emit(BuildTarget::Ruby);
+    assert!(errors.is_empty(), "{errors:#?}");
+    let sig = std::fs::read_to_string(emitted.join("sig/app/models/leaf_lookup.rbs")).unwrap();
+    assert!(sig.contains("singleton(Base::Note)") && sig.contains("singleton(Leaf::OtherNote)"), "{sig}");
+    let run = overlay().run_ruby("raise \"composed\" unless LeafLookup.new(\"Branch::\").klass.label == \"base note\"\nputs \"composed note passed\"\n");
+    run.assert_passes();
+    assert!(run.stdout.contains("composed note passed"), "{}", run.stdout);
+}
