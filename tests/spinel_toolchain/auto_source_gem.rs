@@ -75,3 +75,12 @@ fn a_gem_namespace_with_no_body_under_a_runtime_namespace_runs_natively() {
     run.assert_passes();
     assert!(run.stdout.contains("runtime namespace OK"), "{}", run.stdout);
 }
+
+/// The native half of `emit_and_run::auto_source_gem::a_gem_namespace_with_no_body_under_a_runtime_class_namespace_loads`.
+#[test]
+#[ignore = "requires the Spinel toolchain, run in its CI lane"]
+fn a_gem_namespace_with_no_body_under_a_runtime_class_namespace_runs_natively() {
+    let run = auto_source_gem::runtime_class_namespace_overlay().run_spinel(auto_source_gem::RUNTIME_NAMESPACE_ASSERTIONS);
+    run.assert_passes();
+    assert!(run.stdout.contains("runtime namespace OK"), "{}", run.stdout);
+}

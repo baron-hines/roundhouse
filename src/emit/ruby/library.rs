@@ -884,6 +884,7 @@ fn emit_library_class_with_nested(
             .copied()
             .filter(|l| !l.starts_with("require"))
             .collect();
+        let body = without_namespace_declarations(&body, kid.name.0.as_str());
         let Some(block) = child_block(&body, depth, kid.name.0.as_str()) else { continue };
         let block = within_namespaces(block, parent.name.0.as_str(), kid.name.0.as_str(), classes);
         blocks.push(NestedBlock {
@@ -1233,6 +1234,34 @@ fn runtime_defines_constant(name: &str) -> bool {
             out
         })
         .contains(name)
+}
+
+/// `body` without the empty `module A::B` / `end` pairs a standalone
+/// render declares ahead of its compound header (see
+/// `namespace_declarations`): spliced into its owner's body, the
+/// nesting opens those namespaces itself.
+fn without_namespace_declarations<'a>(body: &[&'a str], full_name: &str) -> Vec<&'a str> {
+    let mut out = Vec::with_capacity(body.len());
+    let mut i = 0;
+    while i < body.len() {
+        let declares = body[i]
+            .strip_prefix("module ")
+            .is_some_and(|ns| full_name.strip_prefix(ns).is_some_and(|rest| rest.starts_with("::")));
+        if declares && body.get(i + 1).is_some_and(|l| *l == "end") {
+            i += 2;
+            while body.get(i).is_some_and(|l| l.trim().is_empty()) {
+                i += 1;
+            }
+            continue;
+        }
+        if body[i].starts_with("class ") || body[i].starts_with("module ") {
+            out.extend_from_slice(&body[i..]);
+            break;
+        }
+        out.push(body[i]);
+        i += 1;
+    }
+    out
 }
 
 fn child_block(body: &[&str], depth: usize, full_name: &str) -> Option<String> {

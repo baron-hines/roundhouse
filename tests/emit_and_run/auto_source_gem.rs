@@ -196,3 +196,20 @@ fn a_gem_namespace_with_no_body_under_a_runtime_namespace_is_declared() {
     }
     assert!(!mentions(&emitted, "module Net::Widget\nend"), "a namespace with a file of its own is declared again");
 }
+
+/// With a class owning the namespace (`class Net::Widget`), its nested classes go into its file, where the nesting
+/// opens `Parts`: the declaration a standalone file needs is not spliced into the class body.
+#[test]
+fn a_gem_namespace_with_no_body_under_a_runtime_class_namespace_loads() {
+    let (emitted, errors) = auto_source_gem::runtime_class_namespace_overlay().emit(BuildTarget::Spinel);
+    assert!(errors.is_empty(), "{errors:#?}");
+    let widget = emitted.join("app/models/net/widget.rb");
+    let text = std::fs::read_to_string(&widget).unwrap_or_else(|e| panic!("widget.rb is not in the Spinel tree: {e}"));
+    let out = super::emit_and_run::ruby()
+        .arg("-e")
+        .arg(format!("require_relative {:?}\np Net::Widget.gadget_size", widget.display().to_string()))
+        .output()
+        .expect("spawn ruby");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && stdout.trim() == "16", "widget.rb does not load on Ruby: {stdout}{}\n{text}", String::from_utf8_lossy(&out.stderr));
+}

@@ -207,3 +207,15 @@ pub const RUNTIME_NAMESPACE_ASSERTIONS: &str = r#"got = Article.new(title: "hell
 raise "got #{got.inspect}" unless got == 16
 puts "runtime namespace OK"
 "#;
+
+/// The same layout with a CLASS owning the namespace (`class Net::Widget`): its nested classes are written into its
+/// file, inside its class body, where the nesting itself opens `Parts`.
+pub fn runtime_class_namespace_overlay() -> emit_and_run::Overlay {
+    runtime_namespace_overlay().edit(
+        &format!("{GEMS}/greetings-1.0/lib/net/widget.rb"),
+        "module Net\n  module Widget\n",
+        "module Net\n  class Widget\n",
+    )
+    .edit(&format!("{GEMS}/greetings-1.0/lib/net/widget/parts/base.rb"), "module Net\n  module Widget\n", "module Net\n  class Widget\n")
+    .edit(&format!("{GEMS}/greetings-1.0/lib/net/widget/parts/gadget.rb"), "module Net\n  module Widget\n", "module Net\n  class Widget\n")
+}
