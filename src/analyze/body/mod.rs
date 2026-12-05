@@ -1474,6 +1474,12 @@ impl<'a> BodyTyper<'a> {
             "safe_constantize" => true,
             _ => return None,
         };
+        // Not only a typed entry: an early round knows the app's own definition by name alone.
+        if self.lookup_string_instance(method).is_some()
+            || self.classes().get(&ClassId(Symbol::from("String"))).is_some_and(|c| c.source_instance_methods.contains(method))
+        {
+            return None;
+        }
         let ExprNode::StringInterp { parts } = &*recv.node else { return None };
         // An interpolation is a hole that may stand for any text, `::` and "" included, not one constant segment.
         let mut pieces: Vec<Option<String>> = Vec::new();
@@ -1485,9 +1491,6 @@ impl<'a> BodyTyper<'a> {
                 },
                 crate::expr::InterpPart::Expr { .. } => pieces.push(None),
             }
-        }
-        if let Some(Some(first)) = pieces.first_mut() {
-            *first = first.trim_start_matches("::").to_string();
         }
         if !pieces.iter().any(|p| p.as_ref().is_some_and(|t| t.chars().any(|c| c.is_ascii_alphanumeric()))) {
             return None;
@@ -1520,7 +1523,8 @@ impl<'a> BodyTyper<'a> {
         let mut variants: Vec<Ty> = self
             .classes()
             .keys()
-            .filter(|id| fits(id.0.as_str()))
+            // Not the name alone: constantize drops a leading `::`, which empty holes before a `::` leave.
+            .filter(|id| fits(id.0.as_str()) || fits(&format!("::{}", id.0.as_str())))
             .map(|id| Ty::Class { id: ClassId(Symbol::from("Class")), args: vec![Ty::Class { id: id.clone(), args: vec![].into() }].into() })
             .collect();
         if variants.is_empty() || variants.len() > MOST {

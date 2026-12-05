@@ -15,3 +15,27 @@ fn a_relation_on_an_interpolated_constantize_keeps_its_classes() {
     run.assert_passes();
     assert!(run.stdout.contains("interpolated constantize passed"), "{}", run.stdout);
 }
+
+const NAMESPACED: &str = "class CommentLookup\n  def initialize(namespace)\n    @namespace = namespace\n  end\n\n  def klass\n    \"#{@namespace}::Comment\".safe_constantize\n  end\nend\n";
+
+/// An empty hole before `::` leaves a leading `::`, which constantize drops: the top-level class is a candidate.
+#[test]
+fn an_empty_namespace_hole_still_reaches_the_top_level_class() {
+    let (emitted, errors) = super::emit_and_run::real_blog().write("app/models/comment_lookup.rb", NAMESPACED).emit(BuildTarget::Ruby);
+    assert!(errors.is_empty(), "{errors:#?}");
+    let sig = std::fs::read_to_string(emitted.join("sig/app/models/comment_lookup.rbs")).unwrap();
+    assert!(sig.contains("def klass: () -> singleton(Comment)?"), "{sig}");
+}
+
+/// A `constantize` the app gives String answers what it returns, not the class candidates.
+#[test]
+fn an_apps_own_string_constantize_is_left_alone() {
+    let (emitted, errors) = super::emit_and_run::real_blog()
+        .write("config/initializers/string_ext.rb", "require_relative \"../../lib/string_constantize\"\n")
+        .write("lib/string_constantize.rb", "class String\n  def safe_constantize\n    length\n  end\nend\n")
+        .write("app/models/comment_lookup.rb", NAMESPACED)
+        .emit(BuildTarget::Ruby);
+    assert!(errors.is_empty(), "{errors:#?}");
+    let sig = std::fs::read_to_string(emitted.join("sig/app/models/comment_lookup.rbs")).unwrap();
+    assert!(!sig.contains("singleton(Comment)"), "{sig}");
+}
