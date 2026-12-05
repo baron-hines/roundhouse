@@ -250,6 +250,16 @@ fn a_class_eval_beside_a_returning_lambda_in_to_prepare_is_kept() {
     assert!(!warned.iter().any(|m| m.contains("Shelf::Box.class_eval")), "{warned:#?}");
 }
 
+/// Only Rails' own `to_prepare` (the application's config or reloader)
+/// is known to run its block: another object's is left reported.
+#[test]
+fn a_class_eval_in_another_objects_to_prepare_is_left_reported() {
+    let source = shelf_box(contract::other_receiver_to_prepare_class_eval_app());
+    assert!(!source.contains("local_tag") && !source.contains("\"app box\""), "{source}");
+    let warned = unconsumed_initializers(contract::other_receiver_to_prepare_class_eval_app());
+    assert!(warned.iter().any(|m| m.contains("Shelf::Box.class_eval")), "{warned:#?}");
+}
+
 /// `config.to_prepare` blocks run after `reloader.to_prepare` ones,
 /// whichever initializer sorts first.
 #[test]

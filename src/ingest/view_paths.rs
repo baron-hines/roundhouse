@@ -191,7 +191,7 @@ fn is_to_run(stmt: &Node<'_>) -> bool {
     stmt.as_call_node().is_some_and(|c| super::util::constant_id_str(&c.name()) == "to_run")
 }
 
-pub(super) fn prepare_phase(stmt: &Node<'_>) -> Phase {
+fn prepare_phase(stmt: &Node<'_>) -> Phase {
     let Some(call) = stmt.as_call_node() else { return Phase::Boot };
     if super::util::constant_id_str(&call.name()) != "to_prepare" || call.block().is_none() {
         return Phase::Boot;

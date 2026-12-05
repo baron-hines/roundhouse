@@ -205,7 +205,7 @@ pub fn class_eval_openings(source: &[u8], file: &str) -> IngestResult<Vec<ClassE
     // may leave the callback early (`next`, `raise`): what follows that
     // statement may never run.
     let statements = program.statements().body().iter().flat_map(|stmt| {
-        let phase = super::view_paths::prepare_phase(&stmt);
+        let phase = rails_prepare_phase(&stmt);
         let unconditional = stmt.as_call_node().is_some_and(|call| call.arguments().is_none());
         match super::app::initializer_statements_of(&stmt) {
             Some(body) if phase != Phase::Boot && unconditional && !body.iter().any(transfers_control) => {
@@ -270,6 +270,35 @@ pub fn class_eval_openings(source: &[u8], file: &str) -> IngestResult<Vec<ClassE
         out.push(ClassEvalOpening { start: node.location().start_offset() as u32, phase, opening, bare_constants, rooted_constants });
     }
     Ok(out)
+}
+
+/// The phase Rails runs a top-level `to_prepare` block in, for Rails' own
+/// receivers only: `Rails.application.config` (handed to the reloader
+/// once every initializer has run), and
+/// `Rails.application.reloader` / `ActiveSupport::Reloader` (registered
+/// as the file runs). Any other statement, another object's `to_prepare`
+/// included, is `Phase::Boot`: nothing says that object ever runs it.
+fn rails_prepare_phase(stmt: &Node<'_>) -> Phase {
+    let Some(call) = stmt.as_call_node() else { return Phase::Boot };
+    let Some(receiver) = call.receiver().filter(|_| call.name().as_slice() == b"to_prepare") else { return Phase::Boot };
+    fn is_rails(node: Option<Node<'_>>) -> bool {
+        node.and_then(|n| constant_path_of(&n)).is_some_and(|p| p == ["Rails"])
+    }
+    fn is_application(node: Option<Node<'_>>) -> bool {
+        node.and_then(|n| n.as_call_node())
+            .is_some_and(|c| c.name().as_slice() == b"application" && c.arguments().is_none() && is_rails(c.receiver()))
+    }
+    if let Some(path) = constant_path_of(&receiver) {
+        return if path == ["ActiveSupport", "Reloader"] { Phase::ReloaderPrepare } else { Phase::Boot };
+    }
+    let Some(on) = receiver.as_call_node().filter(|on| on.arguments().is_none() && on.block().is_none()) else {
+        return Phase::Boot;
+    };
+    match on.name().as_slice() {
+        b"config" if is_application(on.receiver()) => Phase::ConfigPrepare,
+        b"reloader" if is_application(on.receiver()) => Phase::ReloaderPrepare,
+        _ => Phase::Boot,
+    }
 }
 
 /// Whether running `node` may leave the block it sits in early: a `next`,
