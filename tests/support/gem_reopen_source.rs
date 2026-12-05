@@ -462,6 +462,19 @@ pub fn to_prepare_control_transfer_class_eval_apps() -> Vec<emit_and_run::Overla
         .collect()
 }
 
+/// [`TO_PREPARE_CLASS_EVAL`] beside a lambda whose `return` leaves only
+/// the lambda: the callback runs on to the `class_eval`.
+#[allow(dead_code)]
+pub fn to_prepare_lambda_return_class_eval_app() -> emit_and_run::Overlay {
+    let source = TO_PREPARE_CLASS_EVAL.replace(
+        "Rails.application.config.to_prepare do\n",
+        "Rails.application.config.to_prepare do\n  check = lambda { return 1 }\n\n",
+    );
+    with_gem()
+        .write("config/initializers/shelf_box.rb", &source)
+        .write("app/models/article_box.rb", ARTICLE_BOX)
+}
+
 /// A block whose method calls a helper module the same initializer defines
 /// and nothing in `app/` names. Ruby answers `box / app box / helped`.
 #[allow(dead_code)]

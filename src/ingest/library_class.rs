@@ -274,9 +274,9 @@ pub fn class_eval_openings(source: &[u8], file: &str) -> IngestResult<Vec<ClassE
 
 /// Whether running `node` may leave the block it sits in early: a `next`,
 /// `break`, `return`, `redo` or `retry`, or a receiverless `raise`,
-/// `fail`, `throw`, `exit` or `abort`, anywhere outside a method or
-/// lambda body (which leave only themselves). A nested block is looked
-/// into too, so the answer errs towards yes.
+/// `fail`, `throw`, `exit` or `abort`, anywhere outside a method, lambda
+/// or `proc { … }` body (which leave only themselves). Any other nested
+/// block is looked into too, so the answer errs towards yes.
 fn transfers_control(node: &ruby_prism::Node<'_>) -> bool {
     struct Found(bool);
     impl<'pr> ruby_prism::Visit<'pr> for Found {
@@ -302,6 +302,11 @@ fn transfers_control(node: &ruby_prism::Node<'_>) -> bool {
                 && matches!(node.name().as_slice(), b"raise" | b"fail" | b"throw" | b"exit" | b"exit!" | b"abort")
             {
                 self.0 = true;
+            }
+            // A `return` or `next` in a `lambda { … }` / `proc { … }`
+            // block leaves only that block.
+            if node.receiver().is_none() && matches!(node.name().as_slice(), b"lambda" | b"proc") {
+                return;
             }
             ruby_prism::visit_call_node(self, node);
         }

@@ -239,6 +239,17 @@ fn a_class_eval_after_a_control_transfer_in_to_prepare_is_left_reported() {
     }
 }
 
+/// A `return` inside a lambda the block builds leaves only the lambda,
+/// so the block's `class_eval` is still kept.
+#[test]
+fn a_class_eval_beside_a_returning_lambda_in_to_prepare_is_kept() {
+    let source = shelf_box(contract::to_prepare_lambda_return_class_eval_app());
+    let at = |needle: &str| source.find(needle).unwrap_or_else(|| panic!("{needle:?} in\n{source}"));
+    assert!(at("def self.kind") < at("def self.local_tag") && at("\"shelf box\"") < at("\"app box\""), "{source}");
+    let warned = unconsumed_initializers(contract::to_prepare_lambda_return_class_eval_app());
+    assert!(!warned.iter().any(|m| m.contains("Shelf::Box.class_eval")), "{warned:#?}");
+}
+
 /// `config.to_prepare` blocks run after `reloader.to_prepare` ones,
 /// whichever initializer sorts first.
 #[test]
