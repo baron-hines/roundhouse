@@ -20,7 +20,14 @@
 //!   an unknown name, it never answers nil);
 //! - a has_many reader on a record of a model that declares it
 //!   (`owner&.gadgets&.where(...)`), a value typed as a relation, and the
-//!   query methods chained on either.
+//!   query methods chained on either;
+//! - a has_many reader on an owner the analysis left untyped, when the
+//!   name resolves to one association the way `scope_chain`'s seed arm
+//!   resolves it (`assoc_read_target`): a model that includes a module
+//!   the tree does not define (a gem's concern) has finders of unknown
+//!   ownership, so `Owner.find_by(...)&.gadgets&.recent` reads an untyped
+//!   owner, and the guard on the reader hid `gadgets.recent` from the arm
+//!   that would have seeded it, leaving a scope called on an Array.
 
 use crate::app::App;
 use crate::expr::{BoolOpKind, Expr, ExprNode, LValue, Literal};
@@ -29,6 +36,23 @@ use crate::ty::Ty;
 
 /// Every app model, with its has_many names.
 type Models = crate::det::HashMap<ClassId, crate::det::HashSet<crate::ident::Symbol>>;
+
+/// What a receiver is checked against: the models' has_many names, and
+/// the association registry the seed arm resolves an untyped owner with.
+struct Known<'a> {
+    models: &'a Models,
+    assocs: &'a super::scope_chain::AssocRegistry,
+}
+
+/// A type the analysis could not give (`untyped`), alone or beside `nil`.
+fn is_untyped(ty: Option<&Ty>) -> bool {
+    match ty {
+        None | Some(Ty::Untyped) => true,
+        Some(Ty::Union { variants }) => variants.iter().all(|v| matches!(v, Ty::Untyped | Ty::Nil))
+            && variants.iter().any(|v| matches!(v, Ty::Untyped)),
+        _ => false,
+    }
+}
 
 /// Rails' query methods: each answers a relation, never nil.
 const QUERY_METHODS: &[&str] = &[
@@ -39,7 +63,9 @@ const QUERY_METHODS: &[&str] = &[
 
 pub fn apply_errors_safe_nav_lowering(app: &mut App) {
     let models: Models = super::assoc_loaded::has_many_by_model(app);
-    let rewrite = &mut |e: &mut Expr| rewrite(e, &models);
+    let assocs = super::scope_chain::build_assoc_registry(&app.models);
+    let known = Known { models: &models, assocs: &assocs };
+    let rewrite = &mut |e: &mut Expr| rewrite(e, &known);
     super::for_each_hook_body(app, rewrite);
     super::for_each_test_body(app, rewrite);
     for view in &mut app.views {
@@ -79,7 +105,8 @@ fn record_models<'a>(ty: Option<&'a Ty>, models: &Models) -> Vec<&'a ClassId> {
 
 /// Whether `e` answers a value that is never nil (nor false), so `&.`
 /// after it never short-circuits.
-fn never_nil(e: &Expr, models: &Models) -> bool {
+fn never_nil(e: &Expr, known: &Known<'_>) -> bool {
+    let models = known.models;
     if is_model_errors(e) || matches!(&e.ty, Some(Ty::Relation { .. })) {
         return true;
     }
@@ -92,22 +119,26 @@ fn never_nil(e: &Expr, models: &Models) -> bool {
         // A has_many reader: every model the record may be declares it.
         name if args.is_empty() => {
             let owners = record_models(recv.ty.as_ref(), models);
-            !owners.is_empty() && owners.iter().all(|id| models[*id].iter().any(|n| n.as_str() == name))
+            if owners.is_empty() {
+                return is_untyped(recv.ty.as_ref())
+                    && super::scope_chain::assoc_read_target(recv, method, known.assocs).is_some();
+            }
+            owners.iter().all(|id| models[*id].iter().any(|n| n.as_str() == name))
         }
         // A query method on a has_many reader or another relation.
-        name => QUERY_METHODS.contains(&name) && never_nil(recv, models),
+        name => QUERY_METHODS.contains(&name) && never_nil(recv, known),
     }
 }
 
-fn rewrite(expr: &mut Expr, models: &Models) {
-    expr.node.for_each_child_mut(&mut |c| rewrite(c, models));
+fn rewrite(expr: &mut Expr, known: &Known<'_>) {
+    expr.node.for_each_child_mut(&mut |c| rewrite(c, known));
     let ExprNode::BoolOp { op: BoolOpKind::And, left, right, .. } = &mut *expr.node else { return };
     let ExprNode::Assign { target: LValue::Var { name: temp, .. }, value } = &mut *left.node else { return };
     let ExprNode::Send { recv: Some(read), .. } = &*right.node else { return };
     if !matches!(&*read.node, ExprNode::Var { name, .. } if name == temp) {
         return;
     }
-    if never_nil(value, models) {
+    if never_nil(value, known) {
         let value = value.clone();
         let mut send = right.clone();
         let ExprNode::Send { recv, .. } = &mut *send.node else { unreachable!() };
@@ -117,7 +148,7 @@ fn rewrite(expr: &mut Expr, models: &Models) {
     }
     // `record&.errors` is `record && record.errors`; the guard stays on `record`.
     let ExprNode::BoolOp { op: BoolOpKind::And, left: guard, right: inner, .. } = &*value.node else { return };
-    if !never_nil(inner, models) {
+    if !never_nil(inner, known) {
         return;
     }
     let (guard, inner) = (guard.clone(), inner.clone());
