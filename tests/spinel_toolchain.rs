@@ -230,6 +230,10 @@ mod each_with_index_contract;
 mod each_with_index;
 #[path = "support/index_with.rs"]
 mod index_with_contract;
+#[path = "support/interpolated_constantize_app.rs"]
+mod interpolated_constantize_app;
+#[path = "spinel_toolchain/interpolated_constantize.rs"]
+mod interpolated_constantize;
 #[path = "spinel_toolchain/index_with.rs"]
 mod index_with;
 #[path = "support/redirect_back_host_app.rs"]
