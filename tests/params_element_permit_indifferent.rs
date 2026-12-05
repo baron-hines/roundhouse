@@ -155,3 +155,9 @@ fn derived(line: &str, want: &str) {
 fn a_derived_fetch_with_a_block_reads_the_string_key() {
     derived(r#"Widget.create!(name: "fetch=#{item.merge(kind: "x").fetch(:kind) { "fallback" }}")"#, r#"[["fetch=x", nil]]"#);
 }
+
+/// `member?` on a Hash built from the element names the String key the merge wrote.
+#[test]
+fn a_derived_member_reads_the_string_key() {
+    derived(r#"Widget.create!(name: "member=#{item.merge(kind: "x").member?(:kind)}")"#, r#"[["member=true", nil]]"#);
+}

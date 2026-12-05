@@ -459,7 +459,7 @@ fn rewrite_element_calls(expr: &mut Expr, item: &Symbol, lists: &HelperLists) {
                 let n = args.len();
                 stringify_sym_args(args, n)
             }
-            "[]" | "fetch" | "key?" | "has_key?" | "dig" if element_derived(r, item) => {
+            "[]" | "fetch" | "key?" | "has_key?" | "include?" | "member?" | "dig" if element_derived(r, item) => {
                 let keys = if method.as_str() == "dig" { args.len() } else { args.len().min(1) };
                 stringify_sym_args(args, keys);
             }
