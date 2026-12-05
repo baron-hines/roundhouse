@@ -55,3 +55,13 @@ fn a_gem_s_rooted_read_in_a_framework_namespace_raises_name_error_natively() {
     run.assert_passes();
     assert!(run.stdout.contains("rooted framework read OK"), "{}", run.stdout);
 }
+
+/// The native half of `emit_and_run::auto_source_gem::a_gem_file_requiring_a_pinned_standard_library_extension_is_compiled`:
+/// the subclasses load after their base and answer the class-level value it stores.
+#[test]
+#[ignore = "requires the Spinel toolchain, run in its CI lane"]
+fn a_gem_file_requiring_a_pinned_standard_library_extension_runs_natively() {
+    let run = auto_source_gem::pinned_stdlib_extension_overlay().run_spinel(auto_source_gem::PINNED_STDLIB_EXTENSION_ASSERTIONS);
+    run.assert_passes();
+    assert!(run.stdout.contains("pinned stdlib extension OK"), "{}", run.stdout);
+}

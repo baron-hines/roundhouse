@@ -151,3 +151,21 @@ fn a_gem_s_rooted_read_in_a_framework_namespace_is_ruby_s_name_error() {
     let (_emitted, errors) = auto_source_gem::rooted_in_framework_overlay().emit(BuildTarget::Spinel);
     assert!(errors.is_empty(), "{errors:#?}");
 }
+
+/// A gem file that requires a standard-library feature the Gemfile pins as a gem with a C extension
+/// (`gem "openssl"`) is compiled as it is when the gem is left implicit: the Spinel side supplies the
+/// feature either way. net-ssh's `HMAC::Abstract` requires `openssl`, and its subclasses are written
+/// `module Net::SSH::Transport::HMAC; class MD5 < Abstract`; dropping the base left each subclass with a
+/// bare superclass nothing defines.
+#[test]
+fn a_gem_file_requiring_a_pinned_standard_library_extension_is_compiled() {
+    let (emitted, errors) = auto_source_gem::pinned_stdlib_extension_overlay().emit(BuildTarget::Spinel);
+    assert!(errors.is_empty(), "{errors:#?}");
+    let digests = emitted.join("app/models/greetings/digests");
+    let base = std::fs::read_to_string(digests.join("abstract.rb")).unwrap_or_default();
+    assert!(base.contains("class Abstract"), "the base class's file is not in the Spinel tree:\n{base}");
+    for sub in ["plain.rb", "short.rb"] {
+        let text = std::fs::read_to_string(digests.join(sub)).unwrap_or_else(|e| panic!("{sub} is not in the Spinel tree: {e}"));
+        assert!(text.contains("< Greetings::Digests::Abstract"), "{sub}'s superclass does not resolve to the gem's base:\n{text}");
+    }
+}
