@@ -234,6 +234,10 @@ mod index_with_contract;
 mod interpolated_constantize_app;
 #[path = "spinel_toolchain/interpolated_constantize.rs"]
 mod interpolated_constantize;
+#[path = "support/built_predicate_send_app.rs"]
+mod built_predicate_send_app;
+#[path = "spinel_toolchain/built_predicate_send.rs"]
+mod built_predicate_send;
 #[path = "spinel_toolchain/index_with.rs"]
 mod index_with;
 #[path = "support/redirect_back_host_app.rs"]
