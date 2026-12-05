@@ -146,3 +146,37 @@ pub const ROOTED_IN_FRAMEWORK_ASSERTIONS: &str = r#"got = Article.new(title: "he
 raise got.inspect unless got == "uninitialized constant OptionalGreetingsBackend"
 puts "rooted framework read OK"
 "#;
+
+/// net-ssh's `HMAC::Abstract`: a base class whose file requires `openssl`, a standard-library gem the Gemfile pins
+/// with its C extension, and subclasses written `module Greetings::Digests; class Plain < Abstract`. The Spinel side
+/// supplies OpenSSL, so the base is compiled as it is when `openssl` is left implicit.
+pub fn pinned_stdlib_extension_overlay() -> emit_and_run::Overlay {
+    overlay()
+        .edit("Gemfile.lock", "    greetings (1.0)\n      exclaim\n", "    greetings (1.0)\n      exclaim\n    openssl (3.3.1)\n")
+        .edit("Gemfile.lock", "DEPENDENCIES\n", "DEPENDENCIES\n  openssl (>= 3.3.1)\n")
+        .write(&format!("{GEMS}/openssl-3.3.1/lib/openssl.rb"), "require \"openssl.so\"\n")
+        .write(&format!("{GEMS}/openssl-3.3.1/ext/openssl/extconf.rb"), "require \"mkmf\"\ncreate_makefile(\"openssl\")\n")
+        .edit(&format!("{GEMS}/greetings-1.0/lib/greetings.rb"), "require \"greetings/card\"\n", "require \"greetings/card\"\nrequire \"greetings/digests\"\n")
+        .write(
+            &format!("{GEMS}/greetings-1.0/lib/greetings/digests.rb"),
+            "require \"greetings/digests/plain\"\nrequire \"greetings/digests/short\"\n\nmodule Greetings::Digests\n  MAP = { \"plain\" => Plain, \"short\" => Short }\n\n  def self.length_of(name)\n    MAP.fetch(name).new.mac_length\n  end\nend\n",
+        )
+        .write(
+            &format!("{GEMS}/greetings-1.0/lib/greetings/digests/abstract.rb"),
+            "require \"openssl\"\n\nmodule Greetings\n  module Digests\n    class Abstract\n      def self.mac_length(*v)\n        @mac_length = v.first unless v.empty?\n        @mac_length\n      end\n\n      def mac_length\n        self.class.mac_length\n      end\n    end\n  end\nend\n",
+        )
+        .write(
+            &format!("{GEMS}/greetings-1.0/lib/greetings/digests/plain.rb"),
+            "require \"greetings/digests/abstract\"\n\nmodule Greetings::Digests\n  class Plain < Abstract\n    mac_length 16\n  end\nend\n",
+        )
+        .write(
+            &format!("{GEMS}/greetings-1.0/lib/greetings/digests/short.rb"),
+            "require \"greetings/digests/abstract\"\n\nmodule Greetings::Digests\n  class Short < Abstract\n    mac_length 12\n  end\nend\n",
+        )
+        .edit("app/models/article.rb", "  def shouted_title\n", "  def digest_length\n    Greetings::Digests.length_of(\"short\")\n  end\n\n  def shouted_title\n")
+}
+
+pub const PINNED_STDLIB_EXTENSION_ASSERTIONS: &str = r#"got = Article.new(title: "hello", body: "a body that is long enough").digest_length
+raise "got #{got.inspect}" unless got == 12
+puts "pinned stdlib extension OK"
+"#;
