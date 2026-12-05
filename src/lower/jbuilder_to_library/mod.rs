@@ -1297,8 +1297,7 @@ fn array_valued_block(body: &Expr) -> bool {
                         }
                         arrays(&branch_stmts(then_branch))? | arrays(&branch_stmts(else_branch))?
                     }
-                    JbStmt::Local if !mentions_json(stmt) => false,
-                    JbStmt::Unknown if !mentions_json(stmt) => false,
+                    JbStmt::Local | JbStmt::Unknown if !mentions_json(stmt) && !leaves_block(stmt) => false,
                     _ => return None,
                 }
             };
@@ -1310,6 +1309,26 @@ fn array_valued_block(body: &Expr) -> bool {
         Some(seen)
     }
     arrays(&flatten_cache_blocks(stmts_of(body))) == Some(true)
+}
+
+/// Whether `stmt` leaves the key block early: a `next`, `break` or `redo`
+/// outside a block of its own, or a `return` anywhere. Under Jbuilder a
+/// `next` ends the key's block alone; written into the lowered code it
+/// would end whatever encloses it there (an `array!` element's block, or
+/// no block at all), so a block holding one keeps the old path.
+fn leaves_block(stmt: &Expr) -> bool {
+    fn walk(e: &Expr, in_block: bool) -> bool {
+        match &*e.node {
+            ExprNode::Return { .. } => return true,
+            ExprNode::Next { .. } | ExprNode::Break { .. } | ExprNode::Redo if !in_block => return true,
+            _ => {}
+        }
+        let in_block = in_block || matches!(&*e.node, ExprNode::Lambda { .. });
+        let mut found = false;
+        e.node.for_each_child(&mut |c| found |= walk(c, in_block));
+        found
+    }
+    walk(stmt, false)
 }
 
 /// The statements of an [`array_valued_block`], in order: each array as
