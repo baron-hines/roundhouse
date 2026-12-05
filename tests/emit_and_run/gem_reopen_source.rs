@@ -213,6 +213,30 @@ fn a_class_eval_in_to_prepare_stands_over_a_later_initializers_reopen() {
         .assert_passes();
 }
 
+/// A `to_prepare` callback with an `if:` and a `to_run` block are not
+/// known to run, so their `class_eval` is not kept and stays reported.
+#[test]
+fn a_class_eval_in_a_conditional_to_prepare_or_a_to_run_is_left_reported() {
+    for app in [contract::conditional_to_prepare_class_eval_app, contract::to_run_class_eval_app] {
+        let source = shelf_box(app());
+        assert!(!source.contains("local_tag") && !source.contains("\"app box\""), "{source}");
+        let warned = unconsumed_initializers(app());
+        assert!(warned.iter().any(|m| m.contains("Shelf::Box.class_eval")), "{warned:#?}");
+    }
+}
+
+/// `config.to_prepare` blocks run after `reloader.to_prepare` ones,
+/// whichever initializer sorts first.
+#[test]
+fn a_config_to_prepare_stands_over_a_later_initializers_reloader_to_prepare() {
+    let source = shelf_box(contract::config_to_prepare_before_later_reloader_to_prepare_app());
+    let at = |needle: &str| source.find(needle).unwrap_or_else(|| panic!("{needle:?} in\n{source}"));
+    assert!(at("\"later\"") < at("\"app box\""), "{source}");
+    contract::listed(contract::config_to_prepare_before_later_reloader_to_prepare_app())
+        .run_ruby(contract::LOCAL_ASSERTIONS)
+        .assert_passes();
+}
+
 /// A block after the initializer's own reopen in the same file is the
 /// later opening: its `label` stands (Ruby: `box / app box / local`).
 #[test]

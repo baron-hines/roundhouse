@@ -18,6 +18,7 @@ use crate::span::Span;
 use crate::{ClassId, Symbol};
 
 use super::expr::{ingest_expr, ingest_expr_strict};
+use super::view_paths::Phase;
 
 /// A def hoisted out of a concern's `included do` that also includes modules (`include_hoists`).
 struct IncludedHoist {
@@ -178,7 +179,7 @@ pub fn ingest_library_classes(
 /// The top-level `Const.class_eval do … end` (or `module_eval`) blocks of
 /// a file that hold nothing but `def`s, each as an opening of `Const` with
 /// the statement's start offset. A block directly inside a top-level
-/// `to_prepare` / `to_run` block is read too, marked `deferred`. In the
+/// `to_prepare` block without arguments is read too, with its phase. In the
 /// block `self` is `Const`, so a `def` there defines what the same `def`
 /// in a `class Const` body would. A
 /// block with parameters, arguments or any other statement is not taken:
@@ -196,14 +197,20 @@ pub fn class_eval_openings(source: &[u8], file: &str) -> IngestResult<Vec<ClassE
     let root = result.node();
     let Some(program) = root.as_program_node() else { return Ok(Vec::new()) };
     let mut out = Vec::new();
-    // A `to_prepare` / `to_run` block's statements are read as top-level
-    // ones, marked deferred: Rails runs the block once at boot, after
-    // every initializer, and a compiled tree never reloads.
-    let statements = program.statements().body().iter().flat_map(|stmt| match super::app::initializer_statements_of(&stmt) {
-        Some(body) => body.into_iter().map(|inner| (inner, true)).collect::<Vec<_>>(),
-        None => vec![(stmt, false)],
+    // An unconditional `to_prepare` block's statements are read as
+    // top-level ones, in the phase Rails runs them: once at boot, after
+    // every initializer file, and a compiled tree never reloads. One with
+    // arguments (`if:`) may never run, and a `to_run` block runs only on a
+    // reload: their statements are left to the ledger.
+    let statements = program.statements().body().iter().flat_map(|stmt| {
+        let phase = super::view_paths::prepare_phase(&stmt);
+        let unconditional = stmt.as_call_node().is_some_and(|call| call.arguments().is_none());
+        match super::app::initializer_statements_of(&stmt) {
+            Some(body) if phase != Phase::Boot && unconditional => body.into_iter().map(|inner| (inner, phase)).collect::<Vec<_>>(),
+            _ => vec![(stmt, Phase::Boot)],
+        }
     });
-    for (node, deferred) in statements {
+    for (node, phase) in statements {
         let Some(call) = node.as_call_node() else { continue };
         if !matches!(call.name().as_slice(), b"class_eval" | b"module_eval") || call.arguments().is_some() {
             continue;
@@ -256,7 +263,7 @@ pub fn class_eval_openings(source: &[u8], file: &str) -> IngestResult<Vec<ClassE
             unknown_calls,
             class_ivar_initializers: class_initializers,
         };
-        out.push(ClassEvalOpening { start: node.location().start_offset() as u32, deferred, opening, bare_constants, rooted_constants });
+        out.push(ClassEvalOpening { start: node.location().start_offset() as u32, phase, opening, bare_constants, rooted_constants });
     }
     Ok(out)
 }
@@ -320,9 +327,11 @@ pub(crate) fn constant_reads(node: &ruby_prism::Node<'_>) -> (Vec<String>, Vec<S
 pub struct ClassEvalOpening {
     /// The statement's start offset in its file.
     pub start: u32,
-    /// Whether the statement sits in a `to_prepare` / `to_run` block,
-    /// which Rails runs after every initializer file.
-    pub deferred: bool,
+    /// When boot runs it: `Phase::Boot` for a top-level statement, a
+    /// later phase for one in a `to_prepare` block, which Rails runs after
+    /// every initializer file (a `reloader.to_prepare` block's before a
+    /// `config.to_prepare` one's).
+    pub phase: Phase,
     pub opening: LibraryClass,
     /// The bare constant names the block reads, sorted.
     pub bare_constants: Vec<String>,

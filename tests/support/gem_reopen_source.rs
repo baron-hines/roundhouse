@@ -406,6 +406,43 @@ pub fn to_prepare_class_eval_before_later_reopen_app() -> emit_and_run::Overlay 
         .write("app/models/article_box.rb", ARTICLE_BOX)
 }
 
+/// [`CLASS_EVAL`] in a `to_prepare` callback whose `if:` Rails checks
+/// before each run: this one never runs, so the class stays the gem's.
+#[allow(dead_code)]
+pub fn conditional_to_prepare_class_eval_app() -> emit_and_run::Overlay {
+    let source = TO_PREPARE_CLASS_EVAL.replace(
+        "Rails.application.config.to_prepare do",
+        "Rails.application.reloader.to_prepare(if: -> { false }) do",
+    );
+    with_gem()
+        .write("config/initializers/shelf_box.rb", &source)
+        .write("app/models/article_box.rb", ARTICLE_BOX)
+}
+
+/// [`CLASS_EVAL`] in a reloader `to_run` block, which runs only when the
+/// app reloads code, so never with reloading off.
+#[allow(dead_code)]
+pub fn to_run_class_eval_app() -> emit_and_run::Overlay {
+    let source = TO_PREPARE_CLASS_EVAL.replace("Rails.application.config.to_prepare do", "Rails.application.reloader.to_run do");
+    with_gem()
+        .write("config/initializers/shelf_box.rb", &source)
+        .write("app/models/article_box.rb", ARTICLE_BOX)
+}
+
+/// A `config.to_prepare` block in an initializer that sorts first, and a
+/// `reloader.to_prepare` block in one that sorts after it, both defining
+/// `label`. The reloader's is registered when its file runs, the
+/// config's only once every initializer has run, so the config's runs
+/// last and its `label` stands (Ruby: `box / app box / local`).
+#[allow(dead_code)]
+pub fn config_to_prepare_before_later_reloader_to_prepare_app() -> emit_and_run::Overlay {
+    let reloader = "Rails.application.reloader.to_prepare do\n  Shelf::Box.class_eval do\n    def self.label\n      \"later\"\n    end\n  end\nend\n";
+    with_gem()
+        .write("config/initializers/a_box.rb", TO_PREPARE_CLASS_EVAL)
+        .write("config/initializers/b_box.rb", reloader)
+        .write("app/models/article_box.rb", ARTICLE_BOX)
+}
+
 /// A block whose method calls a helper module the same initializer defines
 /// and nothing in `app/` names. Ruby answers `box / app box / helped`.
 #[allow(dead_code)]

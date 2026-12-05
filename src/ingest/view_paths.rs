@@ -86,7 +86,7 @@ pub(super) struct ViewPathOp {
 /// were registered, then those given to `config.to_prepare`, which the
 /// application hands the reloader only once initializers have run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Phase {
+pub enum Phase {
     Boot,
     ReloaderPrepare,
     ConfigPrepare,
@@ -191,7 +191,7 @@ fn is_to_run(stmt: &Node<'_>) -> bool {
     stmt.as_call_node().is_some_and(|c| super::util::constant_id_str(&c.name()) == "to_run")
 }
 
-fn prepare_phase(stmt: &Node<'_>) -> Phase {
+pub(super) fn prepare_phase(stmt: &Node<'_>) -> Phase {
     let Some(call) = stmt.as_call_node() else { return Phase::Boot };
     if super::util::constant_id_str(&call.name()) != "to_prepare" || call.block().is_none() {
         return Phase::Boot;
