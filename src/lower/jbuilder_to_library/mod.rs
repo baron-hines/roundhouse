@@ -1272,6 +1272,74 @@ fn conditional_array(body: &Expr) -> Option<(&Expr, Option<&Expr>, Option<&Expr>
     (then_array.is_some() || else_array.is_some()).then_some((cond, then_array, else_array))
 }
 
+/// A key block whose `json` calls are all `json.array!`, under any
+/// nesting of `if`/`unless`, beside statements that do not touch the
+/// builder (`record.save!`, a local): the array is the key's value on the
+/// path where it runs, and the key is left out on a path with none
+/// (`_merge_block` answers BLANK, `_set_value` skips it). At most one
+/// array on any path: a second would merge into the first
+/// (`_merge_values`), which this does not model. The one-`if` shape is
+/// [`conditional_array`]'s.
+fn array_valued_block(body: &Expr) -> bool {
+    /// `Some(true)` when the statements write one array on some path,
+    /// `Some(false)` when they write nothing, `None` when they are not
+    /// this shape.
+    fn arrays(stmts: &[&Expr]) -> Option<bool> {
+        let mut seen = false;
+        for stmt in stmts {
+            let has = if is_array_value(stmt) {
+                true
+            } else {
+                match classify(stmt) {
+                    JbStmt::Cond { cond, then_branch, else_branch } => {
+                        if mentions_json(cond) {
+                            return None;
+                        }
+                        arrays(&branch_stmts(then_branch))? | arrays(&branch_stmts(else_branch))?
+                    }
+                    JbStmt::Local if !mentions_json(stmt) => false,
+                    JbStmt::Unknown if !mentions_json(stmt) => false,
+                    _ => return None,
+                }
+            };
+            if has && seen {
+                return None;
+            }
+            seen |= has;
+        }
+        Some(seen)
+    }
+    arrays(&flatten_cache_blocks(stmts_of(body))) == Some(true)
+}
+
+/// The statements of an [`array_valued_block`], in order: each array as
+/// its value, each `if` with its branches, and every other statement as
+/// written, so it runs as it does under Jbuilder.
+fn array_valued_appends(stmts: &[&Expr], ctx: &Ctx) -> Vec<Expr> {
+    let mut out = Vec::new();
+    for stmt in stmts {
+        let start = out.len();
+        if is_array_value(stmt) {
+            out.extend(array_value_appends(stmt, ctx));
+        } else if let JbStmt::Cond { cond, then_branch, else_branch } = classify(stmt) {
+            out.push(Expr::new(
+                stmt.span,
+                ExprNode::If {
+                    cond: cond.clone(),
+                    then_branch: seq(array_valued_appends(&branch_stmts(then_branch), ctx)),
+                    else_branch: seq(array_valued_appends(&branch_stmts(else_branch), ctx)),
+                },
+            ));
+        } else {
+            out.push(emit_local(stmt, ctx));
+        }
+        for e in &mut out[start..] {
+            e.inherit_span(stmt.span);
+        }
+    }
+    out
+}
+
 /// `value`, read once, as an array that `array!` answers `[]` for when it
 /// is nil (Jbuilder's `array!`); `emit` writes the rest. The block and
 /// extract forms bind and guard their collection themselves.
@@ -1508,6 +1576,40 @@ fn emit_pairs(
                     },
                 ));
                 out.push(drop_blank_object(mark, ctx));
+                sep = if sep == Sep::After { Sep::After } else { Sep::Unknown };
+            }
+            JbStmt::Nested { key, body } if array_valued_block(body) => {
+                let n = ctx.key_marks.get();
+                ctx.key_marks.set(n + 1);
+                let mark = Symbol::from(format!("{}_key{n}", ctx.accumulator));
+                let value_mark = Symbol::from(format!("{}_value{n}", ctx.accumulator));
+                let assign = |name: &Symbol| {
+                    Expr::new(
+                        Span::synthetic(),
+                        ExprNode::Assign { target: LValue::Var { id: VarId(0), name: name.clone() }, value: io_length(ctx) },
+                    )
+                };
+                out.push(assign(&mark));
+                push_separator(out, ctx, sep);
+                out.push(io_append_lit(&ctx.accumulator, &format!("\"{}\":", key.as_str())));
+                out.push(assign(&value_mark));
+                out.extend(array_valued_appends(&flatten_cache_blocks(stmts_of(body)), ctx));
+                // No array ran: nothing follows the key, which is taken
+                // back with its comma.
+                out.push(Expr::new(
+                    Span::synthetic(),
+                    ExprNode::If {
+                        cond: send(Some(io_length(ctx)), "==", vec![var_ref(value_mark)], None, false),
+                        then_branch: send(
+                            Some(var_ref(Symbol::from(ctx.accumulator.as_str()))),
+                            "slice!",
+                            vec![var_ref(mark), io_length(ctx)],
+                            None,
+                            true,
+                        ),
+                        else_branch: seq(Vec::new()),
+                    },
+                ));
                 sep = if sep == Sep::After { Sep::After } else { Sep::Unknown };
             }
             JbStmt::Nested { key, body } => {
