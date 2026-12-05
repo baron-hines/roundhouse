@@ -1520,16 +1520,29 @@ impl<'a> BodyTyper<'a> {
             }
             hole || rest.is_empty()
         };
-        // Not the full name alone: each nested segment of `const_get` also finds its namespace's ancestors' constants, so any nested class whose last segment the tail admits may answer.
-        let inherited = |name: &str| -> bool {
-            let Some((_, last)) = name.rsplit_once("::") else { return false };
-            match pieces.last() {
-                Some(Some(text)) => match text.rsplit_once("::") {
-                    Some((_, tail)) => last == tail,
-                    None => last.ends_with(text.as_str()),
-                },
-                _ => true,
+        // Not the full name alone: each nested segment of `const_get` also finds its namespace's ancestors' constants (`Child::Note` is `Parent::Note`).
+        let classes = self.classes();
+        let mut descendants: HashMap<&str, Vec<&str>> = HashMap::default();
+        for (id, _) in classes.iter() {
+            let mut seen: std::collections::HashSet<&ClassId> = std::collections::HashSet::new();
+            let mut stack = vec![id];
+            while let Some(at) = stack.pop() {
+                let Some(info) = classes.get(at) else { continue };
+                for up in info.parent.iter().chain(info.includes.iter()) {
+                    if up != id && seen.insert(up) {
+                        descendants.entry(up.0.as_str()).or_default().push(id.0.as_str());
+                        stack.push(up);
+                    }
+                }
             }
+        }
+        let inherited = |name: &str| -> bool {
+            name.match_indices("::").any(|(at, _)| {
+                let rest = &name[at..];
+                descendants.get(&name[..at]).is_some_and(|below| {
+                    below.iter().any(|n| fits(&format!("{n}{rest}")) || fits(&format!("::{n}{rest}")))
+                })
+            })
         };
         let mut variants: Vec<Ty> = self
             .classes()
