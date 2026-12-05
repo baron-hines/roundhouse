@@ -99,6 +99,11 @@ fn gem_roots_with<V: Vfs + ?Sized>(
 /// The `Gem.path` of the Ruby the app's directory selects (a version manager reads the app's `.ruby-version` there),
 /// asked once per directory; empty when no Ruby answers.
 fn ruby_gem_path(app_dir: &Path) -> Vec<PathBuf> {
+    // The browser build has no host Ruby to ask, and no filesystem for the probe's capture files
+    // (`std::env::temp_dir()` panics on wasm), so it reads no installed gems, as before.
+    if cfg!(target_arch = "wasm32") {
+        return Vec::new();
+    }
     use std::sync::{Mutex, OnceLock};
     static ASKED: OnceLock<Mutex<crate::det::HashMap<PathBuf, Vec<PathBuf>>>> = OnceLock::new();
     let asked = ASKED.get_or_init(Default::default);
@@ -294,7 +299,9 @@ mod tests {
     /// The Ruby asked is the one on the path, from the app's directory, and it names its gem directories.
     #[test]
     fn the_rubys_gem_path_is_what_it_prints() {
-        let Ok(out) = std::process::Command::new("ruby").args(["-e", "print Gem.path.join(\"\\n\")"]).current_dir(std::env::temp_dir()).output() else { return };
+        let mut reference = std::process::Command::new("ruby");
+        reference.args(["-e", "print Gem.path.join(\"\\n\")"]).current_dir(std::env::temp_dir());
+        let Ok(out) = crate::observed_shapes::output_within(reference, 30) else { return };
         let expected: Vec<PathBuf> = String::from_utf8_lossy(&out.stdout).lines().map(PathBuf::from).collect();
         assert_eq!(ruby_gem_path(&std::env::temp_dir()), expected);
     }
