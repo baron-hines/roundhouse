@@ -311,6 +311,8 @@ fn transfers_control(node: &ruby_prism::Node<'_>) -> bool {
     struct Found(bool);
     impl<'pr> ruby_prism::Visit<'pr> for Found {
         fn visit_def_node(&mut self, _: &ruby_prism::DefNode<'pr>) {}
+        // A `-> { }` literal's body and its parameters' defaults run only
+        // when it is called, and leave only the lambda.
         fn visit_lambda_node(&mut self, _: &ruby_prism::LambdaNode<'pr>) {}
         fn visit_next_node(&mut self, _: &ruby_prism::NextNode<'pr>) {
             self.0 = true;
@@ -334,8 +336,15 @@ fn transfers_control(node: &ruby_prism::Node<'_>) -> bool {
                 self.0 = true;
             }
             // A `return` or `next` in a `lambda { … }` block leaves only
-            // that block.
+            // that block. Its arguments, a block-pass one included, run
+            // before the lambda exists, so they are still looked into.
             if node.receiver().is_none() && node.name().as_slice() == b"lambda" {
+                if let Some(arguments) = node.arguments() {
+                    ruby_prism::Visit::visit_arguments_node(self, &arguments);
+                }
+                if let Some(block) = node.block().filter(|block| block.as_block_node().is_none()) {
+                    ruby_prism::Visit::visit(self, &block);
+                }
                 return;
             }
             ruby_prism::visit_call_node(self, node);
