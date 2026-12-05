@@ -141,3 +141,17 @@ end
     let check = r#"raise "created: #{got.inspect}" unless got == [["f", nil]]"#;
     app_with(ctl).run_ruby(&created(check, ", \"preview\" => \"1\"")).assert_passes();
 }
+
+fn derived(line: &str, want: &str) {
+    let ctl = format!(
+        "class WidgetsController < ApplicationController\n  def create\n    params.require(:widgets).each do |item|\n      {line}\n    end\n    head :created\n  end\nend\n"
+    );
+    let check = format!("raise \"created: #{{got.inspect}}\" unless got == {want}");
+    app_with(&ctl).run_ruby(&created(&check, "")).assert_passes();
+}
+
+/// `fetch` with a default block on a Hash built from the element names the String key the merge wrote.
+#[test]
+fn a_derived_fetch_with_a_block_reads_the_string_key() {
+    derived(r#"Widget.create!(name: "fetch=#{item.merge(kind: "x").fetch(:kind) { "fallback" }}")"#, r#"[["fetch=x", nil]]"#);
+}

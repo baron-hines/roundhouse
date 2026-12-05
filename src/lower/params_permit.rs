@@ -440,9 +440,7 @@ fn rewrite_element_calls(expr: &mut Expr, item: &Symbol, lists: &HelperLists) {
     let decisions = expr.decisions;
     let ExprNode::Send { recv: Some(r), method, args, block, .. } = &mut *expr.node else { return };
     if !matches!(&*r.node, ExprNode::Var { name, .. } if name == item) {
-        if block.is_some() {
-            return;
-        }
+        // A block (`fetch(:a) { … }`, `merge(b) { |k, x, y| … }`) leaves the receiver's keys what they are.
         match method.as_str() {
             // `item.permit(:a).reverse_merge(b: 1)`, which ingest writes as `{ b: 1 }.merge(item.permit(:a))`.
             "merge"
