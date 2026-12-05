@@ -10097,10 +10097,33 @@ fn emit_library_class_decl_inner(
         .then(|| require_path_for_body_const(&[outer_segments[0].to_string()], app, classes, ""))
         .flatten()
         .filter(|p| p.starts_with("runtime/"));
+    // A segment there that no file defines — a module the source wrote
+    // only to nest others in (net-ssh's `module Net; module SSH; module
+    // Transport; module HMAC`, where `Transport` has no body of its own)
+    // — has no file to require, and the compound header's lookup of it
+    // is a NameError. This file declares it, parents first, ahead of
+    // the header: an empty `module` reopens the namespace when another
+    // file has declared it already, so the load order does not matter.
+    // Only below a namespace the program defines (`Net::SSH`), never
+    // one the runtime resolves: a runtime segment may be a class
+    // (`Net::HTTP`, `ActionText::Attachment`), and `module` would reopen
+    // it as the wrong kind.
+    let mut namespace_declarations: Vec<String> = Vec::new();
     if let Some(anchor) = outer_runtime_anchor.as_deref() {
         let rel = relpath(&out_dir, anchor);
         if !requires.contains(&rel) {
             requires.push(rel);
+        }
+        let defined = |name: &str| is_model_or_library_class(name, app, classes) || is_controller_named(name, app);
+        for end in 3..outer_segments.len() {
+            let prefix = outer_segments[..end].join("::");
+            let path: Vec<String> = outer_segments[..end].iter().map(|s| s.to_string()).collect();
+            let under_program_namespace = (2..end).any(|n| defined(&outer_segments[..n].join("::")));
+            let runtime_owned = require_path_for_body_const(&path, app, classes, "")
+                .is_some_and(|p| p.starts_with("runtime/"));
+            if under_program_namespace && !runtime_owned && !defined(&prefix) {
+                namespace_declarations.push(prefix);
+            }
         }
         // So is every segment between the runtime's and this one (rack-protection's `Rack::Protection` around
         // `class Rack::Protection::Base`): the compound header looks it up too.
@@ -10807,6 +10830,9 @@ fn emit_library_class_decl_inner(
             format!("include {name}")
         }
     };
+    for namespace in &namespace_declarations {
+        writeln!(s, "module {namespace}\nend\n").unwrap();
+    }
     open_header(&mut s, data_factory.as_deref());
     let nested = std::cell::RefCell::new(NestedEmitter {
         pending: nested.iter().collect(),
