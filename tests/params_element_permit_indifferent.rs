@@ -69,3 +69,53 @@ puts "permitted element passed"
 fn a_permitted_element_reads_its_keys_by_symbol() {
     app().run_ruby(SCRIPT).assert_passes();
 }
+
+/// The app above with `controller` as the widgets controller.
+fn app_with(controller: &str) -> emit_and_run::Overlay {
+    app().write("app/controllers/widgets_controller.rb", controller)
+}
+
+/// Create with `body`, the request's list being one `{ "name" => "a" }`, and `extra` beside it.
+fn created(controller: &str, extra: &str) -> String {
+    format!(
+        r##"
+require_relative "app/controllers/widgets_controller"
+controller = WidgetsController.new
+controller.params = {{ "widgets" => [{{ "name" => "a" }}]{extra} }}
+controller.process_action(:create)
+got = Widget.order(:id).map {{ |w| [w.name, w.kind] }}
+{controller}
+puts "derived keys passed"
+"##
+    )
+}
+
+/// A singleton method of the same name is the class's own: a bare call in another singleton method reads it, and
+/// its Symbol-keyed Hashes keep their Symbol reads.
+#[test]
+fn a_singleton_method_named_like_a_list_helper_keeps_its_symbol_keys() {
+    let ctl = r#"class WidgetsController < ApplicationController
+  def self.widget_list_params
+    [{ name: "class" }]
+  end
+
+  def self.names
+    widget_list_params.map { |item| item[:name] }
+  end
+
+  def create
+    widget_list_params.each { |item| Widget.create!(name: item[:name]) }
+    head :created
+  end
+
+  private
+
+  def widget_list_params
+    params.require(:widgets).map { |item| item.permit(:name) }
+  end
+end
+"#;
+    let check = r#"raise "names: #{WidgetsController.names.inspect}" unless WidgetsController.names == ["class"]
+raise "created: #{got.inspect}" unless got == [["a", nil]]"#;
+    app_with(ctl).run_ruby(&created(check, "")).assert_passes();
+}
