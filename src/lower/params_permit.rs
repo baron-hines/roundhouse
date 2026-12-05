@@ -8,12 +8,16 @@ pub fn apply_params_permit_lowering(app: &mut App) {
     let lists = helper_filter_lists(&app.controllers);
     let element_lists = element_list_helpers(&app.controllers);
     let none = HelperLists::default();
-    // An instance method's bodies only: in a singleton method (`def self.x`) the bare name calls the class's own
-    // method, which may answer anything.
+    // An instance method's body and parameter defaults only: in a singleton method (`def self.x`) the bare name
+    // calls the class's own method, which may answer anything.
     for controller in &mut app.controllers {
         let Some(helpers) = element_lists.get(&controller.name) else { continue };
         let lists = lists.get(&controller.name).unwrap_or(&none);
         for action in controller.actions_mut() {
+            let defaults = action.opt_params.iter_mut().map(|(_, d)| d);
+            for default in defaults.chain(action.kw_params.iter_mut().filter_map(|(_, d)| d.as_mut())) {
+                rewrite_helper_list_blocks(default, helpers, lists);
+            }
             rewrite_helper_list_blocks(&mut action.body, helpers, lists);
         }
     }

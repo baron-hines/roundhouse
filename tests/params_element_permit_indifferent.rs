@@ -186,3 +186,24 @@ end
         .replace(r#"[{ "name" => "a" }]"#, r#"[{ "name" => "a", "kind" => "k" }]"#);
     app_with(ctl).run_ruby(&script).assert_passes();
 }
+
+/// A parameter default runs in the instance like the body: a block there over the list helper reads the elements'
+/// String keys too.
+#[test]
+fn a_parameter_default_over_a_list_helper_reads_string_keys() {
+    let ctl = r#"class WidgetsController < ApplicationController
+  def create(names = widget_list_params.map { |row| row[:name] })
+    Widget.create!(name: names.inspect)
+    head :created
+  end
+
+  private
+
+  def widget_list_params
+    params.require(:widgets).map { |item| item.permit(:name) }
+  end
+end
+"#;
+    let check = r#"raise "created: #{got.inspect}" unless got == [[%q(["a"]), nil]]"#;
+    app_with(ctl).run_ruby(&created(check, "")).assert_passes();
+}
