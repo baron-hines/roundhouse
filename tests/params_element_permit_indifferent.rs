@@ -167,3 +167,22 @@ fn a_derived_member_reads_the_string_key() {
 fn a_nonliteral_merge_keeps_symbol_keys_downstream() {
     derived("extra = { kind: \"x\" }\n      Widget.create!(item.permit(:name).merge(extra).except(:kind))", r#"[["a", nil]]"#);
 }
+
+/// `Parameters#merge` takes no block (actionpack 8.1.4: `def merge(other_hash)`), so Rails never runs one: the
+/// argument's `kind` wins over the request's. Once the merged literal's keys are the element's String keys, the
+/// emitted `Hash#merge` would see the conflict and call the block, so the block is dropped.
+#[test]
+fn a_derived_merge_ignores_its_block_as_rails_does() {
+    let ctl = r##"class WidgetsController < ApplicationController
+  def create
+    params.require(:widgets).each do |item|
+      Widget.create!(item.permit(:name, :kind).merge(kind: "x") { raise "unexpected" })
+    end
+    head :created
+  end
+end
+"##;
+    let script = created(r#"raise "created: #{got.inspect}" unless got == [["a", "x"]]"#, "")
+        .replace(r#"[{ "name" => "a" }]"#, r#"[{ "name" => "a", "kind" => "k" }]"#);
+    app_with(ctl).run_ruby(&script).assert_passes();
+}

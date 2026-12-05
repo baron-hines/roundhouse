@@ -450,6 +450,13 @@ fn rewrite_element_calls(expr: &mut Expr, item: &Symbol, lists: &HelperLists) {
             {
                 stringify_hash_keys(r);
             }
+            // `Parameters#merge` takes no block (`def merge(other_hash)`), so Rails never runs one; with the merged
+            // keys now the receiver's String keys, `Hash#merge` would call it on the conflict, so it goes.
+            // `merge!` passes its block on (`@parameters.merge!(other_hash.to_h, &block)`) and keeps it.
+            "merge" if element_derived(r, item) => {
+                args.iter_mut().for_each(stringify_hash_keys);
+                *block = None;
+            }
             "merge" | "merge!" | "reverse_merge" | "reverse_merge!" | "with_defaults" | "with_defaults!"
                 if element_derived(r, item) =>
             {
