@@ -1183,6 +1183,58 @@ fn within_namespaces(block: String, parent: &str, child: &str, classes: &[Librar
     out
 }
 
+/// Every constant the shipped Ruby runtime defines, qualified: each
+/// `module` / `class` it opens (nested or compound) and each constant it
+/// assigns. Read once from the embedded sources.
+fn runtime_defines_constant(name: &str) -> bool {
+    static DEFINED: std::sync::OnceLock<BTreeSet<String>> = std::sync::OnceLock::new();
+    fn walk(node: &ruby_prism::Node<'_>, owner: &str, out: &mut BTreeSet<String>) {
+        let qualified = |written: &[u8]| {
+            let written = String::from_utf8_lossy(written);
+            match written.strip_prefix("::") {
+                Some(rooted) => rooted.to_string(),
+                None if owner.is_empty() => written.to_string(),
+                None => format!("{owner}::{written}"),
+            }
+        };
+        let (name, body) = if let Some(module) = node.as_module_node() {
+            (qualified(module.constant_path().location().as_slice()), module.body())
+        } else if let Some(class) = node.as_class_node() {
+            (qualified(class.constant_path().location().as_slice()), class.body())
+        } else {
+            if let Some(write) = node.as_constant_write_node() {
+                out.insert(qualified(write.name().as_slice()));
+            } else if let Some(write) = node.as_constant_path_write_node() {
+                out.insert(qualified(write.target().location().as_slice()));
+            }
+            if let Some(statements) = node.as_statements_node() {
+                for stmt in statements.body().iter() {
+                    walk(&stmt, owner, out);
+                }
+            } else if let Some(program) = node.as_program_node() {
+                for stmt in program.statements().body().iter() {
+                    walk(&stmt, owner, out);
+                }
+            }
+            return;
+        };
+        if let Some(body) = body {
+            walk(&body, &name, out);
+        }
+        out.insert(name);
+    }
+    DEFINED
+        .get_or_init(|| {
+            let mut out = BTreeSet::new();
+            for (_, source) in crate::runtime_files::ruby_sources() {
+                let parsed = ruby_prism::parse(source.as_bytes());
+                walk(&parsed.node(), "", &mut out);
+            }
+            out
+        })
+        .contains(name)
+}
+
 fn child_block(body: &[&str], depth: usize, full_name: &str) -> Option<String> {
     let first = body.iter().position(|l| !l.trim().is_empty())?;
     let header = body[first];
@@ -10104,10 +10156,12 @@ fn emit_library_class_decl_inner(
     // is a NameError. This file declares it, parents first, ahead of
     // the header: an empty `module` reopens the namespace when another
     // file has declared it already, so the load order does not matter.
-    // Only below a namespace the program defines (`Net::SSH`), never
-    // one the runtime resolves: a runtime segment may be a class
-    // (`Net::HTTP`, `ActionText::Attachment`), and `module` would reopen
-    // it as the wrong kind.
+    // Only below a namespace the program defines (`Net::SSH`), and never
+    // a constant the runtime defines: that may be a class (`Net::HTTP`,
+    // `ActionText::Attachables::MissingAttachable`), and `module` would
+    // reopen it as the wrong kind — also when the app reopens a
+    // namespace above it (`module ActionText::Attachables`), which makes
+    // the path resolve to the app's file instead of the runtime's.
     let mut namespace_declarations: Vec<String> = Vec::new();
     if let Some(anchor) = outer_runtime_anchor.as_deref() {
         let rel = relpath(&out_dir, anchor);
@@ -10119,8 +10173,8 @@ fn emit_library_class_decl_inner(
             let prefix = outer_segments[..end].join("::");
             let path: Vec<String> = outer_segments[..end].iter().map(|s| s.to_string()).collect();
             let under_program_namespace = (2..end).any(|n| defined(&outer_segments[..n].join("::")));
-            let runtime_owned = require_path_for_body_const(&path, app, classes, "")
-                .is_some_and(|p| p.starts_with("runtime/"));
+            let runtime_owned = runtime_defines_constant(&prefix)
+                || require_path_for_body_const(&path, app, classes, "").is_some_and(|p| p.starts_with("runtime/"));
             if under_program_namespace && !runtime_owned && !defined(&prefix) {
                 namespace_declarations.push(prefix);
             }
