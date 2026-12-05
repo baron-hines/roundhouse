@@ -1008,17 +1008,25 @@ fn element_derived(e: &Expr, item: &Symbol) -> bool {
                 args.first().is_some_and(|a| element_derived(a, item))
             }
             "merge" if e.decisions & crate::expr::REVERSE_MERGE != 0 && matches!(&*r.node, ExprNode::Hash { .. }) => {
-                args.first().is_some_and(|a| element_derived(a, item))
+                literal_keyed(r) && args.first().is_some_and(|a| element_derived(a, item))
             }
-            "except" | "slice" | "merge" | "reverse_merge" | "with_defaults" | "compact" | "compact_blank" => {
-                element_derived(r, item)
+            // A merged Hash whose keys are not all literals keeps what it holds, Symbol keys included.
+            "merge" | "reverse_merge" | "with_defaults" => {
+                element_derived(r, item) && args.iter().all(|a| literal_keyed(a) || element_derived(a, item))
             }
+            "except" | "slice" | "compact" | "compact_blank" => element_derived(r, item),
             // Before the lowering: the element's own filter.
             "permit" | "expect" => matches!(&*r.node, ExprNode::Var { name, .. } if name == item),
             _ => false,
         },
         _ => false,
     }
+}
+
+/// A Hash literal every key of which is a Symbol or String literal, so [`stringify_hash_keys`] leaves it String-keyed.
+fn literal_keyed(e: &Expr) -> bool {
+    matches!(&*e.node, ExprNode::Hash { entries, .. }
+        if entries.iter().all(|(k, _)| matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { .. } | Literal::Str { .. } })))
 }
 
 /// A Hash literal's Symbol literal keys as the Strings they name. A keyword-argument Hash (`merge(kind: k)`) becomes

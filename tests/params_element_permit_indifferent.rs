@@ -161,3 +161,9 @@ fn a_derived_fetch_with_a_block_reads_the_string_key() {
 fn a_derived_member_reads_the_string_key() {
     derived(r#"Widget.create!(name: "member=#{item.merge(kind: "x").member?(:kind)}")"#, r#"[["member=true", nil]]"#);
 }
+
+/// A merged Hash that is not a literal keeps its own keys, so `except` after it names them as written.
+#[test]
+fn a_nonliteral_merge_keeps_symbol_keys_downstream() {
+    derived("extra = { kind: \"x\" }\n      Widget.create!(item.permit(:name).merge(extra).except(:kind))", r#"[["a", nil]]"#);
+}
