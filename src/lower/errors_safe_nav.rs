@@ -22,16 +22,22 @@
 //!   (`owner&.gadgets&.where(...)`), a value typed as a relation, and the
 //!   query methods chained on either;
 //! - a has_many reader on an owner the analysis left untyped, when the
-//!   name resolves to one association the way `scope_chain`'s seed arm
-//!   resolves it (`assoc_read_target`): a model that includes a module
-//!   the tree does not define (a gem's concern) has finders of unknown
+//!   owner itself says which model it is: its name names a model whose
+//!   chain declares the association (`widget&.gadgets`, the rung
+//!   `scope_chain::assoc_read_target` reads first for such an owner), or
+//!   it is a finder called on a model that declares it
+//!   (`Widget.find_by(...)&.gadgets`). A model that includes a module the
+//!   tree does not define (a gem's concern) has finders of unknown
 //!   ownership, so `Owner.find_by(...)&.gadgets&.recent` reads an untyped
 //!   owner, and the guard on the reader hid `gadgets.recent` from the arm
-//!   that would have seeded it, leaving a scope called on an Array.
+//!   that would have seeded it, leaving a scope called on an Array. That
+//!   some other model declares the name is no evidence: an untyped
+//!   `owner.gadgets` may be any object's plain method, which can answer
+//!   nil, so its guard stays.
 
 use crate::app::App;
 use crate::expr::{BoolOpKind, Expr, ExprNode, LValue, Literal};
-use crate::ident::ClassId;
+use crate::ident::{ClassId, Symbol};
 use crate::ty::Ty;
 
 /// Every app model, with its has_many names.
@@ -103,9 +109,38 @@ fn record_models<'a>(ty: Option<&'a Ty>, models: &Models) -> Vec<&'a ClassId> {
     }
 }
 
+/// Rails' finders on a model class: each answers a record of it (or nil,
+/// which the `&.` before the reader guards).
+const FINDERS: &[&str] = &[
+    "find", "find_by", "find_by!", "first", "first!", "last", "last!", "take", "take!", "sole", "find_sole_by",
+    "find_or_create_by", "find_or_create_by!", "find_or_initialize_by", "new", "create", "create!",
+];
+
+/// Whether the untyped `owner` is a record of a model that declares the
+/// has_many `name`: by its name (`widget`, `@widget`), as the seed arm's
+/// name rung reads it, or as a finder on the model (`Widget.find_by(...)`).
+/// `bound` is the temporary a `&.` bound and the value it holds, read in
+/// its place. A declaration on some other model alone is not enough.
+fn untyped_owner_declares(owner: &Expr, name: &str, known: &Known<'_>, bound: Option<(&Symbol, &Expr)>) -> bool {
+    let owner = match (&*owner.node, bound) {
+        (ExprNode::Var { name: var, .. }, Some((temp, value))) if var == temp => value,
+        _ => owner,
+    };
+    let method = Symbol::from(name);
+    if matches!(super::scope_chain::assoc_read_target(owner, &method, known.assocs), Some((Some(_), _, _))) {
+        return true;
+    }
+    let ExprNode::Send { recv: Some(class), method: finder, block: None, .. } = &*owner.node else { return false };
+    let ExprNode::Const { path } = &*class.node else { return false };
+    let id = ClassId(Symbol::from(path.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("::").as_str()));
+    FINDERS.contains(&finder.as_str())
+        && known.models.get(&id).is_some_and(|names| names.iter().any(|n| n.as_str() == name))
+}
+
 /// Whether `e` answers a value that is never nil (nor false), so `&.`
-/// after it never short-circuits.
-fn never_nil(e: &Expr, known: &Known<'_>) -> bool {
+/// after it never short-circuits. `bound` is the temporary a `&.` before
+/// `e` bound, with its value (see [`untyped_owner_declares`]).
+fn never_nil(e: &Expr, known: &Known<'_>, bound: Option<(&Symbol, &Expr)>) -> bool {
     let models = known.models;
     if is_model_errors(e) || matches!(&e.ty, Some(Ty::Relation { .. })) {
         return true;
@@ -120,13 +155,12 @@ fn never_nil(e: &Expr, known: &Known<'_>) -> bool {
         name if args.is_empty() => {
             let owners = record_models(recv.ty.as_ref(), models);
             if owners.is_empty() {
-                return is_untyped(recv.ty.as_ref())
-                    && super::scope_chain::assoc_read_target(recv, method, known.assocs).is_some();
+                return is_untyped(recv.ty.as_ref()) && untyped_owner_declares(recv, name, known, bound);
             }
             owners.iter().all(|id| models[*id].iter().any(|n| n.as_str() == name))
         }
         // A query method on a has_many reader or another relation.
-        name => QUERY_METHODS.contains(&name) && never_nil(recv, known),
+        name => QUERY_METHODS.contains(&name) && never_nil(recv, known, bound),
     }
 }
 
@@ -138,7 +172,7 @@ fn rewrite(expr: &mut Expr, known: &Known<'_>) {
     if !matches!(&*read.node, ExprNode::Var { name, .. } if name == temp) {
         return;
     }
-    if never_nil(value, known) {
+    if never_nil(value, known, None) {
         let value = value.clone();
         let mut send = right.clone();
         let ExprNode::Send { recv, .. } = &mut *send.node else { unreachable!() };
@@ -148,7 +182,11 @@ fn rewrite(expr: &mut Expr, known: &Known<'_>) {
     }
     // `record&.errors` is `record && record.errors`; the guard stays on `record`.
     let ExprNode::BoolOp { op: BoolOpKind::And, left: guard, right: inner, .. } = &*value.node else { return };
-    if !never_nil(inner, known) {
+    let bound = match &*guard.node {
+        ExprNode::Assign { target: LValue::Var { name, .. }, value } => Some((name, value)),
+        _ => None,
+    };
+    if !never_nil(inner, known, bound) {
         return;
     }
     let (guard, inner) = (guard.clone(), inner.clone());

@@ -20,11 +20,17 @@ use roundhouse::project::{target_files, BuildTarget};
 
 const SCHEMA: &str = "ActiveRecord::Schema.define(version: 1) do\n  \
     create_table :widgets do |t|\n    t.string :name\n  end\n  \
+    create_table :gizmos do |t|\n    t.string :name\n  end\n  \
     create_table :gadgets do |t|\n    t.integer :widget_id\n    t.string :kind\n  end\nend\n";
 
 /// The emitted `widget_lookup.rb` for a library class whose `find` reads
 /// `chain`, with `widget_head` as the first lines of the Widget model.
 fn lookup_for(target: BuildTarget, widget_head: &str, chain: &str) -> String {
+    lookup_with(target, widget_head, &format!("  def self.find(name)\n    {chain}\n  end\n"), &[])
+}
+
+/// `lookup_for` with the lookup class's whole body, and more files.
+fn lookup_with(target: BuildTarget, widget_head: &str, lookup_body: &str, extra: &[(&str, &str)]) -> String {
     let mut tree: HashMap<PathBuf, Vec<u8>> = HashMap::new();
     tree.insert(PathBuf::from("db/schema.rb"), SCHEMA.as_bytes().to_vec());
     tree.insert(
@@ -41,8 +47,11 @@ fn lookup_for(target: BuildTarget, widget_head: &str, chain: &str) -> String {
     );
     tree.insert(
         PathBuf::from("app/models/widget_lookup.rb"),
-        format!("class WidgetLookup\n  def self.find(name)\n    {chain}\n  end\nend\n").into_bytes(),
+        format!("class WidgetLookup\n{lookup_body}end\n").into_bytes(),
     );
+    for (path, src) in extra {
+        tree.insert(PathBuf::from(path), src.as_bytes().to_vec());
+    }
     tree.insert(PathBuf::from("config/routes.rb"), b"Rails.application.routes.draw do\nend\n".to_vec());
     let mut app = ingest_app_from_tree(tree).expect("ingest");
     roundhouse::session::analyze_and_lower(&mut app);
@@ -86,4 +95,21 @@ fn an_unknown_reader_keeps_its_guard() {
     let src = lookup_for(BuildTarget::Ruby, "  include Searchable::Model\n", "Widget.find_by(name: name)&.gizmos&.recent");
     assert!(src.contains("&& __safe_nav"), "{src}");
     assert!(!src.contains("Relation.new(Gadget)"), "{src}");
+}
+
+/// An untyped owner that only shares the reader's name with a model's
+/// has_many is no evidence the read is that association: a parameter
+/// declared `untyped`, or a finder on a model that does not declare it
+/// (whose own `gadgets` is a plain method), may answer nil, so the `&.`
+/// after the read keeps its guard.
+#[test]
+fn an_owner_that_only_shares_the_name_keeps_its_guard() {
+    let gizmo = "class Gizmo < ApplicationRecord\n  include Searchable::Model\n\n  def gadgets\n    nil\n  end\nend\n";
+    let body = "  #: (untyped) -> untyped\n  def self.annotated(owner)\n    owner.gadgets&.upcase\n  end\n\n  \
+        def self.find(name)\n    Gizmo.find_by(name: name)&.gadgets&.upcase\n  end\n";
+    for target in [BuildTarget::Ruby, BuildTarget::Spinel] {
+        let src = lookup_with(target, "", body, &[("app/models/gizmo.rb", gizmo)]);
+        assert!(!src.contains("owner.gadgets.upcase"), "{target:?}:\n{src}");
+        assert!(!src.contains(".gadgets.upcase"), "{target:?}:\n{src}");
+    }
 }
