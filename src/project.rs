@@ -3520,7 +3520,7 @@ fn report_spinel_unknown_gem_constants(app: &App, target: BuildTarget) {
         return;
     }
     // The longest-matching gem across the whole lockfile, so `Rack::Utils` stays rack's while `Rack::MiniProfiler` is rack-mini-profiler's
-    let ported = crate::gems::spinel_runtime_constants();
+    let ported = crate::gems::spinel_carried_constants();
     let ownership = crate::gems::LockGemIndex::new(lock);
     let owner = |path: &str| -> Option<String> {
         if ported.contains(path) {

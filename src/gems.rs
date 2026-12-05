@@ -2428,6 +2428,20 @@ pub(crate) fn spinel_runtime_constants() -> &'static crate::det::HashSet<String>
     NAMES.get_or_init(|| declared_runtime_constants(&["runtime/spinel"]))
 }
 
+/// `spinel_runtime_constants` plus the shared ports whose run on Spinel a test pins (`tests/spinel_toolchain/typeid_port.rs`).
+pub(crate) fn spinel_carried_constants() -> &'static crate::det::HashSet<String> {
+    static NAMES: std::sync::OnceLock<crate::det::HashSet<String>> = std::sync::OnceLock::new();
+    // Not every runtime/ruby port: `timeout` and the like stay unqualified on Spinel (tests/stdlib_gem_fates.rs).
+    const QUALIFIED_SHARED_PORTS: &[&str] = &["runtime/ruby/typeid.rb"];
+    NAMES.get_or_init(|| {
+        let mut out = spinel_runtime_constants().clone();
+        out.extend(declared_constants_of(QUALIFIED_SHARED_PORTS.iter().filter_map(|path| {
+            crate::runtime_files::read_to_string(path).ok().map(|source| (path.to_string(), source))
+        })));
+        out
+    })
+}
+
 /// The same over the shared ports too (`runtime/ruby/typeid.rb`'s `TypeID`),
 /// which every Ruby-family tree and the Spinel one carry. Not a façade: its
 /// raising stand-in is what a gem compiled from source replaces.
@@ -2462,6 +2476,14 @@ pub(crate) fn stub_facade_namespaces() -> &'static crate::det::HashSet<String> {
 }
 
 fn declared_runtime_constants(dirs: &[&str]) -> crate::det::HashSet<String> {
+    let mut files = Vec::new();
+    for dir in dirs {
+        let _ = crate::runtime_files::walk_flat(dir, &["rb"], "runtime/", &mut files);
+    }
+    declared_constants_of(files)
+}
+
+fn declared_constants_of(files: impl IntoIterator<Item = (String, String)>) -> crate::det::HashSet<String> {
     struct Declared {
         nesting: Vec<String>,
         out: crate::det::HashSet<String>,
@@ -2485,12 +2507,8 @@ fn declared_runtime_constants(dirs: &[&str]) -> crate::det::HashSet<String> {
             self.nesting.pop();
         }
     }
-    let mut files = Vec::new();
-    for dir in dirs {
-        let _ = crate::runtime_files::walk_flat(dir, &["rb"], "runtime/", &mut files);
-    }
     let mut declared = Declared { nesting: Vec::new(), out: crate::det::HashSet::default() };
-    for (path, source) in &files {
+    for (path, source) in files {
         if path.ends_with("facade.rb") || path.ends_with("facades.rb") {
             continue;
         }

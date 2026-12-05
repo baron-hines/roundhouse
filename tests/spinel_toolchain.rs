@@ -1090,6 +1090,12 @@ mod form_field_empty_value_app;
 mod record_clone_app;
 #[path = "spinel_toolchain/record_clone.rs"]
 mod record_clone;
+#[path = "support/qualified_loop_app.rs"]
+mod qualified_loop_app;
+#[path = "spinel_toolchain/qualified_loop_constant.rs"]
+mod qualified_loop_constant;
+#[path = "spinel_toolchain/typeid_port.rs"]
+mod typeid_port;
 #[path = "spinel_toolchain/form_field_empty_value.rs"]
 mod form_field_empty_value;
 #[path = "support/template_iteration_app.rs"]

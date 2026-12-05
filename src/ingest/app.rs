@@ -967,6 +967,7 @@ fn ingest_rails_app<V: Vfs + ?Sized>(vfs: &V, dir: &Path, auto_source_gems: &[St
     validate_additional_test_paths(vfs, dir, &additional_test_paths)?;
     let mut roots = app_roots(vfs, dir, &path_gems);
     roots.extend(solid_queue_root.clone());
+    super::define_method_loop::prepare(vfs, &roots.iter().map(|root| dir.join(root)).chain(engine_config_libs.iter().cloned()).collect::<Vec<_>>());
     // The app's inflections come first: everything after this that
     // turns `:leaves` into a class name or `Leaf` into a table name
     // consults them, the autoload paths below included. A missing

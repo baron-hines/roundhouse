@@ -21669,6 +21669,10 @@ mod concern_define_loop_contract;
 mod concern_define_loop;
 #[path = "emit_and_run/mutated_loop_constant.rs"]
 mod mutated_loop_constant;
+#[path = "emit_and_run/qualified_loop_constant.rs"]
+mod qualified_loop_constant;
+#[path = "support/qualified_loop_app.rs"]
+mod qualified_loop_app;
 #[path = "support/solid_queue_worker.rs"]
 mod solid_queue_worker_contract;
 #[path = "emit_and_run/solid_queue_surface.rs"]
