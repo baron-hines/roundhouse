@@ -10406,7 +10406,12 @@ fn emit_library_class_decl_inner(
     // Every require the file needs at its TOP: the class-body calls and
     // deferred constants (both run at load), and the method bodies.
     let mut body_requires: BTreeSet<String> = BTreeSet::new();
-    for call in &lc.unknown_calls {
+    // Not a call the body drops (a Concern's `included do` the splice could not
+    // carry, reported as a residue): it never runs in this file, so what it names
+    // is no load-time need of it. Requiring it anyway closes a cycle against the
+    // includer's genuine need on this file (`include M` in the class body).
+    let dropped = dropped_class_body_calls(lc, app, classes, &constant_calls, ordered_body, &replayed_in_place);
+    for call in lc.unknown_calls.iter().filter(|call| !dropped.iter().any(|d| std::ptr::eq(*d, *call))) {
         body_requires.extend(resolve_all(call, true));
     }
     for call in &replayed_in_place {
@@ -11155,22 +11160,7 @@ fn emit_library_class_decl_inner(
             lc.unknown_calls.iter().filter(|call| picked.iter().any(|p| std::ptr::eq(*p, *call))).collect();
         let mut replayed = own.clone();
         replayed.retain(|call| !in_body(call));
-        for call in &lc.unknown_calls {
-            // A payload job's `queue_as`, `discard_on
-            // ActiveJob::DeserializationError` and, under `:sidekiq`, its
-            // literal handlers and `sidekiq_options` are not dropped: the
-            // plan carries them (`lower::job_payload`).
-            if in_body(&call) {
-                continue;
-            }
-            let listed = own.iter().any(|c| std::ptr::eq(*c, call))
-                || is_preserved_external_include(call)
-                || crate::lower::job_payload::modelled_class_body_call(app, lc, call)
-                || crate::lower::sti_scope::models_class_body_setting(app, lc, call)
-                || crate::ingest::inherited_alias::carried_by_copy(lc, call);
-            if listed {
-                continue;
-            }
+        for call in dropped_class_body_calls(lc, app, classes, &constant_calls, ordered_body, &replayed_in_place) {
             report_dropped_class_body_call(lc, call);
         }
         replayed
@@ -12139,6 +12129,47 @@ fn singleton_method_visible(app: &App, classes: &[LibraryClass], lc: &LibraryCla
         return false;
     }
     false
+}
+
+/// The class-body calls the emitted body writes nowhere: not replayed (a
+/// foreign base's body, an app extension, a gem include macro, an inherited
+/// class method), not placed in the body (`in_body`), and not carried by a
+/// plan (a payload job's settings, an STI setting, a copied alias, a
+/// preserved external include). They are reported as residues, and since
+/// they never run in this file, they add no require to it.
+fn dropped_class_body_calls<'a>(
+    lc: &'a LibraryClass,
+    app: &App,
+    classes: &'a [LibraryClass],
+    constant_calls: &[&Expr],
+    ordered_body: bool,
+    replayed_in_place: &[&Expr],
+) -> Vec<&'a Expr> {
+    if replays_foreign_class_body(lc, app, classes) {
+        return Vec::new();
+    }
+    let in_body = |call: &Expr| {
+        constant_calls.iter().any(|kept| std::ptr::eq(*kept, call))
+            || (ordered_body && replayed_in_place.iter().any(|kept| std::ptr::eq(*kept, call)))
+    };
+    let mut picked = app_extension_calls(lc, app, classes);
+    picked.extend(gem_include_macro_calls(lc));
+    picked.extend(lc.unknown_calls.iter().filter(|call| inherited_class_method_call(app, classes, lc, call)));
+    // A payload job's `queue_as`, `discard_on
+    // ActiveJob::DeserializationError` and, under `:sidekiq`, its
+    // literal handlers and `sidekiq_options` are not dropped: the
+    // plan carries them (`lower::job_payload`).
+    lc.unknown_calls
+        .iter()
+        .filter(|call| {
+            !in_body(*call)
+                && !picked.iter().any(|p| std::ptr::eq(*p, *call))
+                && !is_preserved_external_include(call)
+                && !crate::lower::job_payload::modelled_class_body_call(app, lc, call)
+                && !crate::lower::sti_scope::models_class_body_setting(app, lc, call)
+                && !crate::ingest::inherited_alias::carried_by_copy(lc, call)
+        })
+        .collect()
 }
 
 /// Ledger a class-body call we captured but chose not to replay. The
