@@ -15785,7 +15785,7 @@ fn spin_shape(files: Vec<(String, String)>) -> Result<Vec<(String, String)>, Str
         if !manifest.lines().any(|l| l.trim() == "[dependencies]") {
             manifest.push_str("\n[dependencies]\n");
         }
-        manifest.push_str("# Gems with a C extension, carried as installed: spin builds each `ext/` through Spinel's C extension layer.\n");
+        manifest.push_str(EXTENSION_GEM_COMMENT);
         for name in &extension_packages {
             manifest.push_str(&format!("{name} = {{ path = \"{EXTENSION_GEM_DIR}/{name}\" }}\n"));
         }
@@ -16318,6 +16318,35 @@ fn carry_source_gem_data(app: &App, fixture: &Path, out: &mut Vec<(String, Strin
 
 /// Where an extension gem's spin package sits in the Spinel tree.
 const EXTENSION_GEM_DIR: &str = "vendor/cext";
+const EXTENSION_GEM_COMMENT: &str = "# Gems with a C extension, carried as installed: spin builds each `ext/` through Spinel's C extension layer.\n";
+
+thread_local! { static CARRIED_EXTENSION_GEMS: std::cell::RefCell<Option<Vec<(String, Vec<String>)>>> = const { std::cell::RefCell::new(None) }; }
+
+/// Record each extension gem's carried paths (`carry_extension_gems`) during `f`.
+pub fn record_carried_extension_gems<T>(f: impl FnOnce() -> T) -> (T, Vec<(String, Vec<String>)>) {
+    struct Reset;
+    impl Drop for Reset { fn drop(&mut self) { CARRIED_EXTENSION_GEMS.with(|s| *s.borrow_mut() = None); } }
+    CARRIED_EXTENSION_GEMS.with(|s| *s.borrow_mut() = Some(Vec::new()));
+    let _reset = Reset;
+    let out = f();
+    (out, CARRIED_EXTENSION_GEMS.with(|s| s.borrow_mut().take()).unwrap_or_default())
+}
+
+/// Drop only the files `carry_extension_gems` wrote for opted-in `--spinel-package` gems and their `spin.toml` entries.
+pub fn omit_spinel_packages(files: &mut Vec<(String, String)>, packages: &[String], carried: &[(String, Vec<String>)]) {
+    let omitted: Vec<&(String, Vec<String>)> = carried.iter().filter(|(name, _)| packages.contains(name)).collect();
+    if omitted.is_empty() { return }
+    let drop: crate::det::HashSet<&str> = omitted.iter().flat_map(|(_, paths)| paths.iter().map(String::as_str)).collect();
+    files.retain(|(p, _)| !drop.contains(p.as_str()));
+    let still_carries = files.iter().any(|(p, _)| p.strip_prefix(EXTENSION_GEM_DIR).and_then(|r| r.strip_prefix('/')).and_then(|r| r.strip_suffix("/spin.toml")).is_some_and(|n| !n.contains('/')));
+    let Some((_, manifest)) = files.iter_mut().find(|(p, _)| p == "spin.toml") else { return };
+    for (name, _) in &omitted {
+        let entry = format!("{name} = {{ path = \"{EXTENSION_GEM_DIR}/{name}\" }}\n");
+        if let Some(pos) = manifest.rfind(&entry) { manifest.replace_range(pos..pos + entry.len(), "") }
+    }
+    if !still_carries && let Some(pos) = manifest.rfind(EXTENSION_GEM_COMMENT) { manifest.replace_range(pos..pos + EXTENSION_GEM_COMMENT.len(), "") }
+    if manifest.ends_with("\n[dependencies]\n") { manifest.truncate(manifest.len() - "\n[dependencies]\n".len()) }
+}
 
 /// Each gem with a C extension the app needs (`App::extension_gems`), as a spin path package at
 /// `vendor/cext/<gem>/`: its `lib/` at the package root, where its `require`s resolve, and its `ext/` beside it,
@@ -16345,8 +16374,12 @@ fn carry_extension_gems(app: &App, fixture: &Path, out: &mut Vec<(String, String
         walk_gem_files(&installed.join("lib"), &root, &real_root, &mut found)?;
         walk_gem_files(&installed.join("ext"), &format!("{root}ext/"), &real_root, &mut found)?;
         found.retain(|(rel, _)| !built(rel));
+        let manifest_path = format!("{root}spin.toml");
+        CARRIED_EXTENSION_GEMS.with(|slot| if let Some(list) = slot.borrow_mut().as_mut() {
+            list.push((name.clone(), found.iter().map(|(rel, _)| rel.clone()).chain(std::iter::once(manifest_path.clone())).collect()));
+        });
         out.extend(found);
-        out.push((format!("{root}spin.toml"), format!("[package]\nname = {name:?}\nversion = {version:?}\n")));
+        out.push((manifest_path, format!("[package]\nname = {name:?}\nversion = {version:?}\n")));
         let features: Vec<String> = match lock.gemfile_requires.get(name).filter(|f| !f.is_empty()) {
             Some(features) => features.iter().map(|f| f.trim_end_matches(".rb").to_string()).collect(),
             None => [name.clone(), name.replace('-', "/")]
