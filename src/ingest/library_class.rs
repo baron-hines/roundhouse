@@ -303,9 +303,10 @@ fn rails_prepare_phase(stmt: &Node<'_>) -> Phase {
 
 /// Whether running `node` may leave the block it sits in early: a `next`,
 /// `break`, `return`, `redo` or `retry`, or a receiverless `raise`,
-/// `fail`, `throw`, `exit` or `abort`, anywhere outside a method, lambda
-/// or `proc { … }` body (which leave only themselves). Any other nested
-/// block is looked into too, so the answer errs towards yes.
+/// `fail`, `throw`, `exit` or `abort`, anywhere outside a method or
+/// lambda body (which leave only themselves). Any other nested block,
+/// a `proc { … }`'s included (its `return` leaves what encloses it), is
+/// looked into too, so the answer errs towards yes.
 fn transfers_control(node: &ruby_prism::Node<'_>) -> bool {
     struct Found(bool);
     impl<'pr> ruby_prism::Visit<'pr> for Found {
@@ -332,9 +333,9 @@ fn transfers_control(node: &ruby_prism::Node<'_>) -> bool {
             {
                 self.0 = true;
             }
-            // A `return` or `next` in a `lambda { … }` / `proc { … }`
-            // block leaves only that block.
-            if node.receiver().is_none() && matches!(node.name().as_slice(), b"lambda" | b"proc") {
+            // A `return` or `next` in a `lambda { … }` block leaves only
+            // that block.
+            if node.receiver().is_none() && node.name().as_slice() == b"lambda" {
                 return;
             }
             ruby_prism::visit_call_node(self, node);
