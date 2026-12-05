@@ -119,3 +119,25 @@ end
 raise "created: #{got.inspect}" unless got == [["a", nil]]"#;
     app_with(ctl).run_ruby(&created(check, "")).assert_passes();
 }
+
+/// A helper that can answer another list (`return [...] if …`) is not read as answering the elements: the other
+/// list's Symbol keys stay what a caller names.
+#[test]
+fn a_helper_with_another_return_is_not_an_element_list() {
+    let ctl = r#"class WidgetsController < ApplicationController
+  def create
+    widget_list_params.each { |row| Widget.create!(row.except(:kind)) }
+    head :created
+  end
+
+  private
+
+  def widget_list_params
+    return [{ kind: "fallback", name: "f" }] if params[:preview]
+    params.require(:widgets).map { |item| item.permit(:name, :kind) }
+  end
+end
+"#;
+    let check = r#"raise "created: #{got.inspect}" unless got == [["f", nil]]"#;
+    app_with(ctl).run_ruby(&created(check, ", \"preview\" => \"1\"")).assert_passes();
+}

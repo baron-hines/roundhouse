@@ -86,11 +86,14 @@ fn answers_element_list(body: &Expr) -> bool {
     if !matches!(method.as_str(), "map" | "collect") || !is_required_list(r) {
         return false;
     }
-    let ExprNode::Lambda { params, body, .. } = &*block.node else { return false };
+    let ExprNode::Lambda { params, body: block_body, .. } = &*block.node else { return false };
     let Some(item) = params.first() else { return false };
-    if assigns_local(body, item) {
+    // Another value the method or an element can answer (`return [{ kind: "x" }] if …`, `next row if …`) is not
+    // the element's, so its keys are not the String ones a caller is rewritten to read.
+    if assigns_local(block_body, item) || answers_elsewhere(body, false) || answers_elsewhere(block_body, true) {
         return false;
     }
+    let body = block_body;
     let ret = match &*body.node {
         ExprNode::Seq { exprs } => match exprs.last() {
             Some(last) => last,
@@ -99,6 +102,20 @@ fn answers_element_list(body: &Expr) -> bool {
         _ => body,
     };
     !matches!(&*ret.node, ExprNode::Var { .. }) && element_derived(ret, item)
+}
+
+/// Whether `e` holds a `return` (which answers for the method from inside a block too) or, for `block`, a `next`
+/// or `break` outside a block of its own (each answers for the block it ends).
+fn answers_elsewhere(e: &Expr, block: bool) -> bool {
+    match &*e.node {
+        ExprNode::Return { .. } => return true,
+        ExprNode::Next { .. } | ExprNode::Break { .. } if block => return true,
+        _ => {}
+    }
+    let block = block && !matches!(&*e.node, ExprNode::Lambda { .. });
+    let mut found = false;
+    e.node.for_each_child(&mut |c| found |= answers_elsewhere(c, block));
+    found
 }
 
 /// `items_params.each { |item| … }` where `items_params` is one of `helpers`: the block reads an element of the
