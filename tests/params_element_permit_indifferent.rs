@@ -207,3 +207,15 @@ end
     let check = r#"raise "created: #{got.inspect}" unless got == [[%q(["a"]), nil]]"#;
     app_with(ctl).run_ruby(&created(check, "")).assert_passes();
 }
+
+/// `merge!`, `reverse_merge!` and `with_defaults!` answer the receiver, mutated (`Parameters#merge!` returns
+/// `self`), so a call after one names the String keys the merge wrote: `except(:kind)` drops the merged kind.
+#[test]
+fn a_call_after_a_bang_merge_reads_the_string_keys() {
+    derived(
+        "Widget.create!(item.permit(:name).merge!(kind: \"x\").except(:kind))\n      \
+         Widget.create!(item.permit(:name).reverse_merge!(kind: \"x\").except(:kind))\n      \
+         Widget.create!(item.permit(:name).with_defaults!(kind: \"x\").except(:kind))",
+        r#"[["a", nil], ["a", nil], ["a", nil]]"#,
+    );
+}

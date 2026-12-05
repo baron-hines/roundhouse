@@ -1008,7 +1008,7 @@ fn sym_name(e: &Expr) -> Option<String> {
 /// Whether `e` answers the list element `item` as Rails' Parameters do, String-keyed in the emitted program: the
 /// element, its lowered `permit`/`expect` (`Params.allowed_scalars(item, …)`, `Params.filtered_values(item, …)`,
 /// `Params.require_key(…, "k")`), and a call that keeps a Parameters' keys on any of them (`except`, `slice`,
-/// `merge`, a reverse merge, `compact`). Not a block call: a `break` can answer another value.
+/// `merge`, a reverse merge, their bang forms, `compact`). Not a block call: a `break` can answer another value.
 fn element_derived(e: &Expr, item: &Symbol) -> bool {
     match &*e.node {
         ExprNode::Var { name, .. } => name == item,
@@ -1021,8 +1021,9 @@ fn element_derived(e: &Expr, item: &Symbol) -> bool {
             "merge" if e.decisions & crate::expr::REVERSE_MERGE != 0 && matches!(&*r.node, ExprNode::Hash { .. }) => {
                 literal_keyed(r) && args.first().is_some_and(|a| element_derived(a, item))
             }
-            // A merged Hash whose keys are not all literals keeps what it holds, Symbol keys included.
-            "merge" | "reverse_merge" | "with_defaults" => {
+            // A merged Hash whose keys are not all literals keeps what it holds, Symbol keys included. The bang forms
+            // answer the receiver, mutated (`Parameters#merge!` returns `self`); one with a block is not this arm.
+            "merge" | "reverse_merge" | "with_defaults" | "merge!" | "reverse_merge!" | "with_defaults!" => {
                 element_derived(r, item) && args.iter().all(|a| literal_keyed(a) || element_derived(a, item))
             }
             "except" | "slice" | "compact" | "compact_blank" => element_derived(r, item),
