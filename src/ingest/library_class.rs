@@ -201,12 +201,16 @@ pub fn class_eval_openings(source: &[u8], file: &str) -> IngestResult<Vec<ClassE
     // top-level ones, in the phase Rails runs them: once at boot, after
     // every initializer file, and a compiled tree never reloads. One with
     // arguments (`if:`) may never run, and a `to_run` block runs only on a
-    // reload: their statements are left to the ledger.
+    // reload: their statements are left to the ledger. So is a block that
+    // may leave the callback early (`next`, `raise`): what follows that
+    // statement may never run.
     let statements = program.statements().body().iter().flat_map(|stmt| {
         let phase = super::view_paths::prepare_phase(&stmt);
         let unconditional = stmt.as_call_node().is_some_and(|call| call.arguments().is_none());
         match super::app::initializer_statements_of(&stmt) {
-            Some(body) if phase != Phase::Boot && unconditional => body.into_iter().map(|inner| (inner, phase)).collect::<Vec<_>>(),
+            Some(body) if phase != Phase::Boot && unconditional && !body.iter().any(transfers_control) => {
+                body.into_iter().map(|inner| (inner, phase)).collect::<Vec<_>>()
+            }
             _ => vec![(stmt, Phase::Boot)],
         }
     });
@@ -266,6 +270,45 @@ pub fn class_eval_openings(source: &[u8], file: &str) -> IngestResult<Vec<ClassE
         out.push(ClassEvalOpening { start: node.location().start_offset() as u32, phase, opening, bare_constants, rooted_constants });
     }
     Ok(out)
+}
+
+/// Whether running `node` may leave the block it sits in early: a `next`,
+/// `break`, `return`, `redo` or `retry`, or a receiverless `raise`,
+/// `fail`, `throw`, `exit` or `abort`, anywhere outside a method or
+/// lambda body (which leave only themselves). A nested block is looked
+/// into too, so the answer errs towards yes.
+fn transfers_control(node: &ruby_prism::Node<'_>) -> bool {
+    struct Found(bool);
+    impl<'pr> ruby_prism::Visit<'pr> for Found {
+        fn visit_def_node(&mut self, _: &ruby_prism::DefNode<'pr>) {}
+        fn visit_lambda_node(&mut self, _: &ruby_prism::LambdaNode<'pr>) {}
+        fn visit_next_node(&mut self, _: &ruby_prism::NextNode<'pr>) {
+            self.0 = true;
+        }
+        fn visit_break_node(&mut self, _: &ruby_prism::BreakNode<'pr>) {
+            self.0 = true;
+        }
+        fn visit_return_node(&mut self, _: &ruby_prism::ReturnNode<'pr>) {
+            self.0 = true;
+        }
+        fn visit_redo_node(&mut self, _: &ruby_prism::RedoNode<'pr>) {
+            self.0 = true;
+        }
+        fn visit_retry_node(&mut self, _: &ruby_prism::RetryNode<'pr>) {
+            self.0 = true;
+        }
+        fn visit_call_node(&mut self, node: &ruby_prism::CallNode<'pr>) {
+            if node.receiver().is_none()
+                && matches!(node.name().as_slice(), b"raise" | b"fail" | b"throw" | b"exit" | b"exit!" | b"abort")
+            {
+                self.0 = true;
+            }
+            ruby_prism::visit_call_node(self, node);
+        }
+    }
+    let mut found = Found(false);
+    ruby_prism::Visit::visit(&mut found, node);
+    found.0
 }
 
 /// Whether `node` reads or writes a class variable anywhere, `defined?(@@x)` included.

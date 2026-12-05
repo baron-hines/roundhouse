@@ -225,6 +225,20 @@ fn a_class_eval_in_a_conditional_to_prepare_or_a_to_run_is_left_reported() {
     }
 }
 
+/// A `to_prepare` block with a statement that may leave it before its
+/// `class_eval` (`next`, a conditional `raise`) is left as a whole.
+#[test]
+fn a_class_eval_after_a_control_transfer_in_to_prepare_is_left_reported() {
+    for (source, warned) in contract::to_prepare_control_transfer_class_eval_apps()
+        .into_iter()
+        .zip(contract::to_prepare_control_transfer_class_eval_apps())
+        .map(|(a, b)| (shelf_box(a), unconsumed_initializers(b)))
+    {
+        assert!(!source.contains("local_tag") && !source.contains("\"app box\""), "{source}");
+        assert!(warned.iter().any(|m| m.contains("Shelf::Box.class_eval")), "{warned:#?}");
+    }
+}
+
 /// `config.to_prepare` blocks run after `reloader.to_prepare` ones,
 /// whichever initializer sorts first.
 #[test]

@@ -443,6 +443,25 @@ pub fn config_to_prepare_before_later_reloader_to_prepare_app() -> emit_and_run:
         .write("app/models/article_box.rb", ARTICLE_BOX)
 }
 
+/// [`TO_PREPARE_CLASS_EVAL`] with a statement before the `class_eval`
+/// that may leave the callback (`next`, a `raise` under a condition): Ruby
+/// may never reach the block, so it is not known to run.
+#[allow(dead_code)]
+pub fn to_prepare_control_transfer_class_eval_apps() -> Vec<emit_and_run::Overlay> {
+    ["  next\n", "  raise \"off\" if ENV[\"SHELF_OFF\"]\n"]
+        .into_iter()
+        .map(|transfer| {
+            let source = TO_PREPARE_CLASS_EVAL.replace(
+                "Rails.application.config.to_prepare do\n",
+                &format!("Rails.application.config.to_prepare do\n{transfer}\n"),
+            );
+            with_gem()
+                .write("config/initializers/shelf_box.rb", &source)
+                .write("app/models/article_box.rb", ARTICLE_BOX)
+        })
+        .collect()
+}
+
 /// A block whose method calls a helper module the same initializer defines
 /// and nothing in `app/` names. Ruby answers `box / app box / helped`.
 #[allow(dead_code)]
