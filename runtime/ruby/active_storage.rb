@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+require_relative "tempfile"
 # Active Storage — what a `has_one_attached` reader hands back, the
 # blob it points at, and the identity "variant" of that blob.
 #
@@ -344,6 +345,12 @@ module ActiveStorage
             "ActiveStorage::Previewer.poster: no previewer on this target — " \
             "a video poster needs ffmpeg"
     end
+
+    # Not Tempfile.open: the ports carry only the block form, which removes the file as Rails' close! does.
+    def open_tempfile
+      Tempfile.create("ActiveStorage-") { |file| yield file }
+    end
+    private :open_tempfile
 
     # Rails' `ActiveStorage::Previewer::VideoPreviewer`. This base class
     # exists so `class TimeLimitedVideoPreviewer < …::VideoPreviewer`
