@@ -206,6 +206,10 @@ mod cable_allowed_origins;
 mod public_file_server_headers_contract;
 #[path = "spinel_toolchain/public_file_server_headers.rs"]
 mod public_file_server_headers;
+#[path = "support/previewer_open_tempfile_app.rs"]
+mod previewer_open_tempfile_app;
+#[path = "spinel_toolchain/previewer_open_tempfile.rs"]
+mod previewer_open_tempfile;
 #[path = "support/puma_boot.rs"]
 mod puma_boot_contract;
 #[path = "support/cable_actions.rs"]

@@ -145,6 +145,10 @@ mod dispatcher_json_contract;
 mod dispatcher_json;
 #[path = "emit_and_run/preloader_runtime.rs"]
 mod preloader_runtime;
+#[path = "support/previewer_open_tempfile_app.rs"]
+mod previewer_open_tempfile_app;
+#[path = "emit_and_run/previewer_open_tempfile.rs"]
+mod previewer_open_tempfile;
 #[path = "emit_and_run/framework_surface_rest.rs"]
 mod framework_surface_rest;
 #[path = "emit_and_run/date_calendar_duration.rs"]
