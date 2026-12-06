@@ -884,6 +884,7 @@ fn emit_library_class_with_nested(
             .copied()
             .filter(|l| !l.starts_with("require"))
             .collect();
+        let body = without_namespace_declarations(&body, kid.name.0.as_str());
         let Some(block) = child_block(&body, depth, kid.name.0.as_str()) else { continue };
         let block = within_namespaces(block, parent.name.0.as_str(), kid.name.0.as_str(), classes);
         blocks.push(NestedBlock {
@@ -1179,6 +1180,86 @@ fn within_namespaces(block: String, parent: &str, child: &str, classes: &[Librar
         if i > 0 {
             out.push('\n');
         }
+    }
+    out
+}
+
+/// Every constant the shipped Ruby runtime defines, qualified: each
+/// `module` / `class` it opens (nested or compound) and each constant it
+/// assigns. Read once from the embedded sources.
+fn runtime_defines_constant(name: &str) -> bool {
+    static DEFINED: std::sync::OnceLock<BTreeSet<String>> = std::sync::OnceLock::new();
+    fn walk(node: &ruby_prism::Node<'_>, owner: &str, out: &mut BTreeSet<String>) {
+        let qualified = |written: &[u8]| {
+            let written = String::from_utf8_lossy(written);
+            match written.strip_prefix("::") {
+                Some(rooted) => rooted.to_string(),
+                None if owner.is_empty() => written.to_string(),
+                None => format!("{owner}::{written}"),
+            }
+        };
+        let (name, body) = if let Some(module) = node.as_module_node() {
+            (qualified(module.constant_path().location().as_slice()), module.body())
+        } else if let Some(class) = node.as_class_node() {
+            (qualified(class.constant_path().location().as_slice()), class.body())
+        } else {
+            if let Some(write) = node.as_constant_write_node() {
+                out.insert(qualified(write.name().as_slice()));
+            } else if let Some(write) = node.as_constant_path_write_node() {
+                out.insert(qualified(write.target().location().as_slice()));
+            }
+            if let Some(statements) = node.as_statements_node() {
+                for stmt in statements.body().iter() {
+                    walk(&stmt, owner, out);
+                }
+            } else if let Some(program) = node.as_program_node() {
+                for stmt in program.statements().body().iter() {
+                    walk(&stmt, owner, out);
+                }
+            }
+            return;
+        };
+        if let Some(body) = body {
+            walk(&body, &name, out);
+        }
+        out.insert(name);
+    }
+    DEFINED
+        .get_or_init(|| {
+            let mut out = BTreeSet::new();
+            for (_, source) in crate::runtime_files::ruby_sources() {
+                let parsed = ruby_prism::parse(source.as_bytes());
+                walk(&parsed.node(), "", &mut out);
+            }
+            out
+        })
+        .contains(name)
+}
+
+/// `body` without the empty `module A::B` / `end` pairs a standalone
+/// render declares ahead of its compound header (see
+/// `namespace_declarations`): spliced into its owner's body, the
+/// nesting opens those namespaces itself.
+fn without_namespace_declarations<'a>(body: &[&'a str], full_name: &str) -> Vec<&'a str> {
+    let mut out = Vec::with_capacity(body.len());
+    let mut i = 0;
+    while i < body.len() {
+        let declares = body[i]
+            .strip_prefix("module ")
+            .is_some_and(|ns| full_name.strip_prefix(ns).is_some_and(|rest| rest.starts_with("::")));
+        if declares && body.get(i + 1).is_some_and(|l| *l == "end") {
+            i += 2;
+            while body.get(i).is_some_and(|l| l.trim().is_empty()) {
+                i += 1;
+            }
+            continue;
+        }
+        if body[i].starts_with("class ") || body[i].starts_with("module ") {
+            out.extend_from_slice(&body[i..]);
+            break;
+        }
+        out.push(body[i]);
+        i += 1;
     }
     out
 }
@@ -10097,10 +10178,53 @@ fn emit_library_class_decl_inner(
         .then(|| require_path_for_body_const(&[outer_segments[0].to_string()], app, classes, ""))
         .flatten()
         .filter(|p| p.starts_with("runtime/"));
+    // A segment there that no file defines — a module the source wrote
+    // only to nest others in (net-ssh's `module Net; module SSH; module
+    // Transport; module HMAC`, where `Transport` has no body of its own)
+    // — has no file to require, and the compound header's lookup of it
+    // is a NameError. This file declares it, parents first, ahead of
+    // the header: an empty `module` reopens the namespace when another
+    // file has declared it already, so the load order does not matter.
+    // Only below a namespace the program defines (`Net::SSH`), and never
+    // a constant the runtime defines: that may be a class (`Net::HTTP`,
+    // `ActionText::Attachables::MissingAttachable`), and `module` would
+    // reopen it as the wrong kind — also when the app reopens a
+    // namespace above it (`module ActionText::Attachables`), which makes
+    // the path resolve to the app's file instead of the runtime's.
+    let mut namespace_declarations: Vec<String> = Vec::new();
     if let Some(anchor) = outer_runtime_anchor.as_deref() {
         let rel = relpath(&out_dir, anchor);
         if !requires.contains(&rel) {
             requires.push(rel);
+        }
+        let defined = |name: &str| is_model_or_library_class(name, app, classes) || is_controller_named(name, app);
+        // A segment the program assigns (`Parts = Gizmo` in `module
+        // Net::Widget`) is whatever that constant holds, often a class:
+        // neither it nor anything below it is a namespace to declare.
+        let written = |name: &str| {
+            let (owner, last) = name.rsplit_once("::").unwrap_or(("", name));
+            classes.iter().chain(&app.library_classes).any(|class| {
+                class.constants.iter().any(|(constant, _)| {
+                    (class.name.0.as_str() == owner && constant.as_str() == last)
+                        || (class.is_file_constants() && constant.as_str() == name)
+                })
+            })
+        };
+        for end in 2..outer_segments.len() {
+            let prefix = outer_segments[..end].join("::");
+            if written(&prefix) {
+                break;
+            }
+            if end < 3 {
+                continue;
+            }
+            let path: Vec<String> = outer_segments[..end].iter().map(|s| s.to_string()).collect();
+            let under_program_namespace = (2..end).any(|n| defined(&outer_segments[..n].join("::")));
+            let runtime_owned = runtime_defines_constant(&prefix)
+                || require_path_for_body_const(&path, app, classes, "").is_some_and(|p| p.starts_with("runtime/"));
+            if under_program_namespace && !runtime_owned && !defined(&prefix) {
+                namespace_declarations.push(prefix);
+            }
         }
         // So is every segment between the runtime's and this one (rack-protection's `Rack::Protection` around
         // `class Rack::Protection::Base`): the compound header looks it up too.
@@ -10807,6 +10931,9 @@ fn emit_library_class_decl_inner(
             format!("include {name}")
         }
     };
+    for namespace in &namespace_declarations {
+        writeln!(s, "module {namespace}\nend\n").unwrap();
+    }
     open_header(&mut s, data_factory.as_deref());
     let nested = std::cell::RefCell::new(NestedEmitter {
         pending: nested.iter().collect(),
