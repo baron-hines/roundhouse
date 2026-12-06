@@ -63,3 +63,49 @@ fn a_class_the_runtime_defines_under_a_reopened_namespace_loads_on_ruby() {
         .run_ruby("got = ActionText::Attachables::MissingAttachable::Addon.label\nraise got.inspect unless got == \"attachables addon\"\nputs \"runtime class namespace passed\"\n")
         .assert_passes();
 }
+
+/// A namespace segment the program writes as a constant (`Parts = Gizmo` in
+/// `module Net::Widget`) is that constant, here a class: it is never declared
+/// a module, nor is anything below it.
+fn alias_app() -> emit_and_run::Overlay {
+    emit_and_run::empty_app()
+        .write(
+            "app/models/application_record.rb",
+            "class ApplicationRecord < ActiveRecord::Base\n  self.abstract_class = true\nend\n",
+        )
+        .write(
+            "app/controllers/application_controller.rb",
+            "class ApplicationController < ActionController::Base\nend\n",
+        )
+        .write("lib/gizmo.rb", "class Gizmo\n  def self.kind\n    \"gizmo\"\n  end\nend\n")
+        .write("lib/net/widget.rb", "module Net\n  module Widget\n    Parts = Gizmo\n  end\nend\n")
+        .write(
+            "lib/net/widget/parts/addon.rb",
+            "class Net::Widget::Parts::Addon\n  def self.label\n    Gizmo.kind + \" addon\"\n  end\nend\n",
+        )
+        .write("config/routes.rb", "Rails.application.routes.draw do\nend\n")
+}
+
+#[test]
+fn a_namespace_the_program_writes_as_a_constant_is_not_declared_a_module() {
+    let (tree, errors) = alias_app().emit(BuildTarget::Spinel);
+    assert!(errors.is_empty(), "{errors:#?}");
+    let mut files = Vec::new();
+    rb_files(&tree, &mut files);
+    let (path, addon) = files
+        .iter()
+        .find(|(_, text)| text.contains("Addon"))
+        .expect("the addon is in the Spinel tree");
+    assert!(
+        !addon.lines().any(|l| l.trim() == "module Net::Widget::Parts"),
+        "{} declares the program's constant a module:\n{addon}",
+        path.display()
+    );
+}
+
+#[test]
+fn a_namespace_the_program_writes_as_a_constant_loads_on_ruby() {
+    alias_app()
+        .run_ruby("got = Net::Widget::Parts::Addon.label\nraise got.inspect unless got == \"gizmo addon\"\nraise \"not the alias\" unless Gizmo::Addon.equal?(Net::Widget::Parts::Addon)\nputs \"constant namespace passed\"\n")
+        .assert_passes();
+}

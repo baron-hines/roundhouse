@@ -10198,8 +10198,26 @@ fn emit_library_class_decl_inner(
             requires.push(rel);
         }
         let defined = |name: &str| is_model_or_library_class(name, app, classes) || is_controller_named(name, app);
-        for end in 3..outer_segments.len() {
+        // A segment the program assigns (`Parts = Gizmo` in `module
+        // Net::Widget`) is whatever that constant holds, often a class:
+        // neither it nor anything below it is a namespace to declare.
+        let written = |name: &str| {
+            let (owner, last) = name.rsplit_once("::").unwrap_or(("", name));
+            classes.iter().chain(&app.library_classes).any(|class| {
+                class.constants.iter().any(|(constant, _)| {
+                    (class.name.0.as_str() == owner && constant.as_str() == last)
+                        || (class.is_file_constants() && constant.as_str() == name)
+                })
+            })
+        };
+        for end in 2..outer_segments.len() {
             let prefix = outer_segments[..end].join("::");
+            if written(&prefix) {
+                break;
+            }
+            if end < 3 {
+                continue;
+            }
             let path: Vec<String> = outer_segments[..end].iter().map(|s| s.to_string()).collect();
             let under_program_namespace = (2..end).any(|n| defined(&outer_segments[..n].join("::")));
             let runtime_owned = runtime_defines_constant(&prefix)
