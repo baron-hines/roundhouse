@@ -1274,6 +1274,8 @@ fn ingest_rails_app<V: Vfs + ?Sized>(vfs: &V, dir: &Path, auto_source_gems: &[St
         })
     };
 
+    // A Mongoid app's models are its schema, so their tables are made before any is read.
+    let document_app = super::mongoid_model::is_document_app(vfs, dir);
     let mut table_prefixes = super::model::TablePrefixes::default();
     // Action Text engine `isolate_namespace` → `action_text_` prefix.
     // Writebook's Markdown model lives under `module ActionText` without
@@ -1311,6 +1313,9 @@ fn ingest_rails_app<V: Vfs + ?Sized>(vfs: &V, dir: &Path, auto_source_gems: &[St
         }
         for entry in read_rb_files(vfs, &models_dir)? {
             let Some(source) = read_or_ledger(vfs, &entry)? else { continue };
+            if document_app {
+                super::mongoid_model::fold_tables(&source, &mut app.schema);
+            }
             table_prefixes
                 .extend(super::model::ingest_table_name_prefixes(&source, &entry.display().to_string()));
             class_prefixes.extend(super::model::ingest_class_table_prefixes(&source, &entry.display().to_string()));
@@ -1332,6 +1337,9 @@ fn ingest_rails_app<V: Vfs + ?Sized>(vfs: &V, dir: &Path, auto_source_gems: &[St
         let Ok(entries) = read_rb_files(vfs, &support_dir) else { continue };
         for entry in entries {
             let Ok(source) = vfs.read(&entry) else { continue };
+            if document_app {
+                super::mongoid_model::fold_tables(&source, &mut app.schema);
+            }
             table_prefixes.extend(super::model::ingest_table_name_prefixes(
                 &source,
                 &entry.display().to_string(),
@@ -1424,8 +1432,10 @@ fn ingest_rails_app<V: Vfs + ?Sized>(vfs: &V, dir: &Path, auto_source_gems: &[St
         for entry in read_rb_files(vfs, &models_dir)? {
             let Some(source) = read_or_ledger(vfs, &entry)? else { continue };
             let path_str = entry.display().to_string();
-            let promoted_sibling = classify_class_file(&source, &model_bases) != Some(ClassKind::Model);
-            match classify_class_file_with_siblings(&source, &model_bases) {
+            let document = document_app && super::mongoid_model::claims(&source);
+            let promoted_sibling = !document && classify_class_file(&source, &model_bases) != Some(ClassKind::Model);
+            let kind = if document { Some(ClassKind::Model) } else { classify_class_file_with_siblings(&source, &model_bases) };
+            match kind {
                 Some(ClassKind::Model) | None => {
                     if let Some(maybe_model) =
                         unwrap_or_record(ingest_model_with_enum_constants_and_siblings(
@@ -1715,8 +1725,11 @@ fn ingest_rails_app<V: Vfs + ?Sized>(vfs: &V, dir: &Path, auto_source_gems: &[St
             // library class here, unlike under `app/models` where the
             // directory itself is the app saying what the file is.
             let is_gem_lib = gem_libs.iter().any(|lib| entry.starts_with(lib));
+            let document = document_app && !is_gem_lib && super::mongoid_model::claims(&source);
             let promoted_sibling = is_gem_lib && classify_class_file(&source, &model_bases) != Some(ClassKind::Model);
-            let kind = if is_gem_lib {
+            let kind = if document {
+                Some(ClassKind::Model)
+            } else if is_gem_lib {
                 classify_class_file_with_siblings(&source, &model_bases)
             } else {
                 classify_class_file(&source, &model_bases)

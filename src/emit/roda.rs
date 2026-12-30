@@ -129,7 +129,7 @@ Sequel::Model.plugin :timestamps, update_on_create: true
 
 fn emit_migrations(app: &App) -> Vec<EmittedFile> {
     let mut out = Vec::new();
-    for (i, (_, table)) in app.schema.tables.iter().enumerate() {
+    for (i, (_, table)) in app.schema.tables.iter().filter(|(_, table)| !table.is_collection()).enumerate() {
         let path = format!("db/migrate/{:03}_create_{}.rb", i + 1, table.name);
         out.push(EmittedFile {
             path: PathBuf::from(path),
@@ -282,6 +282,7 @@ fn sequel_column_type(ty: &ColumnType) -> (&'static str, &'static str) {
         ColumnType::Uuid => ("String", ", fixed: true, size: 36"),
         ColumnType::Interval => ("String", ", text: true"),
         ColumnType::Reference { .. } => ("Integer", ""),
+        ColumnType::ObjectId => unreachable!("a document model's table gets no Sequel migration"),
     }
 }
 

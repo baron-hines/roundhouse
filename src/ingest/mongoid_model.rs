@@ -1,0 +1,431 @@
+//! Mongoid model ingestion: a class that includes `Mongoid::Document`,
+//! in an app that keeps its data in MongoDB, becomes the same [`Model`]
+//! the Rails front end makes, with `storage: Document`.
+//!
+//! Its fields are its schema. `field`, `store_in collection:` and
+//! `Mongoid::Timestamps` fold into a [`Table`] named for the collection
+//! ([`fold_tables`]), before any model is read; the class body then goes
+//! through the Rails walk (`ingest::model`), which asks [`declaration`]
+//! about the statements the table already holds. So validations,
+//! callbacks and methods are read once, by the code that reads
+//! ActiveRecord's.
+//!
+//! A `field` this can't read stays in the body, with the error that says
+//! why; it is never a column of a guessed type.
+//!
+//! [`Model`]: crate::dialect::Model
+
+use std::path::Path;
+
+use indexmap::IndexMap;
+use ruby_prism::{CallNode, ClassNode, Node};
+
+use crate::diagnostic::DiagnosticKind;
+use crate::expr::{Expr, ExprNode};
+use crate::schema::{Column, ColumnType, Schema, Table};
+use crate::vfs::Vfs;
+use crate::Symbol;
+
+use super::expr::ingest_expr;
+use super::util::{
+    bool_value, class_name_path, constant_id_str, constant_path_of, find_all_classes_with_nesting, flatten_statements,
+    integer_value, primary_class_with_nesting, string_value, symbol_or_string_value, symbol_value,
+};
+use super::IngestResult;
+
+/// The mixins whose fields [`fold_tables`] writes.
+const FOLDED_MIXINS: &[&str] =
+    &["Mongoid::Document", "Mongoid::Timestamps", "Mongoid::Timestamps::Created", "Mongoid::Timestamps::Updated"];
+
+/// Whether the app keeps its data in MongoDB: the `mongoid` gem, and the `config/mongoid.yml` it connects by.
+pub(super) fn is_document_app<V: Vfs + ?Sized>(vfs: &V, dir: &Path) -> bool {
+    if !vfs.exists(&dir.join("config/mongoid.yml")) {
+        return false;
+    }
+    if let Ok(lock) = vfs.read_to_string(&dir.join("Gemfile.lock")) {
+        return crate::gems::Lockfile::parse(&lock).has("mongoid");
+    }
+    vfs.read_to_string(&dir.join("Gemfile")).is_ok_and(|gemfile| crate::gems::gemfile_groups(&gemfile).contains_key("mongoid"))
+}
+
+/// Whether the class a file declares is a document. Not one with a superclass: a Mongoid subclass shares its
+/// parent's collection, which nothing here models.
+pub(super) fn claims(source: &[u8]) -> bool {
+    let result = super::prism::parse_silent(source);
+    primary_class_with_nesting(&result.node()).is_some_and(|(_, _, class)| is_document(&class))
+}
+
+fn is_document(class: &ClassNode<'_>) -> bool {
+    class.superclass().is_none()
+        && statements(class).iter().any(|stmt| mixins(stmt).is_some_and(|names| names.iter().any(|n| n == "Mongoid::Document")))
+}
+
+fn statements<'pr>(class: &ClassNode<'pr>) -> Vec<Node<'pr>> {
+    class.body().map(flatten_statements).unwrap_or_default()
+}
+
+/// The table of each document class in `source`, by its collection's name.
+pub(super) fn fold_tables(source: &[u8], schema: &mut Schema) {
+    let result = super::prism::parse_silent(source);
+    for (scope, _, class) in find_all_classes_with_nesting(&result.node()) {
+        if !is_document(&class) {
+            continue;
+        }
+        let Some(path) = class_name_path(&class) else { continue };
+        let name = scope.into_iter().chain(path).collect::<Vec<_>>().join("::");
+        let table = table_of(&class, Symbol::from(collection_name(&class, &name)));
+        schema.tables.insert(table.name.clone(), table);
+    }
+}
+
+/// The collection `class` is kept in, when it is a document [`fold_tables`] read.
+pub(super) fn collection(class: &ClassNode<'_>, name: &str, schema: &Schema) -> Option<String> {
+    if !is_document(class) {
+        return None;
+    }
+    let collection = collection_name(class, name);
+    schema.tables.get(&Symbol::from(collection.as_str())).is_some_and(Table::is_collection).then_some(collection)
+}
+
+/// `store_in collection:`, else Mongoid's own name for it: the plural snake case of the whole path
+/// (`Admin::Report` is `admin_reports`, where Rails would say `reports`).
+fn collection_name(class: &ClassNode<'_>, name: &str) -> String {
+    let declared = statements(class).iter().filter_map(own_call).filter_map(|call| stored_collection(&call)?.ok()).last();
+    declared.unwrap_or_else(|| {
+        let mut words: Vec<String> = name.split("::").map(crate::naming::snake_case).collect();
+        if let Some(last) = words.last_mut() {
+            *last = crate::naming::pluralize_snake(last);
+        }
+        words.join("_")
+    })
+}
+
+fn own_call<'pr>(stmt: &Node<'pr>) -> Option<CallNode<'pr>> {
+    stmt.as_call_node().filter(|call| call.receiver().is_none())
+}
+
+fn arguments<'pr>(call: &CallNode<'pr>) -> Vec<Node<'pr>> {
+    call.arguments().map(|a| a.arguments().iter().collect()).unwrap_or_default()
+}
+
+/// The modules an `include` names, when each is a constant.
+fn mixins(stmt: &Node<'_>) -> Option<Vec<String>> {
+    let call = own_call(stmt).filter(|call| call.name().as_slice() == b"include")?;
+    arguments(&call).iter().map(|arg| Some(constant_path_of(arg)?.join("::").trim_start_matches("::").to_string())).collect()
+}
+
+/// `store_in`'s collection, or why it can't be read; `None` for any other call.
+fn stored_collection(call: &CallNode<'_>) -> Option<Result<String, String>> {
+    if call.name().as_slice() != b"store_in" {
+        return None;
+    }
+    let args = arguments(call);
+    let collection = match args.as_slice() {
+        [only] => options(only).ok().and_then(|options| match options.as_slice() {
+            [(key, value)] if key == "collection" => symbol_or_string_value(value),
+            _ => None,
+        }),
+        _ => None,
+    };
+    Some(collection.ok_or_else(|| "only `store_in collection:` with a literal name is modeled".to_string()))
+}
+
+/// The pairs of a keyword argument list, by key.
+fn options<'pr>(node: &Node<'pr>) -> Result<Vec<(String, Node<'pr>)>, String> {
+    let unreadable = || "its options are not written out".to_string();
+    let hash = node.as_keyword_hash_node().ok_or_else(unreadable)?;
+    hash.elements()
+        .iter()
+        .map(|element| {
+            let pair = element.as_assoc_node().ok_or_else(unreadable)?;
+            Ok((symbol_value(&pair.key()).ok_or_else(unreadable)?, pair.value()))
+        })
+        .collect()
+}
+
+/// `_id`, the declared fields in their order, then the timestamps in the order Mongoid writes them.
+fn table_of(class: &ClassNode<'_>, name: Symbol) -> Table {
+    let mut key = column("id", ColumnType::ObjectId);
+    key.stored_name = Some(Symbol::from("_id"));
+    key.nullable = false;
+    key.primary_key = true;
+    let mut columns = vec![key];
+    let (mut created, mut updated) = (false, false);
+    for stmt in statements(class) {
+        for mixin in mixins(&stmt).unwrap_or_default() {
+            created |= matches!(mixin.as_str(), "Mongoid::Timestamps" | "Mongoid::Timestamps::Created");
+            updated |= matches!(mixin.as_str(), "Mongoid::Timestamps" | "Mongoid::Timestamps::Updated");
+        }
+        let Some(Ok(field)) = own_call(&stmt).and_then(|call| field(&call)) else { continue };
+        // A field declared again replaces the first, in its place, as in the Hash Mongoid keeps them in.
+        match columns.iter_mut().find(|c| c.name == field.column.name) {
+            Some(earlier) => *earlier = field.column,
+            None => columns.push(field.column),
+        }
+    }
+    for (name, _) in [("updated_at", updated), ("created_at", created)].into_iter().filter(|(_, included)| *included) {
+        if !columns.iter().any(|c| c.name.as_str() == name) {
+            columns.push(column(name, ColumnType::DateTime));
+        }
+    }
+    Table {
+        name,
+        columns,
+        indexes: Vec::new(),
+        foreign_keys: Vec::new(),
+        check_constraints: Vec::new(),
+        known_keyless: false,
+        primary_key_columns: Vec::new(),
+        virtual_module: None,
+        view: None,
+    }
+}
+
+/// A field, which holds nil until it is set.
+fn column(name: &str, col_type: ColumnType) -> Column {
+    Column {
+        name: Symbol::from(name),
+        col_type,
+        nullable: true,
+        default: None,
+        default_expression: None,
+        legacy_default_persistence: false,
+        nil_until_saved: false,
+        enum_input_kept: false,
+        in_database: None,
+        integer_limit: None,
+        stored_name: None,
+        primary_key: false,
+        generated: None,
+        generated_text_compatible: None,
+        generated_int4_compatible: None,
+        array: false,
+        array_stored: false,
+        unset_until_assigned: false,
+        collated: false,
+    }
+}
+
+struct Field<'pr> {
+    column: Column,
+    /// `default: -> { … }`, which Mongoid runs on each new document. A literal one is the column's own.
+    default: Option<Node<'pr>>,
+}
+
+/// A `field` call's column, or why it can't be read; `None` for any other call.
+fn field<'pr>(call: &CallNode<'pr>) -> Option<Result<Field<'pr>, String>> {
+    (call.name().as_slice() == b"field").then(|| read_field(call))
+}
+
+fn read_field<'pr>(call: &CallNode<'pr>) -> Result<Field<'pr>, String> {
+    let args = arguments(call);
+    let (name, options) = match args.as_slice() {
+        [name] => (name, Vec::new()),
+        [name, rest] => (name, options(rest)?),
+        _ => return Err("it is not a name and its options".to_string()),
+    };
+    let stored = symbol_or_string_value(name).ok_or("its name is not a literal")?;
+    if call.block().is_some() {
+        return Err(format!("the block of `{stored}` is not modeled"));
+    }
+    if matches!(stored.as_str(), "id" | "_id") {
+        return Err("a declared key is not modeled: every document's is an ObjectId".to_string());
+    }
+    let (mut col_type, mut default, mut alias) = (None, None, None);
+    for (key, value) in options {
+        match key.as_str() {
+            "type" => col_type = Some(field_type(&value).ok_or_else(|| format!("the type of `{stored}` is not modeled"))?),
+            "default" => default = Some(value),
+            "as" => alias = Some(symbol_or_string_value(&value).ok_or_else(|| format!("the alias of `{stored}` is not a literal"))?),
+            other => return Err(format!("`{other}:` of `{stored}` is not modeled")),
+        }
+    }
+    let col_type = col_type.ok_or_else(|| format!("`{stored}` has no `type:`, so what it holds is not known"))?;
+    let name = alias.as_deref().unwrap_or(&stored);
+    if !super::is_ident(name) || name == "id" {
+        return Err(format!("`{name}` can't be an attribute's name"));
+    }
+    let mut column = column(name, col_type);
+    if alias.is_some() {
+        column.stored_name = Some(Symbol::from(stored.as_str()));
+    }
+    let default = match default {
+        None => None,
+        Some(node) if node.as_nil_node().is_some() => None,
+        Some(node) if node.as_lambda_node().is_some_and(|l| l.parameters().is_none()) => Some(node),
+        Some(node) => {
+            let text = literal_default(&node, &column.col_type);
+            column.default = Some(text.ok_or_else(|| {
+                format!("the default of `{stored}` is neither a literal of its type nor a lambda without arguments")
+            })?);
+            None
+        }
+    };
+    Ok(Field { column, default })
+}
+
+/// `Array` and `Hash` are both what Rails' `json` column is to the compiler: a value of no known shape.
+fn field_type(node: &Node<'_>) -> Option<ColumnType> {
+    let path = constant_path_of(node)?.join("::");
+    Some(match path.trim_start_matches("::") {
+        "String" => ColumnType::String { limit: None },
+        // Mongoid stores an int64 where a value needs one.
+        "Integer" => ColumnType::BigInt,
+        "Float" => ColumnType::Float,
+        "BigDecimal" => ColumnType::Decimal { precision: None, scale: None },
+        "Mongoid::Boolean" | "Boolean" => ColumnType::Boolean,
+        "Date" => ColumnType::Date,
+        "Time" | "DateTime" => ColumnType::DateTime,
+        "BSON::ObjectId" => ColumnType::ObjectId,
+        "Array" | "Hash" => ColumnType::Json,
+        _ => return None,
+    })
+}
+
+/// A literal default as `Column::default` spells one, when it is of the field's own type.
+fn literal_default(node: &Node<'_>, col_type: &ColumnType) -> Option<String> {
+    match col_type {
+        ColumnType::String { .. } => string_value(node),
+        ColumnType::BigInt => integer_value(node).map(|n| n.to_string()),
+        ColumnType::Float => node.as_float_node().map(|f| f.value()).or_else(|| integer_value(node).map(|n| n as f64)).map(|f| f.to_string()),
+        ColumnType::Boolean => bool_value(node).map(|b| b.to_string()),
+        ColumnType::Json if node.as_array_node().is_some() || node.as_hash_node().is_some() => {
+            json_literal(node).map(|value| value.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// Not a Symbol, as a key or a value: a new document holds it, where JSON would give a String.
+fn json_literal(node: &Node<'_>) -> Option<serde_json::Value> {
+    if let Some(array) = node.as_array_node() {
+        return array.elements().iter().map(|e| json_literal(&e)).collect::<Option<Vec<_>>>().map(Into::into);
+    }
+    if let Some(hash) = node.as_hash_node() {
+        let pairs = hash.elements().iter().map(|e| {
+            let pair = e.as_assoc_node()?;
+            Some((string_value(&pair.key())?, json_literal(&pair.value())?))
+        });
+        return pairs.collect::<Option<serde_json::Map<_, _>>>().map(Into::into);
+    }
+    if node.as_nil_node().is_some() {
+        return Some(serde_json::Value::Null);
+    }
+    string_value(node)
+        .map(Into::into)
+        .or_else(|| bool_value(node).map(Into::into))
+        .or_else(|| integer_value(node).map(Into::into))
+}
+
+/// Whether the collection's table holds `stmt` already, for the class-body walk of a document. `Some(None)` when it
+/// does; `Some(Some(expr))`, refused, for one it can't; `None` for a statement that is the Rails walk's.
+pub(super) fn declaration(stmt: &Node<'_>, file: &str) -> IngestResult<Option<Option<Expr>>> {
+    if mixins(stmt).is_some_and(|names| !names.is_empty() && names.iter().all(|n| FOLDED_MIXINS.contains(&n.as_str()))) {
+        return Ok(Some(None));
+    }
+    let Some(call) = own_call(stmt) else { return Ok(None) };
+    let refusal = match (field(&call), stored_collection(&call)) {
+        (Some(Err(reason)), _) | (_, Some(Err(reason))) => reason,
+        (None, None) => return Ok(None),
+        _ => return Ok(Some(None)),
+    };
+    let mut expr = ingest_expr(stmt, file)?;
+    expr.set_diagnostic(Some(DiagnosticKind::Unsupported {
+        target: None,
+        construct: Symbol::from(format!("Mongoid {}", constant_id_str(&call.name()))),
+        detail: refusal,
+    }));
+    Ok(Some(Some(expr)))
+}
+
+/// The lambda defaults, by attribute. Not `ingest::column_attribute_defaults`' reading of `self` as the class:
+/// Mongoid runs one on the document.
+pub(super) fn lambda_defaults(class: &ClassNode<'_>, file: &str) -> IngestResult<IndexMap<Symbol, Expr>> {
+    let mut defaults = IndexMap::new();
+    for stmt in statements(class) {
+        let Some(Ok(Field { column, default })) = own_call(&stmt).and_then(|call| field(&call)) else { continue };
+        defaults.shift_remove(&column.name);
+        let Some(default) = default else { continue };
+        let lambda = ingest_expr(&default, file)?;
+        if let ExprNode::Lambda { body, .. } = &*lambda.node {
+            defaults.insert(column.name, body.clone());
+        }
+    }
+    Ok(defaults)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn table(body: &str) -> Table {
+        let source = format!("class Admin::Report\n  include Mongoid::Document\n{body}\nend\n");
+        let mut schema = Schema::default();
+        fold_tables(source.as_bytes(), &mut schema);
+        schema.tables.into_iter().next().expect("a table").1
+    }
+
+    fn refusal(body: &str) -> String {
+        let source = format!("{body}\n");
+        let result = super::super::prism::parse_silent(source.as_bytes());
+        let stmt = result.node().as_program_node().unwrap().statements().body().iter().next().unwrap();
+        match declaration(&stmt, "").unwrap().expect("a Mongoid declaration") {
+            Some(expr) => match expr.diagnostic() {
+                Some(DiagnosticKind::Unsupported { detail, .. }) => detail.clone(),
+                other => panic!("{other:?}"),
+            },
+            None => panic!("not refused"),
+        }
+    }
+
+    #[test]
+    fn a_collection_is_named_for_the_whole_path_unless_store_in_names_it() {
+        assert_eq!(table("").name.as_str(), "admin_reports");
+        assert_eq!(table("  store_in collection: \"filings\"").name.as_str(), "filings");
+    }
+
+    #[test]
+    fn the_key_is_id_stored_as_underscore_id() {
+        let table = table("");
+        let [key] = table.columns.as_slice() else { panic!("{:?}", table.columns) };
+        assert_eq!((key.name.as_str(), key.name_in_database().as_str()), ("id", "_id"));
+        assert_eq!(key.col_type, ColumnType::ObjectId);
+        assert!(key.primary_key && !key.nullable && table.is_collection());
+    }
+
+    #[test]
+    fn an_alias_is_the_columns_name_and_the_fields_the_stored_one() {
+        let table = table("  field :n, as: :name, type: String\n  include Mongoid::Timestamps");
+        let names: Vec<_> = table.columns.iter().map(|c| (c.name.as_str(), c.name_in_database().as_str())).collect();
+        assert_eq!(names, [("id", "_id"), ("name", "n"), ("updated_at", "updated_at"), ("created_at", "created_at")]);
+    }
+
+    #[test]
+    fn literal_defaults_are_the_columns_own() {
+        let table = table(
+            "  field :a, type: String, default: \"x\"\n  field :b, type: Integer, default: 3\n  field :c, type: Boolean, default: false\n  \
+             field :d, type: Float, default: 1\n  field :e, type: Array, default: [\"y\", 2]\n  field :f, type: Hash, default: {}\n  \
+             field :g, type: Time, default: -> { Time.now }",
+        );
+        let defaults: Vec<_> = table.columns[1..].iter().map(|c| c.default.as_deref()).collect();
+        assert_eq!(defaults, [Some("x"), Some("3"), Some("false"), Some("1"), Some("[\"y\",2]"), Some("{}"), None]);
+    }
+
+    #[test]
+    fn a_field_that_cannot_be_read_says_why() {
+        assert!(refusal("field :name").contains("has no `type:`"));
+        assert!(refusal("field :name, type: Regexp").contains("the type of `name`"));
+        assert!(refusal("field :name, type: String, localize: true").contains("`localize:`"));
+        assert!(refusal("field :count, type: Integer, default: \"3\"").contains("the default of `count`"));
+        assert!(refusal("field :at, type: Time, default: Time.now").contains("the default of `at`"));
+        assert!(refusal("field :_id, type: String").contains("a declared key"));
+        assert!(refusal("store_in collection: \"a\", client: \"b\"").contains("store_in collection:"));
+    }
+
+    #[test]
+    fn a_subclass_is_not_claimed() {
+        assert!(claims(b"class Shipment\n  include Mongoid::Document\nend\n"));
+        assert!(!claims(b"class Truck < Shipment\n  include Mongoid::Document\nend\n"));
+        assert!(!claims(b"class Shipment\n  include Mongoid::Timestamps\nend\n"));
+    }
+}

@@ -148,6 +148,8 @@ fn cast_nonliteral_default(mut default: Expr, column: &crate::schema::Column) ->
         ColumnType::Float => (Ty::Float, Some("to_f")),
         ColumnType::String { .. } | ColumnType::Text | ColumnType::Uuid => (Ty::Str, Some("to_s")),
         ColumnType::Boolean => (Ty::Bool, None),
+        // Mongoid casts one, not the declaration.
+        ColumnType::ObjectId => return default,
         _ => return default,
     };
     let target_ty = if column.nullable {

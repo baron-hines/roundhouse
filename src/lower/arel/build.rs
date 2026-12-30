@@ -185,7 +185,7 @@ pub fn try_build_arel_with_assocs(
         return None;
     }
     let table_ref = info.table.as_ref()?.clone();
-    let table = schema.tables.get(&table_ref.0)?;
+    let table = schema.tables.get(&table_ref.0).filter(|table| !table.is_collection())?;
 
     let op = match method.as_str() {
         "all" => Some(ArelOp::Select(build_all(&table_ref))),
@@ -225,7 +225,7 @@ fn try_chain_recv(
         return None;
     }
     let table_ref = info.table.as_ref()?.clone();
-    let _ = schema.tables.get(&table_ref.0)?;
+    let _ = schema.tables.get(&table_ref.0).filter(|table| !table.is_collection())?;
     Some((ArelOp::Select(build_all(&table_ref)), class_id))
 }
 
@@ -757,6 +757,8 @@ fn value_type_for(col_type: &ColumnType) -> ValueType {
         | ColumnType::Reference { .. } => ValueType::Int,
         ColumnType::Boolean => ValueType::Bool,
         ColumnType::Binary => ValueType::Binary,
+        // Only a collection has one, and no query of a collection is built as SQL.
+        ColumnType::ObjectId => unreachable!("an ObjectId column in a SQL condition"),
         _ => ValueType::Str,
     }
 }
@@ -792,6 +794,7 @@ mod tests {
                         enum_input_kept: false,
                         in_database: None,
                         integer_limit: None,
+                        stored_name: None,
                         primary_key: true,
                         generated: None,
                         generated_text_compatible: None,
@@ -812,6 +815,7 @@ mod tests {
                         enum_input_kept: false,
                         in_database: None,
                         integer_limit: None,
+                        stored_name: None,
                         primary_key: false,
                         generated: None,
                         generated_text_compatible: None,
@@ -832,6 +836,7 @@ mod tests {
                         enum_input_kept: false,
                         in_database: None,
                         integer_limit: None,
+                        stored_name: None,
                         primary_key: false,
                         generated: None,
                         generated_text_compatible: None,

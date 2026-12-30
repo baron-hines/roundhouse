@@ -456,6 +456,7 @@ fn parse_column_def(
         enum_input_kept: false,
         in_database: None,
         integer_limit: None,
+        stored_name: None,
         primary_key: top_level_words(modifiers).windows(2)
             .any(|words| words[0].1 == "PRIMARY" && words[1].1 == "KEY"),
         generated,

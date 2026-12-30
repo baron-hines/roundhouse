@@ -2875,20 +2875,27 @@ fn build_methods_with_finder_inputs(
             permitted_fields.map(|fields| writable_permit_fields(model, Some(table), fields, &ids_writers));
         let permitted_fields = writable_fields.as_deref();
         push_schema_methods(&mut methods, model, models, table, &through_joins, runtime_relation, schema.expression_dialect, keeps_defaults.contains(&model.name), cruby_target);
+        // A document model keeps its readers and writers; what reads a row or writes SQL is not for it.
+        let relational = model.storage.is_relational();
+        if !relational {
+            methods.retain(|m| !schema::HYDRATION_METHODS.contains(&m.name.as_str()));
+        }
         // Per-model Level-3 adapter primitives (`_adapter_find_by_id`, etc.)
         // — typed methods that go directly from SQL composition to typed
         // model instances over the `Sqlite` primitive surface. See
         // project_level_3_adapter_emit.md.
-        if finder_inputs == FinderInputs::Request {
+        if relational && finder_inputs == FinderInputs::Request {
             methods.push(adapter_emit::synth_find_primary_key_input(&model.name, table));
             methods.push(adapter_emit::synth_exists_primary_key_input(&model.name, table));
         }
         // The registry's too, which says what `id` answers.
-        if runtime_relation == RuntimeRelation::Present || finder_inputs == FinderInputs::Request {
+        if relational && (runtime_relation == RuntimeRelation::Present || finder_inputs == FinderInputs::Request) {
             methods.extend(crate::lower::composite_key::methods(model, table));
         }
-        push_adapter_methods(&mut methods, models, model, table, schema, param_binds, runtime_relation == RuntimeRelation::Present);
-        match crate::lower::default_scope::default_scope(model) {
+        if relational {
+            push_adapter_methods(&mut methods, models, model, table, schema, param_binds, runtime_relation == RuntimeRelation::Present);
+        }
+        match crate::lower::default_scope::default_scope(model).filter(|_| relational) {
             Some(crate::lower::default_scope::DefaultScope::Static(scope)) => {
                 methods.push(crate::lower::default_scope::synth_default_scope_where(model, &scope));
             }
@@ -4844,6 +4851,9 @@ fn broadcasts_class_info() -> crate::analyze::ClassInfo {
 pub(super) fn finder_input_ty(key: &Ty) -> Ty {
     if matches!(key, Ty::Int | Ty::Str) {
         Ty::Union { variants: vec![Ty::Int, Ty::Float, Ty::Str, Ty::Nil].into() }
+    } else if *key == ColumnType::object_id_ty() {
+        // A param is its hex text.
+        Ty::Union { variants: vec![key.clone(), Ty::Str, Ty::Nil].into() }
     } else {
         key.clone()
     }
@@ -5122,6 +5132,7 @@ pub fn ty_of_column(t: &ColumnType) -> Ty {
         // this is the storage slot, an integer so order matches the count.
         ColumnType::Interval => Ty::Int,
         ColumnType::Reference { .. } => Ty::Int,
+        ColumnType::ObjectId => ColumnType::object_id_ty(),
     }
 }
 
@@ -5620,6 +5631,7 @@ end
                 enum_input_kept: false,
                 in_database: None,
                 integer_limit: None,
+                stored_name: None,
                 primary_key: false,
                 generated: None,
                 generated_text_compatible: None,

@@ -1084,6 +1084,8 @@ const FATES: &[(&str, GemFate)] = &[
     ("addressable", GemFate::Unknown),
     // Not Modeled: its routes depend on the modules every model and gem registers, which only its own source draws.
     ("devise", GemFate::Unknown),
+    // Not Modeled: `ingest/mongoid_model` reads a document's fields, but no runtime keeps documents yet.
+    ("mongoid", GemFate::Unknown),
     ("bcrypt", GemFate::Modeled),      // catalog/gems: BCrypt::*; has_secure_password
     ("closure_tree", GemFate::Modeled), // ingest/closure_tree: has_closure_tree -> the associations over <model>_hierarchies, its callbacks and readers
     ("commonmarker", GemFate::Modeled), // catalog/gems: Commonmarker, Commonmarker::Node
@@ -1185,6 +1187,8 @@ const FATES: &[(&str, GemFate)] = &[
     ("mini_racer", GemFate::Infrastructure),
     ("minio_runner", GemFate::Infrastructure),
     ("mission_control-jobs", GemFate::Infrastructure),
+    // What a document app's emitted tree talks to MongoDB through, as `pg` is for PostgreSQL.
+    ("mongo", GemFate::Infrastructure),
     ("mysql2", GemFate::Infrastructure),
     ("newrelic_rpm", GemFate::Infrastructure),
     ("parallel_tests", GemFate::Infrastructure),

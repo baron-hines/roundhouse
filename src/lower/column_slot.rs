@@ -1028,6 +1028,7 @@ mod tests {
             enum_input_kept: false,
             in_database: None,
             integer_limit: None,
+            stored_name: None,
             primary_key: false,
             generated: None,
             generated_text_compatible: None,

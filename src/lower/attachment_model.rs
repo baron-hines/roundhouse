@@ -121,6 +121,7 @@ pub fn synthesize_attachment_model(app: &mut App) {
         mixin_sends: Vec::new(),
         select_aliases: Vec::new(),
         refused_class_macros: Vec::new(),
+        storage: Default::default(),
         declined_encrypts: Vec::new(),
         i18n: Default::default(),
         name: class,

@@ -105,6 +105,8 @@ fn cast_value(column: &crate::schema::Column, value: Expr) -> Value {
         ColumnType::Integer => Value::Runtime { expr: cast, ty: ValueType::IntOpt },
         ColumnType::Boolean => Value::Runtime { expr: cast, ty: ValueType::BoolOpt },
         ColumnType::Float | ColumnType::Decimal { .. } => Value::Runtime { expr: cast, ty: ValueType::FloatOpt },
+        // No SQL bind is an ObjectId, and only a document model has one, whose queries are not SQL.
+        ColumnType::ObjectId => unreachable!("an ObjectId column in a SQL condition"),
         _ => Value::Runtime { expr: cast, ty: ValueType::StrOpt },
     }
 }

@@ -322,6 +322,9 @@ fn push_column_switch(
     });
 }
 
+/// What [`push_schema_methods`] writes to make a record from a database row, which a document is not.
+pub(super) const HYDRATION_METHODS: &[&str] = &["instantiate", "from_row", "from_stmt"];
+
 /// Rails' type name for a column (`type_for_attribute(name).type`).
 fn rails_type_name(col: &crate::schema::ColumnType) -> &'static str {
     use crate::schema::ColumnType as C;
@@ -341,6 +344,7 @@ fn rails_type_name(col: &crate::schema::ColumnType) -> &'static str {
         C::Hstore => "hstore",
         C::Uuid => "uuid",
         C::Interval => "interval",
+        C::ObjectId => "object_id",
     }
 }
 
@@ -2023,6 +2027,7 @@ fn typed_param_value(model: &Model, table: &Table, field: &Symbol, value: Expr) 
         return typed_store_param_value(model, field, value);
     };
     let ty = ty_of_column(&col.col_type);
+    // An ObjectId's text among them: Mongoid's writer casts it, not the param.
     if !matches!(ty, Ty::Int | Ty::Float | Ty::Bool) {
         return value;
     }
@@ -7221,6 +7226,8 @@ fn schema_default_literal(col: &Column) -> Option<Expr> {
             .ok()
             .map(|_| lit_str(raw.clone())),
         ColumnType::Date | ColumnType::DateTime | ColumnType::Time | ColumnType::Clock => col.temporal_default().map(lit_str),
+        // No literal is an ObjectId.
+        ColumnType::ObjectId => None,
         // Binary and reference defaults are SQL expressions as often as they are literals.
         _ => None,
     }
@@ -7864,6 +7871,9 @@ fn mass_assigned_column(model: &Model, col: &Column, value: Expr) -> Option<(Str
         value
     } else if matches!(col.col_type, crate::schema::ColumnType::Decimal { .. }) && DECIMAL_READS.with(std::cell::Cell::get) {
         // The writer casts it itself, a Rational too, whose text is no number.
+        value
+    } else if col.col_type == crate::schema::ColumnType::ObjectId {
+        // Not `cast_string`, whose text is another value to MongoDB.
         value
     } else {
         let cast = match ty_of_column(&col.col_type) {

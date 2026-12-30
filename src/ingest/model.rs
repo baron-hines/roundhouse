@@ -131,7 +131,10 @@ fn ingest_registered_model(
     // prefix comes from the nearest module parent that declares one,
     // searched innermost-out the way `module_parents` walks.
     let table_decl = class.body().map(|body| parse_table_name_decl(body, file)).transpose()?.flatten();
-    let table_name = if let Some((name, _)) = &table_decl
+    let document = super::mongoid_model::collection(&class, class_name.as_str(), schema);
+    let table_name = if let Some(collection) = &document {
+        collection.clone()
+    } else if let Some((name, _)) = &table_decl
         && !name.starts_with(TABLE_PREFIX_MARK)
     {
         name.clone()
@@ -503,6 +506,15 @@ fn ingest_registered_model(
                     continue;
                 }
             }
+            if document.is_some() && !spliced && let Some(refused) = super::mongoid_model::declaration(stmt, file)? {
+                body.extend(refused.map(|expr| ModelBodyItem::Unknown {
+                    expr,
+                    leading_comments: leading,
+                    leading_blank_line: leading_blank,
+                }));
+                note_end(&mut prev_end, spliced, stmt);
+                continue;
+            }
             if let Some(read) = read_body_form(&statement, stmt, &owner, file, &body, (!spliced).then_some(&visibility), &loop_visibility) {
                 match read {
                     Ok(items) => {
@@ -688,7 +700,9 @@ fn ingest_registered_model(
     }
     let parent = model_bases
         .resolve_class_superclass(&scope, &nesting, &class)
-        .map(|resolved| ClassId(Symbol::from(model_bases.emit_superclass(&resolved))));
+        .map(|resolved| ClassId(Symbol::from(model_bases.emit_superclass(&resolved))))
+        // The emitted model runs on the framework runtime's record, as a Sequel one does.
+        .or_else(|| document.is_some().then(|| ClassId(Symbol::from("ActiveRecord::Base"))));
 
     let class_loc = class.location();
     Ok(Some(Model {
@@ -700,6 +714,7 @@ fn ingest_registered_model(
         mixin_sends: Vec::new(),
         select_aliases: Vec::new(),
         refused_class_macros: Vec::new(),
+        storage: if document.is_some() { crate::dialect::Storage::Document } else { crate::dialect::Storage::Relational },
         declined_encrypts: Vec::new(),
         i18n: Default::default(),
         table: TableRef(Symbol::from(table_name)),
@@ -709,7 +724,10 @@ fn ingest_registered_model(
         enums,
         enum_defaults,
         enum_validated,
-        attribute_defaults: IndexMap::new(),
+        attribute_defaults: match document {
+            Some(_) => super::mongoid_model::lambda_defaults(&class, file)?,
+            None => IndexMap::new(),
+        },
         class_attr_defaults,
         lexical_shadows: {
             let mut shadows = enum_constants.shadowed_bare_names(&enum_owners, crate::lower::serialize::SHADOWABLE);
@@ -8555,6 +8573,7 @@ fn ty_of_column(t: &ColumnType) -> Ty {
             args: vec![].into(),
         },
         ColumnType::Reference { .. } => Ty::Int,
+        ColumnType::ObjectId => ColumnType::object_id_ty(),
     }
 }
 

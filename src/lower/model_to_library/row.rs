@@ -54,7 +54,7 @@ pub fn synthesize_row_classes(
 ) -> Vec<LibraryClass> {
     let mut out = Vec::with_capacity(models.len());
     for model in models {
-        let Some(table) = schema.tables.get(&model.table.0) else {
+        let Some(table) = schema.tables.get(&model.table.0).filter(|_| model.storage.is_relational()) else {
             continue;
         };
         let mut row_lc = build_row_class(&model.name, table);
