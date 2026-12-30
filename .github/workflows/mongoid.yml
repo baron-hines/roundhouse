@@ -1,0 +1,58 @@
+name: mongoid
+
+# Mongoid support, on the fork that develops it: the fixture's baseline and
+# every test that needs a MongoDB (tests/*_mongo_runtime.rs). ci.yml doesn't
+# run it, and upstream skips it.
+on:
+  push:
+    branches: [mongoid]
+  pull_request:
+    branches: [mongoid]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mongoid-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mongoid:
+    if: github.repository != 'roundhouse-rb/roundhouse'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      mongodb:
+        image: mongo:8.0.34
+        ports: ['27017:27017']
+        env:
+          # The image turns glibc's rseq off for tcmalloc's sake, and then mongod
+          # refuses to start on Linux 6.19 and newer (SERVER-121912).
+          GLIBC_TUNABLES: glibc.pthread.rseq=1
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.hello().isWritablePrimary'"
+          --health-interval 5s --health-timeout 10s --health-retries 12
+    env:
+      # The driver the emitted programs are built with.
+      SPINEL_MONGO_REPO: https://github.com/baron-hines/spinel-mongo
+      SPINEL_MONGO_REF: v0.3.0
+      ROUNDHOUSE_MONGO_TEST_URL: mongodb://127.0.0.1:27017
+      ROUNDHOUSE_MONGO_TEST_REQUIRED: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '4.0.9'
+      - run: gem install --no-document mongo -v 2.26.0
+      - uses: ./.github/actions/setup-rust
+      - uses: Swatinem/rust-cache@v2
+      - name: Baseline and MongoDB tests
+        run: |
+          tests="--test mongoid_baseline"
+          for file in tests/*_mongo_runtime.rs; do
+            [ -e "$file" ] || { echo "no *_mongo_runtime.rs yet"; break; }
+            tests="$tests --test $(basename "$file" .rs)"
+          done
+          # shellcheck disable=SC2086
+          cargo test --locked --no-fail-fast $tests
