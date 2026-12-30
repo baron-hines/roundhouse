@@ -1,0 +1,12 @@
+development:
+  clients:
+    default:
+      uri: <%= ENV.fetch("MONGODB_URI", "mongodb://127.0.0.1:27017/tiny_mongoid_development") %>
+test:
+  clients:
+    default:
+      uri: <%= ENV.fetch("MONGODB_URI", "mongodb://127.0.0.1:27017/tiny_mongoid_test") %>
+production:
+  clients:
+    default:
+      uri: <%= ENV.fetch("MONGODB_URI", "mongodb://127.0.0.1:27017/tiny_mongoid_production") %>
