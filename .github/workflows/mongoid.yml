@@ -26,6 +26,13 @@ jobs:
       mongodb:
         image: mongo:8.0.34
         ports: ['27017:27017']
+        env:
+          # The image turns glibc's rseq off for tcmalloc's sake, and then mongod
+          # refuses to start on Linux 6.19 and newer (SERVER-121912).
+          GLIBC_TUNABLES: glibc.pthread.rseq=1
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.hello().isWritablePrimary'"
+          --health-interval 5s --health-timeout 10s --health-retries 12
     env:
       # The driver the emitted programs are built with.
       SPINEL_MONGO_REPO: https://github.com/baron-hines/spinel-mongo
