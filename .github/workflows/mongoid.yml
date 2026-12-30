@@ -20,12 +20,16 @@ concurrency:
 jobs:
   mongoid:
     if: github.repository != 'roundhouse-rb/roundhouse'
-    runs-on: ubuntu-latest
+    # MongoDB 8.0.34 refuses to start on Linux 6.19 and newer, which ubuntu-latest has (SERVER-121912).
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     services:
       mongodb:
         image: mongo:8.0.34
         ports: ['27017:27017']
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.hello().isWritablePrimary'"
+          --health-interval 5s --health-timeout 10s --health-retries 12
     env:
       # The driver the emitted programs are built with.
       SPINEL_MONGO_REPO: https://github.com/baron-hines/spinel-mongo
