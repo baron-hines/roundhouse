@@ -2,7 +2,8 @@
 //! document, and what Roundhouse makes of it today.
 //!
 //! Roundhouse doesn't read Mongoid models, so the fixture has errors. They
-//! are listed here in full, so a change that supports part of Mongoid
+//! are listed here in full, those `roundhouse-check` prints and those left
+//! after lowering, so a change that supports part of Mongoid
 //! removes the lines it answers, and one that breaks a diagnostic shows.
 //! A line leaves this list only with a test that runs what it was about
 //! (AGENTS.md, invariant 6).
@@ -12,13 +13,15 @@ mod mongo_probe;
 
 use std::path::Path;
 
-use roundhouse::analyze::diagnose;
+use roundhouse::analyze::{diagnose, Analyzer};
 use roundhouse::diagnostic::Severity;
 use roundhouse::ingest::ingest_app;
 
 const ERRORS: &str = r"
 app/controllers/shipments_controller.rb:27:10: error[send_dispatch_failed]: no known method `save` on Shipment
+app/controllers/shipments_controller.rb:32:36: error[send_dispatch_failed]: no known method `errors` on Shipment
 app/controllers/shipments_controller.rb:40:10: error[send_dispatch_failed]: no known method `update` on Shipment
+app/controllers/shipments_controller.rb:45:36: error[send_dispatch_failed]: no known method `errors` on Shipment
 app/controllers/shipments_controller.rb:52:5: error[send_dispatch_failed]: no known method `destroy!` on Shipment
 app/controllers/shipments_controller.rb:63:19: error[send_dispatch_failed]: no known method `find` on Shipment
 app/controllers/shipments_controller.rb:6:18: error[send_dispatch_failed]: no known method `all` on Shipment
@@ -40,11 +43,15 @@ app/views/shipments/index.json.jbuilder:1:13: error[ivar_unresolved]: @shipments
 #[test]
 fn the_fixtures_errors_are_the_ones_listed() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/tiny-mongoid");
+    // Lowering rewrites some calls the check reports, so it is asked before and after.
+    let mut checked = ingest_app(&fixture).expect("ingest fixtures/tiny-mongoid");
+    Analyzer::for_source(&checked).analyze(&mut checked);
     let mut app = ingest_app(&fixture).expect("ingest fixtures/tiny-mongoid");
     let lowering = roundhouse::session::analyze_and_lower(&mut app);
     let root = format!("{}/", fixture.display());
-    let mut errors: Vec<String> = diagnose(&app)
+    let mut errors: Vec<String> = diagnose(&checked)
         .iter()
+        .chain(&diagnose(&app))
         .chain(&lowering)
         .filter(|d| d.severity == Severity::Error)
         .map(|d| d.render(&app.sources).replace(&root, ""))

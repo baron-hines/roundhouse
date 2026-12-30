@@ -31,7 +31,7 @@ jobs:
       SPINEL_MONGO_REPO: https://github.com/baron-hines/spinel-mongo
       SPINEL_MONGO_REF: v0.3.0
       ROUNDHOUSE_MONGO_TEST_URL: mongodb://127.0.0.1:27017
-      ROUNDHOUSE_REQUIRE_PREREQUISITES: "1"
+      ROUNDHOUSE_MONGO_TEST_REQUIRED: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: ruby/setup-ruby@v1
@@ -48,4 +48,4 @@ jobs:
             tests="$tests --test $(basename "$file" .rs)"
           done
           # shellcheck disable=SC2086
-          cargo test --locked $tests
+          cargo test --locked --no-fail-fast $tests
