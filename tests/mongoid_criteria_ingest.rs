@@ -474,6 +474,21 @@ fn a_chain_not_known_in_full_makes_no_query() {
     }
 }
 
+/// Nor has a model with a table, in an app that has documents too.
+#[test]
+fn an_activerecord_model_beside_a_document_is_left_alone() {
+    let app = app_with(
+        "",
+        &[
+            ("db/schema.rb", "ActiveRecord::Schema[8.0].define(version: 1) do\n  create_table \"depots\", force: :cascade do |t|\n    t.string \"name\"\n  end\nend\n"),
+            ("app/models/depot.rb", "class Depot < ApplicationRecord\nend\n"),
+            ("app/services/queries.rb", "class Queries\n  def query_0 = Depot.find_by(name: \"x\")\n  def query_1 = Shipment.find_by(name: \"x\")\nend\n"),
+        ],
+    );
+    assert_eq!(ruby(body(&app, 0)), "Depot.find_by(name: \"x\")");
+    assert_eq!(ruby(body(&app, 1)), "Shipment.find_by!(name: \"x\")");
+}
+
 /// An app with tables has none of this: `find_by` answers nil there, and a Symbol has no `gt`.
 #[test]
 fn an_activerecord_app_is_left_alone() {
