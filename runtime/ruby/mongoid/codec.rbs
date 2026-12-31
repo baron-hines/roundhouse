@@ -1,0 +1,17 @@
+# What a document's field holds for a stored value (codec.rb).
+module MongoidCodec
+  def self.string: (untyped value) -> String?
+  def self.integer: (untyped value) -> Integer?
+  def self.float: (untyped value) -> Float?
+  def self.decimal: (untyped value) -> BSON::Decimal128?
+  def self.decimal_from_text: (String text) -> BSON::Decimal128?
+  def self.boolean: (untyped value) -> bool?
+  def self.time: (untyped value) -> Time?
+  def self.date: (untyped value) -> Time?
+  def self.list: (untyped value, String field) -> Array[untyped]?
+  def self.document: (untyped value, String field) -> ActiveSupport::HashWithIndifferentAccess?
+  def self.plain: (untyped value) -> untyped
+  def self.kept: (untyped value) -> untyped
+  def self.sent: (untyped value) -> untyped
+  def self.plain_document: (Hash[String, untyped] value) -> ActiveSupport::HashWithIndifferentAccess
+end

@@ -1,0 +1,100 @@
+//! A document model's codec, on the ruby family: `__to_bson_document`, the
+//! document an insert sends, and `self.__from_bson_document(doc)`, the record
+//! a stored one is. Nothing else reads or writes a model's `BSON::Document`.
+//!
+//! The fields go out under their stored names in the order `@__written` has
+//! them (`document_accessors`), which leaves out those never assigned and
+//! has null for those assigned nil. The driver picks int32 or int64 by value
+//! and cuts a time to its millisecond, as the gem does for Mongoid.
+//!
+//! Coming in, each value goes to its field's ivar without the field's writer,
+//! as in Mongoid, then the fields the document lacks get their defaults.
+//! Two kinds of value no ivar can hold as stored: one under a name no field
+//! has, and one that is not of the class its field's ivar holds, which the
+//! field reads as Mongoid's reader does (`runtime/ruby/mongoid/codec.rb`). On
+//! CRuby that is every decimal in a `BigDecimal` field, since the gem reads a
+//! BigDecimal and the ivar holds a Decimal128. `@__kept` holds both kinds, and
+//! they are written as they came until the field is assigned.
+//!
+//! A record and a document share no Array or Hash, either way.
+
+use std::fmt::Write;
+
+use crate::dialect::{FieldType, MethodDef, Model};
+use crate::ident::{ClassId, Symbol};
+use crate::lower::document_accessors::{field_type, ivar, parse, APPLY_FIXED_DEFAULTS, APPLY_LATE_DEFAULTS, KEEP, STORED, WRITTEN};
+use crate::lower::model_to_library::fn_sig;
+use crate::lower::model_to_library::schema::model_declares_after_initialize;
+use crate::schema::{Column, Table};
+use crate::ty::Ty;
+
+const ENCODE: &str = "__to_bson_document";
+const DECODE: &str = "__from_bson_document";
+const LOAD: &str = "__load_bson_document";
+
+/// Whether a document has a generated method or instance variable of this name, which the app then can't give it.
+pub(crate) fn is_generated(name: &str) -> bool {
+    matches!(name, ENCODE | DECODE | LOAD | APPLY_FIXED_DEFAULTS | APPLY_LATE_DEFAULTS | STORED | WRITTEN | KEEP | "__kept")
+        || name.starts_with("__default_")
+        || name.starts_with("__given_")
+}
+
+/// The statements that put the stored `value` in the field `col`.
+fn load(model: &Model, col: &Column) -> String {
+    let (reader, own) = match field_type(model, col) {
+        FieldType::String => ("string", "value.is_a?(String)"),
+        FieldType::Integer => ("integer", "value.is_a?(Integer)"),
+        FieldType::Float => ("float", "value.is_a?(Float)"),
+        FieldType::BigDecimal => ("decimal", "value.is_a?(BSON::Decimal128)"),
+        FieldType::Boolean => ("boolean", "value == true || value == false"),
+        FieldType::Time | FieldType::DateTime => ("time", "value.is_a?(Time)"),
+        FieldType::Date => ("date", "value.is_a?(Time)"),
+        // An id's field holds whatever is there, and a list's or a document's nothing else.
+        FieldType::ObjectId => return format!("{} = MongoidCodec.plain(value)\n@__kept[name] = value if value.is_a?(BSON::Decimal128)\n", ivar(col)),
+        FieldType::Array => return format!("{} = MongoidCodec.list(value, \"{}#{}\")\n", ivar(col), model.name.0, col.name),
+        FieldType::Hash => return format!("{} = MongoidCodec.document(value, \"{}#{}\")\n", ivar(col), model.name.0, col.name),
+    };
+    format!("{} = MongoidCodec.{reader}(value)\n@__kept[name] = MongoidCodec.kept(value) unless value.nil? || {own}\n", ivar(col))
+}
+
+fn source(model: &Model, table: &Table) -> String {
+    let mut src = String::from("class Document\n");
+    macro_rules! line { ($($arg:tt)*) => { writeln!(src, $($arg)*).expect("write to a String") } }
+
+    line!("def {ENCODE}\ndoc = BSON::Document.new\n@__written.each {{ |name| doc[name] = MongoidCodec.sent({STORED}(name)) }}\ndoc\nend");
+    // `HYDRATE_ATTRS`, as a row's: `new` then leaves the fields, their defaults and `after_initialize` alone.
+    line!("def self.{DECODE}(doc)\nrecord = new(ActiveRecord::Base::HYDRATE_ATTRS)\nrecord.{LOAD}(doc)\nrecord\nend");
+
+    line!("def {LOAD}(doc)\ndoc.each do |name, value|\ncase name");
+    for col in &table.columns {
+        line!("when {:?}\n{}", col.name_in_database().as_str(), load(model, col));
+    }
+    line!("else @__kept[name] = MongoidCodec.kept(value)\nend\n@__written.push(name)\nend");
+    line!("{APPLY_FIXED_DEFAULTS}\n{APPLY_LATE_DEFAULTS}\nmark_persisted!");
+    if model_declares_after_initialize(model) {
+        line!("after_initialize");
+    }
+    line!("nil\nend\nend");
+    src
+}
+
+fn signature(model: &Model, name: &str) -> Ty {
+    let class = |id: ClassId| Ty::Class { id, args: vec![].into() };
+    let document = || class(ClassId(Symbol::from("BSON::Document")));
+    match name {
+        ENCODE => fn_sig(vec![], document()),
+        DECODE => fn_sig(vec![(Symbol::from("doc"), document())], class(model.name.clone())),
+        _ => fn_sig(vec![(Symbol::from("doc"), document())], Ty::Nil),
+    }
+}
+
+/// Add the codec's methods to those of a document model.
+pub(crate) fn push(methods: &mut Vec<MethodDef>, model: &Model, table: &Table) {
+    let mut written = parse(&source(model, table), "<mongoid_codec>", &format!("the codec of `{}`", model.name.0));
+    for method in &mut written {
+        method.signature = Some(signature(model, method.name.as_str()));
+        method.enclosing_class = Some(model.name.0.clone());
+        method.name_span = crate::span::Span::synthetic();
+    }
+    methods.extend(written);
+}

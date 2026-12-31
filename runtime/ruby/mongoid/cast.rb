@@ -85,7 +85,8 @@ module MongoidCast
     when String then numeric?(value) ? BSON::Decimal128.new(value) : nil
     when Integer, Float then BSON::Decimal128.new(value.to_s)
     when BigDecimal then BSON::Decimal128.new(decimal_text(value))
-    when Rational then BSON::Decimal128.new(decimal_text(value.to_d(32)))
+    # Mongoid holds a BigDecimal of this one, which the gem writes as 100.0.
+    when Rational then BSON::Decimal128.new(value.to_d(32).to_s("F"))
     else nil
     end
   end

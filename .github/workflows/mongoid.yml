@@ -23,6 +23,11 @@ jobs:
     if: github.repository != 'roundhouse-rb/roundhouse'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # The two that compile a whole app with Spinel take the longest, so each has a job. `rest` is every other test.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [casts, codec, rest]
     services:
       mongodb:
         image: mongo:8.0.34
@@ -74,13 +79,26 @@ jobs:
       - run: echo "$HOME/spinel/bin" >> "$GITHUB_PATH"
       - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@v2
-      - name: Mongoid and MongoDB tests
+        with:
+          key: ${{ matrix.part }}
+      - run: spinel --version
+      - name: Test the casts
+        if: matrix.part == 'casts'
+        run: cargo test --locked --test mongoid_cast_runtime
+      - name: Test the codec
+        if: matrix.part == 'codec'
+        run: cargo test --locked --test mongoid_codec_runtime
+      - name: Test the rest
+        if: matrix.part == 'rest'
         run: |
-          spinel --version
-          tests="--test mongoid_baseline --test mongoid_ingest --test mongoid_cast_runtime --test runtime_src_integration"
-          for file in tests/*_mongo_runtime.rs; do
-            tests="$tests --test $(basename "$file" .rs)"
+          tests="--test runtime_src_integration"
+          for file in tests/mongoid_*.rs tests/*_mongo_runtime.rs; do
+            name="$(basename "$file" .rs)"
+            case "$tests " in *" $name "*) continue ;; esac
+            case "$name" in mongoid_cast_runtime | mongoid_codec_runtime) continue ;; esac
+            tests="$tests --test $name"
           done
+          echo "$tests"
           # shellcheck disable=SC2086
           cargo test --locked --no-fail-fast $tests
           cargo test --locked --lib -- only_a_mongoid_app_ships_the_document_runtime

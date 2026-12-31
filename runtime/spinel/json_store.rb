@@ -103,15 +103,20 @@ module ActiveSupport
     end
 
     # Rails' filters and transforms: an indifferent Hash again, its keys written through `[]=`.
-    def select(*args, &block)
+    # Not `select!` on the copy, which Spinel looks for on a plain Hash, as it does `reject!`.
+    def select(&block)
       return to_enum(:select) unless block
-      dup.tap { |hash| hash.select!(*args, &block) }
+      kept = dup
+      each_pair { |key, value| kept.delete(key) unless block.call(key, value) }
+      kept
     end
     alias filter select
 
-    def reject(*args, &block)
+    def reject(&block)
       return to_enum(:reject) unless block
-      dup.tap { |hash| hash.reject!(*args, &block) }
+      kept = dup
+      each_pair { |key, value| kept.delete(key) if block.call(key, value) }
+      kept
     end
 
     def transform_values(&block)

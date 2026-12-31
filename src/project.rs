@@ -2556,17 +2556,17 @@ fn settle_clock_columns(files: &mut Vec<(String, String)>, app: &App) -> Result<
     Ok(())
 }
 
-/// `boot.rb` requires the casts a document's accessors call, only for an app with a Mongoid model. Both Spinel and
+/// `boot.rb` requires what a document's accessors and codec call, only for an app with a Mongoid model. Both Spinel and
 /// the ruby overlay call this, each for the `boot.rb` it wrote last.
-fn inject_mongoid_cast_require(files: &mut [(String, String)], app: &App) -> Result<(), String> {
+fn inject_mongoid_codec_require(files: &mut [(String, String)], app: &App) -> Result<(), String> {
     const ANCHOR: &str = "require_relative \"runtime/json_column\"\n";
-    const REQUIRE: &str = "require_relative \"runtime/mongoid/cast\"\n";
+    const REQUIRE: &str = "require_relative \"runtime/mongoid/codec\"\n";
     if app.models.iter().all(|m| m.storage.is_relational()) {
         return Ok(());
     }
-    let (_, boot) = files.iter_mut().rfind(|(path, _)| path == "boot.rb").ok_or("boot.rb missing for the mongoid/cast require")?;
+    let (_, boot) = files.iter_mut().rfind(|(path, _)| path == "boot.rb").ok_or("boot.rb missing for the mongoid/codec require")?;
     if !boot.contains(REQUIRE) {
-        let at = boot.find(ANCHOR).ok_or("boot.rb missing the json_column require (mongoid/cast anchor)")?;
+        let at = boot.find(ANCHOR).ok_or("boot.rb missing the json_column require (mongoid/codec anchor)")?;
         boot.insert_str(at + ANCHOR.len(), REQUIRE);
     }
     Ok(())
@@ -7793,7 +7793,7 @@ fn ruby_family_runtime_files(
     inject_array_column_require(&mut files, app)?;
     inject_hstore_column_require(&mut files)?;
     inject_active_record_encryption_require(&mut files, app)?;
-    inject_mongoid_cast_require(&mut files, app)?;
+    inject_mongoid_codec_require(&mut files, app)?;
     // The overlay's json_column carries the store codec over ActiveSupport's own indifferent Hash, and the serialize
     // coders over CRuby's Psych.
     files.retain(|(p, _)| p != "runtime/json_store.rb" && p != "runtime/serialize_coders.rb");
@@ -14848,6 +14848,8 @@ fn spinel_files(app: &App, fixture: &Path, param_binds: bool, cruby: bool) -> Re
             ("runtime/spinel/mongo_driver.rbs", "sig/runtime/mongo_driver.rbs"),
             ("runtime/ruby/mongoid/cast.rb", "runtime/mongoid/cast.rb"),
             ("runtime/ruby/mongoid/cast.rbs", "sig/runtime/mongoid/cast.rbs"),
+            ("runtime/ruby/mongoid/codec.rb", "runtime/mongoid/codec.rb"),
+            ("runtime/ruby/mongoid/codec.rbs", "sig/runtime/mongoid/codec.rbs"),
             ("runtime/ruby/mongoid/store.rb", "runtime/mongoid/store.rb"),
             ("runtime/ruby/mongoid/store.rbs", "sig/runtime/mongoid/store.rbs"),
         ] {
@@ -14856,7 +14858,7 @@ fn spinel_files(app: &App, fixture: &Path, param_binds: bool, cruby: bool) -> Re
     } else {
         files.retain(|(p, _)| p != "runtime/mongo_driver.rb");
     }
-    inject_mongoid_cast_require(&mut files, app)?;
+    inject_mongoid_codec_require(&mut files, app)?;
 
     // `store :col, coder: JSON`'s indifferent Hash and codec, only for an app that declares one, or whose documents hold one.
     if app.models.iter().any(|m| !m.storage.is_relational() || !crate::lower::serialize::json_store_columns(m).is_empty()) {
@@ -23955,12 +23957,14 @@ mod tests {
     /// The document runtime ships with a Mongoid model, and no other tree has any of it.
     #[test]
     fn only_a_mongoid_app_ships_the_document_runtime() {
-        const SHIPPED: [&str; 6] = [
+        const SHIPPED: [&str; 8] = [
             "runtime/mongo_driver.rb",
             "runtime/mongoid/cast.rb",
+            "runtime/mongoid/codec.rb",
             "runtime/mongoid/store.rb",
             "sig/runtime/mongo_driver.rbs",
             "sig/runtime/mongoid/cast.rbs",
+            "sig/runtime/mongoid/codec.rbs",
             "sig/runtime/mongoid/store.rbs",
         ];
         for (fixture, expected) in [("fixtures/tiny-mongoid", &SHIPPED[..]), ("fixtures/tiny-blog", &[])] {
