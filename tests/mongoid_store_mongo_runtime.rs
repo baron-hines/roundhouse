@@ -5,6 +5,7 @@
 //! the documents then held and, from the server's own log of them, the
 //! commands it sent. CRuby runs it with the `mongo` gem, and Spinel compiles
 //! it with spinel-mongo. Each must print exactly `EXPECTED`, so the two agree.
+//! `both_files_declare_the_same_driver` needs none of that.
 //!
 //!   SPINEL_MONGO_REPO=https://github.com/baron-hines/spinel-mongo SPINEL_MONGO_REF=v0.3.0 \
 //!   ROUNDHOUSE_MONGO_TEST_URL=mongodb://127.0.0.1:27017 \
@@ -42,7 +43,7 @@ fn the_store_on_cruby() {
     // The gem logs every command to stdout unless told otherwise.
     let script = "require 'mongo'; Mongo::Logger.logger.level = Logger::WARN; load ARGV.shift";
     let mut ruby = Command::new("ruby");
-    ruby.args(["-e", script, "contract.rb"]).env("MONGODB_URI", db.uri()).current_dir(&dir);
+    ruby.args(["-e", script, "contract.rb"]).envs(db.env()).current_dir(&dir);
     compare(&db_contract::run_bounded(&mut ruby, db_contract::LANE_DEADLINE, "ruby must be on PATH"));
 }
 
@@ -73,12 +74,25 @@ fn the_store_on_spinel() {
         String::from_utf8_lossy(&compiled.stderr)
     );
     let mut contract = Command::new(dir.join("contract"));
-    contract.env("MONGODB_URI", db.uri()).current_dir(&dir);
+    contract.envs(db.env()).current_dir(&dir);
     compare(&db_contract::run_bounded(&mut contract, db_contract::LANE_DEADLINE, "Spinel did not leave the program behind"));
 
     let ours = std::fs::read_to_string(root().join("runtime/spinel/mongo_driver.rbs")).expect("read mongo_driver.rbs");
     let theirs = std::fs::read_to_string(driver.join("sig/mongo.rbs")).expect("read spinel-mongo's sig/mongo.rbs");
     assert_eq!(declarations(&ours), declarations(&theirs), "mongo_driver.rbs isn't the driver's sig/mongo.rbs");
+}
+
+/// store.rbs repeats MongoDriver's signatures, and Spinel reads both files.
+#[test]
+fn both_files_declare_the_same_driver() {
+    let block = |file: &str| -> Vec<String> {
+        let rbs = std::fs::read_to_string(root().join(file)).unwrap_or_else(|e| panic!("read {file}: {e}"));
+        let lines = rbs.lines().skip_while(|line| *line != "module MongoDriver").take_while(|line| *line != "end");
+        lines.filter(|line| line.trim() != "%a{abstract}").map(str::to_string).collect()
+    };
+    let driver = block("runtime/spinel/mongo_driver.rbs");
+    assert!(driver.len() > 1, "mongo_driver.rbs declares MongoDriver");
+    assert_eq!(block("runtime/ruby/mongoid/store.rbs"), driver);
 }
 
 /// The part of an .rbs file that types the driver.
@@ -146,6 +160,10 @@ impl TestDb {
     fn uri(&self) -> String {
         format!("{}/{}", self.0.url, self.0.database)
     }
+
+    fn env(&self) -> [(&str, String); 2] {
+        [("MONGODB_URI", self.uri()), ("MONGODB_DATABASE", self.0.database.clone())]
+    }
 }
 
 impl Drop for TestDb {
@@ -208,6 +226,22 @@ class Server
     @client = client
   end
 
+  def database
+    @client.database.name
+  end
+
+  # Whether a connection opened under this appName is left. A closed one takes
+  # the server a moment to drop.
+  def connected?(app)
+    pipeline = [{ "$currentOp" => { "allUsers" => true, "idleConnections" => true } }, { "$match" => { "appName" => app } }]
+    50.times do
+      reply = @client.use("admin").database.command({ "aggregate" => 1, "cursor" => {}, "pipeline" => pipeline }).first
+      return false if reply["cursor"]["firstBatch"].empty?
+      sleep 0.1
+    end
+    true
+  end
+
   # The BSON type of each field, which tells int from long and null from missing.
   def types(id, fields)
     ask = BSON::Document.new
@@ -235,6 +269,7 @@ class Server
       next if command.key?("killCursors")
       parts = [entry["op"].to_s]
       SENT.each { |k| parts.push(k == "getMore" ? k : k + " " + shown(command[k])) if command.key?(k) }
+      parts.push("upsert") if command["upsert"] == true
       lines.push(parts.join(" "))
     end
     lines
@@ -257,8 +292,40 @@ def names(filter, sort, skip, limit)
   found.join(" ")
 end
 
-Mongoid::Store.configure(ENV.fetch("MONGODB_URI"))
-server = Server.new(MongoDriver.open(ENV.fetch("MONGODB_URI")))
+# The code of the server's error, which must reach the caller.
+def refused(step)
+  yield
+  puts step + " passed"
+rescue Mongo::Error::OperationFailure => e
+  puts step + ": " + e.code.to_s
+end
+
+# --- configure
+
+begin
+  Mongoid::Store.count(NAME, {})
+rescue => e
+  puts e.message
+end
+
+uri = ENV.fetch("MONGODB_URI")
+# Not through the store or its driver file, so a wrong database there shows.
+server = Server.new(Mongo::Client.new(uri))
+puts "the test's database: " + (server.database == ENV.fetch("MONGODB_DATABASE")).to_s
+
+first = "first " + server.database
+second = "second " + server.database
+Mongoid::Store.configure(uri + "?appName=" + first.sub(" ", "%20"))
+Mongoid::Store.count(NAME, {})
+begin
+  Mongoid::Store.configure("nonsense://127.0.0.1")
+  puts "a bad URI passed"
+rescue Mongo::Error::InvalidURI
+  puts "a bad URI is refused, and the store still counts " + Mongoid::Store.count(NAME, {}).to_s
+end
+Mongoid::Store.configure(uri + "?appName=" + second.sub(" ", "%20"))
+Mongoid::Store.count(NAME, {})
+puts "connected as the first: " + server.connected?(first).to_s + ", as the second: " + server.connected?(second).to_s
 
 # --- insert and find_one
 
@@ -291,12 +358,13 @@ steel["price"] = BigDecimal("-0.01")
 steel["departs_at"] = Time.utc(1969, 12, 31, 23, 59, 59, 999_000)
 Mongoid::Store.insert(NAME, steel)
 
-begin
-  Mongoid::Store.insert(NAME, steel)
-  puts "a second insert of an _id passed"
-rescue Mongo::Error::OperationFailure => e
-  puts "a second insert of an _id: " + e.code.to_s
-end
+refused("a second insert of an _id") { Mongoid::Store.insert(NAME, steel) }
+
+# Another collection.
+depot = BSON::Document.new
+depot["_id"] = id(9001)
+Mongoid::Store.insert("depots", depot)
+puts "depots: " + Mongoid::Store.count("depots", {}).to_s + ", shipments: " + Mongoid::Store.count(NAME, {}).to_s
 
 # --- nil and a missing field
 
@@ -320,6 +388,9 @@ before = document(1)
 say("update nothing", server.sent { Mongoid::Store.update(NAME, id(1), none, none) })
 puts "unchanged: " + (document(1) == before).to_s
 puts "steel: " + document(2)
+say("update unknown", server.sent { Mongoid::Store.update(NAME, id(404), { "tons" => 1 }, none) })
+puts "unknown: " + document(404)
+refused("an update of the _id") { Mongoid::Store.update(NAME, id(2), { "_id" => id(3) }, none) }
 
 # --- push
 
@@ -332,6 +403,8 @@ say("push several", server.sent { Mongoid::Store.push(NAME, id(1), "inspections"
 puts document(1)
 Mongoid::Store.push(NAME, id(2), "inspections", { "_id" => id(9105), "inspector" => "Ed" }, none)
 puts "a new list: " + document(2)
+say("push several and set", server.sent { Mongoid::Store.push(NAME, id(2), "inspections", { "$each" => [cy, di] }, touch) })
+refused("a push to a string") { Mongoid::Store.push(NAME, id(2), "name", cy, none) }
 
 # --- delete
 
@@ -372,9 +445,15 @@ puts none_asked
 page = ""
 say("each skip and limit", server.sent { page = walk({}, { "n" => -1 }, 20, 110) })
 puts page
+by_kind = ""
+say("each by two keys", server.sent { by_kind = walk({}, { "kind" => 1, "n" => -1 }, 0, 0) })
+puts by_kind
+puts "skip one: " + walk({}, { "n" => 1 }, 1, 0)
+puts "limit one: " + walk({}, { "n" => 1 }, 0, 1)
 puts "skip alone: " + walk({}, { "n" => 1 }, 240, 0)
 puts "limit alone: " + walk({}, { "n" => 1 }, 0, 5)
 puts "past the end: " + walk({}, { "n" => 1 }, 250, 0)
+refused("an unknown operator") { walk({ "n" => { "$nope" => 1 } }, none, 0, 0) }
 # A query for each document of another, whose cursor is still open.
 again = 0
 Mongoid::Store.each(NAME, {}, { "n" => 1 }, 0, 0) do |doc|
@@ -396,6 +475,10 @@ puts shown(Mongoid::Store.distinct(NAME, "n", { "kind" => "tank" }))
 "##;
 
 const EXPECTED: &str = r##"
+Mongoid::Store: not configured (call Mongoid::Store.configure first)
+the test's database: true
+a bad URI is refused, and the store still counts 0
+connected as the first: false, as the second: true
 insert:
   insert
 _id objectId, tons int, grams long, rate double, hazardous bool, price decimal, departs_at date, depot_id objectId, cargo null, tags array, manifest object, inspections array, nowhere missing
@@ -404,6 +487,7 @@ find_one:
   query filter {name: "Coal"}
 unknown: none
 a second insert of an _id: 11000
+depots: 1, shipments: 2
 steel has cargo: false
 coal has cargo: true
 cargo nil: Coal Steel
@@ -420,12 +504,19 @@ cargo missing
 update nothing: nothing
 unchanged: true
 steel: {_id: id 0002, name: "Steel", price: decimal -0.01, departs_at: time -1}
+update unknown:
+  update q {_id: id 0404} u {$set: {tons: 1}}
+unknown: none
+an update of the _id: 66
 push one:
   update q {_id: id 0001} u {$push: {inspections: {_id: id 9102, inspector: "Bo", passed: false}}, $set: {updated_at: time 1772323200000}}
 push several:
   update q {_id: id 0001} u {$push: {inspections: {$each: [{_id: id 9103, inspector: "Cy"}, {_id: id 9104, inspector: "Di"}]}}}
 {_id: id 0001, name: "Coal", tons: 130, grams: 2147483648, rate: null, hazardous: true, price: decimal 1234.5, departs_at: time 1770091506789, tags: ["bulk", 7, null], manifest: {wagons: 12, crew: {lead: "Ada"}}, inspections: [{_id: id 9101, inspector: "Ann", fee: decimal 0.1}, {_id: id 9102, inspector: "Bo", passed: false}, {_id: id 9103, inspector: "Cy"}, {_id: id 9104, inspector: "Di"}], updated_at: time 1772323200000}
 a new list: {_id: id 0002, name: "Steel", price: decimal -0.01, departs_at: time -1, inspections: [{_id: id 9105, inspector: "Ed"}]}
+push several and set:
+  update q {_id: id 0002} u {$push: {inspections: {$each: [{_id: id 9103, inspector: "Cy"}, {_id: id 9104, inspector: "Di"}]}}, $set: {updated_at: time 1772323200000}}
+a push to a string: 2
 delete:
   remove q {_id: id 0001} limit 1
 left: Steel
@@ -440,9 +531,16 @@ each skip and limit:
   query filter {} sort {n: -1} skip 20 limit 110
   getmore getMore
 110 from 230 to 121, sum 19305
+each by two keys:
+  query filter {} sort {kind: 1, n: -1}
+  getmore getMore
+250 from 250 to 3, sum 31375
+skip one: 249 from 2 to 250, sum 31374
+limit one: 1 from 1 to 1, sum 1
 skip alone: 10 from 241 to 250, sum 2455
 limit alone: 5 from 1 to 5, sum 15
 past the end: none
+an unknown operator: 2
 found again: 250
 count:
   command pipeline [{$match: {kind: "flat"}}, {$group: {_id: 1, n: {$sum: 1}}}]

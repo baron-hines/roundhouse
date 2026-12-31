@@ -45,6 +45,8 @@ jobs:
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '4.0.9'
+      # bson first: mongo takes any 5.x, and would pick the newest.
+      - run: gem install --no-document bson -v 5.2.1
       - run: gem install --no-document mongo -v 2.26.0
       - name: Read the pinned Spinel revision
         id: spinel
@@ -70,12 +72,13 @@ jobs:
       - run: echo "$HOME/spinel/bin" >> "$GITHUB_PATH"
       - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@v2
-      - name: Baseline, ingest and MongoDB tests
+      - name: Mongoid and MongoDB tests
         run: |
           spinel --version
-          tests="--test mongoid_baseline --test mongoid_ingest --test mongoid_cast_runtime"
+          tests="--test mongoid_baseline --test mongoid_ingest --test mongoid_cast_runtime --test runtime_src_integration"
           for file in tests/*_mongo_runtime.rs; do
             tests="$tests --test $(basename "$file" .rs)"
           done
           # shellcheck disable=SC2086
           cargo test --locked --no-fail-fast $tests
+          cargo test --locked --lib -- only_a_mongoid_app_ships_the_document_runtime

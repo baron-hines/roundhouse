@@ -33,16 +33,8 @@ module MongoidCast
   def self.parts_time: (Array[untyped] parts) -> Time?
 end
 
-# What cast.rb's bodies call that runtime/ruby has no .rb for, repeated here
-# from its own .rbs as store.rbs does: the bodies are typed from the
-# signatures under runtime/ruby.
-module MongoDriver
-  %a{abstract}
-  def self.id?: (String text) -> bool
-  %a{abstract}
-  def self.id: (String text) -> BSON::ObjectId
-end
-
+# As runtime/spinel/active_support_time_parsing.rbs types it, repeated because
+# cast.rb's bodies are typed from the signatures under runtime/ruby.
 module ActiveSupport
   %a{abstract}
   def self.parse_time: (String str) -> Time

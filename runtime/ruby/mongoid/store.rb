@@ -7,13 +7,20 @@ require_relative "../mongo_driver"
 
 module Mongoid
   module Store
+    # Called again, it replaces the client it had. A URI the driver refuses
+    # raises before that.
     def self.configure(uri)
-      @client = MongoDriver.open(uri)
+      opened = MongoDriver.open(uri)
+      replaced = @client
+      @client = opened
+      MongoDriver.close(replaced) unless replaced.nil?
       nil
     end
 
     def self.collection(name)
-      MongoDriver.collection(@client, name)
+      client = @client
+      raise "Mongoid::Store: not configured (call Mongoid::Store.configure first)" if client.nil?
+      MongoDriver.collection(client, name)
     end
 
     # `doc` has its _id already.
