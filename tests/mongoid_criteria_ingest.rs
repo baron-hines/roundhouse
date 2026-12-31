@@ -450,7 +450,7 @@ fn no_query_is_emitted_as_sql() {
             .output()
             .expect("run roundhouse");
         assert!(run.status.success(), "{target}: {}", String::from_utf8_lossy(&run.stderr));
-        for path in ["app/models/shipment.rb", "app/services/queries.rb", "app/controllers/shipments_controller.rb"] {
+        for path in ["app/models/shipment.rb", "app/models/queries.rb", "app/controllers/shipments_controller.rb"] {
             let text = std::fs::read_to_string(out.join(path)).unwrap_or_else(|e| panic!("{target} {path}: {e}"));
             assert!(!text.contains("SELECT") && !text.contains("Db."), "{target} {path}:\n{text}");
         }
