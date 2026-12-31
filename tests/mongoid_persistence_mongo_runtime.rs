@@ -144,8 +144,10 @@ macro_rules! constructs {
 constructs! {
     update: "update",
     update_bang: "update!",
+    update_attribute: "update_attribute",
     save_on_a_stored_document: "save on a stored document",
     the_document_just_created: "the document just created",
+    what_the_last_save_changed: "what the last save changed",
     lists_and_hashes_changed_in_place: "lists and hashes",
     values_of_other_types: "other types",
     remove_attribute: "remove_attribute",

@@ -199,7 +199,7 @@ def held(name)
 end
 
 def state(document)
-  puts "  new_record? " + document.new_record?.to_s + ", persisted? " + document.persisted?.to_s + ", destroyed? " + document.destroyed?.to_s + ", changed? " + document.changed?.to_s + ", errors " + document.errors.full_messages.inspect
+  puts "  new_record? " + document.new_record?.to_s + ", persisted? " + document.persisted?.to_s + ", destroyed? " + document.destroyed?.to_s + ", changed? " + document.changed?.to_s + ", errors " + document.errors.to_a.inspect
 end
 
 def raised
@@ -255,6 +255,16 @@ raised { b.update!(name: nil) }
 state(b)
 step("made valid") { b.update!(name: "c") }
 
+puts "", "== update_attribute"
+n = crate
+puts "  " + n.update(name: "").to_s
+state(n)
+step("without validating") { n.update_attribute(:name, "") }
+state(n)
+step("the same value") { n.update_attribute("name", "") }
+step("a save that validates") { n.save }
+state(n)
+
 puts "", "== save on a stored document"
 c = crate
 step("nothing changed") { c.save }
@@ -300,6 +310,27 @@ step("one field") { made.update(name: "b") }
 step("its own time") { made.update(due: Time.at(1767322800, 123456, :usec)) }
 made.tags << 2
 step("its list") { made.save }
+
+puts "", "== what the last save changed"
+last = crate
+last.update(name: "b", wt: 2)
+def saved(document)
+  puts "  previous_changes of " + document.previous_changes.keys.inspect + ", changed " + document.changed.inspect
+end
+saved(last)
+puts "  " + last.previous_changes["name"].inspect
+last.name = "c"
+saved(last)
+last.name = "b"
+puts "  " + last.save.to_s
+saved(last)
+last.update(name: "d")
+saved(last)
+last.reload
+saved(last)
+last.update(name: "e")
+last.destroy
+saved(last)
 
 puts "", "== lists and hashes"
 d = crate

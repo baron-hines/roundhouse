@@ -339,7 +339,7 @@ module ActiveRecord
       nil
     end
 
-    # Each document has its own (src/lower/mongoid_codec.rs).
+    # Each document has its own of these four (src/lower/mongoid_codec.rs).
     def __to_bson_document
       raise NotImplementedError, "__to_bson_document: subclasses must override"
     end
@@ -369,6 +369,18 @@ module ActiveRecord
 
     def __settle
       nil
+    end
+
+    def self._adapter_find_by_id(id)
+      raise NotImplementedError, "_adapter_find_by_id: subclasses must override"
+    end
+
+    def self._adapter_all
+      raise NotImplementedError, "_adapter_all: subclasses must override"
+    end
+
+    def self._adapter_count
+      raise NotImplementedError, "_adapter_count: subclasses must override"
     end
 
     # Mongoid's is the one with the greatest id, and the last of `_adapter_all` need not be.
