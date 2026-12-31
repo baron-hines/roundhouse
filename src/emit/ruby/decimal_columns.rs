@@ -14,7 +14,7 @@ type Scales = HashMap<Symbol, Option<i64>>;
 
 // Not in the shared lowering: the strict targets still read a decimal column as a Float.
 pub(super) fn apply(lcs: &mut [LibraryClass], app: &App) {
-    for model in &app.models {
+    for model in app.models.iter().filter(|m| m.storage.is_relational()) {
         let Some(table) = app.schema.tables.get(&model.table.0) else { continue };
         let declared = crate::lower::model_to_library::markers::attribute_api_decls(&model.body);
         let mut scales: Scales = table

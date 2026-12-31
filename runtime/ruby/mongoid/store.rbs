@@ -14,11 +14,15 @@ module Mongoid
   end
 end
 
-# The driver as mongo_driver.rbs types it, repeated because store.rb's bodies
-# are typed from the signatures under runtime/ruby. No class of the driver is
-# declared here: an instance method in one would count among those every app's
-# runtime answers.
+# The driver as mongo_driver.rbs types it, repeated because store.rb's and
+# cast.rb's bodies are typed from the signatures under runtime/ruby. No class
+# of the driver is declared here: an instance method in one would count among
+# those every app's runtime answers.
 module MongoDriver
+  %a{abstract}
+  def self.id?: (String text) -> bool
+  %a{abstract}
+  def self.id: (String text) -> BSON::ObjectId
   %a{abstract}
   def self.open: (String uri) -> Mongo::Client
   %a{abstract}

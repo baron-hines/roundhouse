@@ -7,7 +7,7 @@ use std::path::Path;
 
 use roundhouse::analyze::{diagnose, Analyzer};
 use roundhouse::diagnostic::{Diagnostic, DiagnosticKind, Severity};
-use roundhouse::dialect::Storage;
+use roundhouse::dialect::{FieldType, Storage};
 use roundhouse::emit::shared::schema_sql::Dialect;
 use roundhouse::ingest::{ingest_app, ingest_app_from_tree};
 use roundhouse::{App, Column, ColumnType, Symbol, Ty};
@@ -93,7 +93,14 @@ fn fixture() -> App {
 fn shipments_fields_are_its_schema_in_the_order_it_declares_them() {
     let app = fixture();
     let model = app.models.iter().find(|m| m.name.0.as_str() == "Shipment").expect("Shipment is a model");
-    assert_eq!(model.storage, Storage::Document);
+    let types = [
+        ("name", FieldType::String),
+        ("cargo", FieldType::String),
+        ("weight_tons", FieldType::Integer),
+        ("hazardous", FieldType::Boolean),
+        ("rate", FieldType::Float),
+    ];
+    assert_eq!(model.storage, Storage::Document { types: types.map(|(name, ty)| (Symbol::from(name), ty)).into_iter().collect() });
     assert_eq!(model.table.0.as_str(), "shipments");
     assert_eq!(model.validations().count(), 2);
 
@@ -138,7 +145,7 @@ fn a_document_model_gets_its_accessors_and_no_sql() {
 #[test]
 fn storage_and_stored_names_are_serialized_only_where_they_say_something() {
     let documents = serde_json::to_string(&fixture()).expect("serialize");
-    assert!(documents.contains("\"storage\":\"Document\"") && documents.contains("\"stored_name\":\"_id\""));
+    assert!(documents.contains("\"storage\":{\"Document\":{\"types\":{\"name\":\"String\"") && documents.contains("\"stored_name\":\"_id\""));
     let rows = ingest_app(&Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/tiny-blog")).expect("ingest fixtures/tiny-blog");
     let rows = serde_json::to_string(&rows).expect("serialize");
     assert!(!rows.contains("\"storage\"") && !rows.contains("\"stored_name\""));
@@ -160,7 +167,7 @@ fn a_document_is_read_as_one_only_in_a_document_app() {
 #[test]
 fn every_document_model_is_refused_until_a_runtime_keeps_documents() {
     let found: Vec<String> = errors(document_app(&[("app/models/shipment.rb", SHIPMENT)])).into_iter().map(|d| d.message).collect();
-    assert_eq!(found, ["Mongoid model not supported (all targets): no document runtime yet for Shipment"]);
+    assert_eq!(found, ["Mongoid model not supported (all targets): Shipment is not saved or loaded yet"]);
 }
 
 #[test]
@@ -284,7 +291,7 @@ fn two_documents_in_one_collection_are_refused() {
     assert_eq!(
         found,
         [
-            "Mongoid model not supported (all targets): no document runtime yet for Parcel",
+            "Mongoid model not supported (all targets): Parcel is not saved or loaded yet",
             "Mongoid collection not supported (all targets): Shipment and Parcel are both kept in `shipments`: one collection has one model",
         ]
     );
@@ -321,7 +328,7 @@ fn a_missing_mixin_is_named_without_mongoids() {
 #[test]
 fn a_document_is_read_wherever_the_app_keeps_it() {
     let app = document_app(&[("app/services/shipment.rb", SHIPMENT)]);
-    assert_eq!(app.models[0].storage, Storage::Document);
+    assert!(matches!(app.models[0].storage, Storage::Document { .. }));
     assert!(app.schema.tables.contains_key(&Symbol::from("shipments")));
 }
 
@@ -424,7 +431,7 @@ fn mongoids_own_source_is_never_compiled() {
                   def missing\n    head :not_found\n  end\nend\n";
     let configure = "Mongoid.configure do |config|\n  config.raise_not_found_error = false\nend\n";
     let service = "class Setup\n  def run\n    Mongoid.configure { |config| config.raise_not_found_error = false }\n  end\nend\n";
-    let no_runtime = "no document runtime yet for Shipment";
+    let no_runtime = "Shipment is not saved or loaded yet";
     for (name, files, says) in [
         ("rescue", vec![("app/controllers/application_controller.rb", rescue)], "`Mongoid::Errors::DocumentNotFound` belongs to the mongoid gem"),
         ("initializer", vec![PLAIN_CONTROLLER, ("config/initializers/mongoid.rb", configure)], no_runtime),

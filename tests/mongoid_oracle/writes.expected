@@ -1,0 +1,100 @@
+Recorded by script/mongoid-oracle. Don't edit.
+
+== order of an insert's fields
+declared: _id, created_at, updated_at, name, tons, state, axles, rt, sealed, due
+new with nothing:
+  insert {_id: objectId <id>, state: string "empty", axles: int32 4, updated_at: date <now>, created_at: date <now>}
+new, in the declared order:
+  insert {_id: objectId <id>, state: string "full", name: string "a", tons: int32 1, axles: int32 6, rt: double 1.5, sealed: bool true, updated_at: date <now>, created_at: date <now>}
+new, in another order:
+  insert {_id: objectId <id>, state: string "empty", rt: double 1.5, tons: int32 1, name: string "a", axles: int32 4, updated_at: date <now>, created_at: date <now>}
+assigned after new:
+  insert {_id: objectId <id>, state: string "empty", tons: int32 1, axles: int32 4, name: string "a", updated_at: date <now>, created_at: date <now>}
+a default assigned in new:
+  insert {_id: objectId <id>, state: string "empty", axles: int32 6, name: string "a", updated_at: date <now>, created_at: date <now>}
+a default assigned after new:
+  insert {_id: objectId <id>, state: string "full", name: string "a", axles: int32 4, tons: int32 1, updated_at: date <now>, created_at: date <now>}
+assigned twice:
+  insert {_id: objectId <id>, state: string "empty", name: string "b", tons: int32 1, axles: int32 4, updated_at: date <now>, created_at: date <now>}
+attributes= after new:
+  insert {_id: objectId <id>, state: string "empty", name: string "a", axles: int32 4, sealed: bool false, tons: int32 1, updated_at: date <now>, created_at: date <now>}
+by the stored name:
+  insert {_id: objectId <id>, state: string "empty", rt: double 1.5, name: string "a", axles: int32 4, updated_at: date <now>, created_at: date <now>}
+string keys:
+  insert {_id: objectId <id>, state: string "empty", tons: int32 1, name: string "a", axles: int32 4, updated_at: date <now>, created_at: date <now>}
+nil in new:
+  insert {_id: objectId <id>, state: null, name: null, tons: int32 1, axles: int32 4, updated_at: date <now>, created_at: date <now>}
+nil after new:
+  insert {_id: objectId <id>, state: string "empty", tons: int32 1, axles: int32 4, name: null, updated_at: date <now>, created_at: date <now>}
+a blank that casts to nil:
+  insert {_id: objectId <id>, state: string "empty", name: string "", tons: null, rt: null, sealed: null, due: null, axles: int32 4, updated_at: date <now>, created_at: date <now>}
+a timestamp given:
+  insert {_id: objectId <id>, state: string "empty", created_at: date 2026-01-02T00:00:00.000000Z, name: string "a", axles: int32 4, updated_at: date <now>}
+_id given last:
+  insert {_id: objectId 64b7f0c2a1d3e4f5a6b7c8d9, state: string "empty", name: string "a", axles: int32 4, updated_at: date <now>, created_at: date <now>}
+a block:
+  insert {_id: objectId <id>, state: string "empty", tons: int32 1, name: string "a", axles: int32 4, updated_at: date <now>, created_at: date <now>}
+an unknown field: raises Mongoid::Errors::UnknownAttribute
+
+== what an update sends
+one field:
+  update {$set: {tons: int32 2, updated_at: date <now>}}
+two fields, not in the declared order:
+  update {$set: {tons: int32 2, name: string "b", updated_at: date <now>}}
+the same value:
+  (nothing sent)
+the same value as text:
+  (nothing sent)
+a String to nil:
+  update {$set: {name: null, updated_at: date <now>}}
+a String to blank:
+  update {$set: {name: string "", updated_at: date <now>}}
+an Integer to nil:
+  update {$set: {tons: null, updated_at: date <now>}}
+an Integer to blank:
+  update {$set: {tons: null, updated_at: date <now>}}
+a Float to nil:
+  update {$set: {rt: null, updated_at: date <now>}}
+a Float to blank:
+  update {$set: {rt: null, updated_at: date <now>}}
+a Boolean to nil:
+  update {$set: {sealed: null, updated_at: date <now>}}
+a Boolean to blank:
+  update {$set: {sealed: null, updated_at: date <now>}}
+a Time to nil:
+  update {$set: {due: null, updated_at: date <now>}}
+a Time to blank:
+  update {$set: {due: null, updated_at: date <now>}}
+a defaulted field to nil:
+  update {$set: {state: null, updated_at: date <now>}}
+blank and set together:
+  update {$set: {rt: null, tons: int32 2, updated_at: date <now>}}
+changed and changed back:
+  (nothing sent)
+a field that was absent:
+  update {$set: {tons: int32 2, updated_at: date <now>}}
+an absent field to nil:
+  (nothing sent)
+remove_attribute:
+  update {$unset: {rt: bool true}, $set: {updated_at: date <now>}}
+unset:
+  update {$unset: {rt: bool true}}
+set:
+  update {$set: {tons: int32 2}}
+inc:
+  update {$inc: {tons: int32 2}}
+touch:
+  update {$set: {updated_at: date <now>}}
+save with no change:
+  (nothing sent)
+
+== int32 and int64
+2147483647: int32 2147483647
+2147483648: int64 2147483648
+-2147483648: int32 -2147483648
+-2147483649: int64 -2147483649
+9223372036854775807: int64 9223372036854775807
+-9223372036854775808: int64 -9223372036854775808
+9223372036854775808: raises RangeError
+1 updated to 2147483648: int64 2147483648
+and back to 1: int32 1

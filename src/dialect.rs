@@ -54,13 +54,31 @@ pub struct SelectAlias {
 }
 
 /// Where a model's records are kept, which decides the persistence methods lowering writes for it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Storage {
     /// Rows of a SQL table.
     #[default]
     Relational,
     /// Documents of a MongoDB collection (`ingest::mongoid_model`): no SQL is written for one.
-    Document,
+    /// Each field's declared type is kept, by column: `Time` and `DateTime` have one `ColumnType`, as
+    /// `Array` and `Hash` do, but not one cast.
+    Document { types: IndexMap<Symbol, FieldType> },
+}
+
+/// A Mongoid field's `type:`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FieldType {
+    String,
+    Integer,
+    Float,
+    BigDecimal,
+    Boolean,
+    Date,
+    Time,
+    DateTime,
+    ObjectId,
+    Array,
+    Hash,
 }
 
 impl Storage {

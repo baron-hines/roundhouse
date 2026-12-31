@@ -1,14 +1,15 @@
 //! What a document model (`Storage::Document`, `ingest::mongoid_model`)
 //! asks for that no target has yet.
 //!
-//! The analyzer types a document model's calls as ActiveRecord's, so
-//! nothing else would say that no runtime answers them. One error per
-//! model does, until there is one; the rest name what stays unsupported
-//! after it.
+//! A document can be made and its fields read and written, on the ruby
+//! family (`lower::document_accessors`), but nothing saves or loads one.
+//! The analyzer types those calls as ActiveRecord's, so nothing else would
+//! say so. One error per model does, until there is a runtime for them;
+//! the rest name what stays unsupported after it.
 
 use crate::app::App;
 use crate::diagnostic::{Diagnostic, DiagnosticKind};
-use crate::dialect::{MethodReceiver, Model, ModelBodyItem};
+use crate::dialect::{MethodReceiver, Model, ModelBodyItem, ValidationRule};
 use crate::expr::{Expr, ExprNode, Literal};
 use crate::ident::{ClassId, Symbol};
 use crate::span::Span;
@@ -43,7 +44,7 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
                 let detail = format!("{name} and {} are both kept in `{}`: one collection has one model", first.name.0, model.table.0);
                 Diagnostic::unsupported(model.span, None, "Mongoid collection", detail)
             }
-            None => Diagnostic::unsupported(model.span, None, "Mongoid model", format!("no document runtime yet for {name}")),
+            None => Diagnostic::unsupported(model.span, None, "Mongoid model", format!("{name} is not saved or loaded yet")),
         });
         // What `ingest::mongoid_model` could not read of the class body, which says why on the statement it kept.
         for item in &model.body {
@@ -52,6 +53,18 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
                 && construct.as_str().starts_with("Mongoid ")
             {
                 out.push(Diagnostic::unsupported(expr.span, target.clone(), construct.clone(), detail.clone()));
+            }
+        }
+        for (span, validation) in model.spanned_validations() {
+            let attr = &validation.attribute;
+            for rule in &validation.rules {
+                let why = match rule {
+                    ValidationRule::Uniqueness { .. } => "`uniqueness:` asks the database",
+                    // Mongoid looks among the fields only, and finds no number there.
+                    ValidationRule::Numericality { .. } if !has_field(app, model, attr) => "`numericality:` of what is no field",
+                    _ => continue,
+                };
+                out.push(Diagnostic::unsupported(span, None, "Mongoid validation", format!("`{attr}` of {name}: {why}")));
             }
         }
         for (span, assoc) in model.spanned_associations() {
@@ -81,7 +94,7 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
 /// (`emit::futamura::routes`): the one at the model's class is on no route's path.
 pub(crate) fn report_no_runtime(app: &App, target: &str) {
     if app.models.iter().any(|m| !m.storage.is_relational()) {
-        crate::emit::diagnostics::report_unsupported(Span::synthetic(), target, "Mongoid", "no document runtime yet");
+        crate::emit::diagnostics::report_unsupported(Span::synthetic(), target, "Mongoid", "documents are not saved or loaded yet");
     }
 }
 
@@ -108,17 +121,22 @@ fn is_record(app: &App, model: &Model) -> bool {
 type On<'a> = (&'a Model, Option<MethodReceiver>);
 
 fn uncovered(app: &App, expr: &Expr, own: Option<On<'_>>, documents: &[&Model], out: &mut Vec<Diagnostic>) {
-    if let ExprNode::Send { recv, method, args, .. } = &*expr.node {
+    if let ExprNode::Send { recv, method, args, block, .. } = &*expr.node {
         let on = match recv {
             Some(recv) if matches!(&*recv.node, ExprNode::SelfRef) => own,
             Some(recv) => document_named(recv, documents),
             None => own,
         };
         if let Some(on) = on
-            && let Some(construct) = construct(method.as_str(), args)
             && !declares(app, on, method)
         {
-            out.push(Diagnostic::unsupported(expr.span, None, construct, format!("`{method}` of a Mongoid document")));
+            if let Some(construct) = construct(method.as_str(), args) {
+                out.push(Diagnostic::unsupported(expr.span, None, construct, format!("`{method}` of a Mongoid document")));
+            }
+            // Mongoid runs it before the lambda defaults, and `lower::create_block` after `new`.
+            if method.as_str() == "new" && block.is_some() && on.1 != Some(MethodReceiver::Instance) {
+                out.push(Diagnostic::unsupported(expr.span, None, "Mongoid", "a block given to `new` of a document"));
+            }
         }
     }
     expr.node.for_each_child(&mut |child| uncovered(app, child, own, documents, out));
@@ -132,8 +150,12 @@ fn declares(app: &App, (model, side): On<'_>, name: &Symbol) -> bool {
     if side != Some(MethodReceiver::Instance) && model.scopes().any(|s| &s.name == name) {
         return true;
     }
-    let field = || app.schema.tables.get(&model.table.0).is_some_and(|t| t.columns.iter().any(|c| &c.name == name));
-    side != Some(MethodReceiver::Class) && (field() || super::model_to_library::validations::own_ivar_accessor(model, name))
+    side != Some(MethodReceiver::Class) && (has_field(app, model, name) || super::model_to_library::validations::own_ivar_accessor(model, name))
+}
+
+/// By its own name or the one it is stored under.
+fn has_field(app: &App, model: &Model, name: &Symbol) -> bool {
+    app.schema.tables.get(&model.table.0).is_some_and(|t| t.columns.iter().any(|c| &c.name == name || c.name_in_database() == name))
 }
 
 fn construct(method: &str, args: &[Expr]) -> Option<&'static str> {

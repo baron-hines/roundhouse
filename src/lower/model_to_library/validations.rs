@@ -37,6 +37,7 @@ pub(super) fn push_validate_method(
     // added beside `validate`, which calls them.
     let mut probes: Vec<MethodDef> = Vec::new();
     let mut uniqueness_cond_idx: usize = 0;
+    let document = !model.storage.is_relational() && runtime_relation == super::RuntimeRelation::Present;
     let imported = model.imported_by_gem && runtime_relation == super::RuntimeRelation::Present;
     let store_attrs: crate::det::HashSet<Symbol> = crate::lower::typed_store::typed_store_decls(&model.body)
         .into_iter()
@@ -123,7 +124,9 @@ pub(super) fn push_validate_method(
                     || encrypted_attrs.contains(&v.attribute)
                     || decoded_serialized
                     || virtual_attr
-                    || own_reader;
+                    || own_reader
+                    // Its ivar holds what the document stores.
+                    || document;
                 for rule in &v.rules {
                     // The enum's own `validate: true` check lists the stored values, which is what the slot holds. A reader the
                     // model writes answers the label, as Rails' enum reader does, and Rails validates through it.
@@ -309,15 +312,20 @@ pub(super) fn push_validate_method(
                     } else {
                         let rule_attr_ty = if decoded_serialized && matches!(rule, ValidationRule::Confirmation { .. }) {
                             None
+                        } else if document {
+                            document_attr_ty(attr_ty, rule)
                         } else {
                             attr_ty
                         };
                         validation_rule_to_calls(msgs, &v.attribute, rule, rule_attr_ty, runtime_relation)
                     };
+                    if document {
+                        produced.iter_mut().for_each(|check| check_as_mongoid(check, &v.attribute, rule));
+                    }
                     // A set read when the rule runs names an enum's labels, which only the reader answers: the slot holds what they store.
                     let asks_labels = matches!(rule, ValidationRule::InclusionCall { .. } | ValidationRule::ExclusionCall { .. })
                         && model.enums.contains_key(&v.attribute);
-                    if virtual_attr && runtime_relation == super::RuntimeRelation::Present && matches!(rule, ValidationRule::Numericality { .. }) {
+                    if virtual_attr && !document && runtime_relation == super::RuntimeRelation::Present && matches!(rule, ValidationRule::Numericality { .. }) {
                         produced.iter_mut().for_each(|check| read_parsed_number(check, &v.attribute));
                     }
                     if through_reader || asks_labels {
@@ -2437,16 +2445,70 @@ fn read_through_reader(expr: &mut Expr, attr: &Symbol) {
 /// `numericality:` check, not of the `allow_nil:` / `allow_blank:` skip around it: an attribute no column holds (an
 /// hstore's accessor) answers a String.
 fn read_parsed_number(expr: &mut Expr, attr: &Symbol) {
+    let support = class_const(&ClassId(Symbol::from("ActiveSupport")));
+    parse_number(expr, attr, &send(support, "numericality_number", vec![nil(), ivar(attr)]));
+}
+
+fn parse_number(expr: &mut Expr, attr: &Symbol, number: &Expr) {
     if let ExprNode::If { then_branch, else_branch, .. } = &mut *expr.node
         && matches!(&*then_branch.node, ExprNode::Lit { value: Literal::Nil })
     {
-        return read_parsed_number(else_branch, attr);
+        return parse_number(else_branch, attr, number);
     }
     whole_bound(expr, attr);
-    expr.node.for_each_child_mut(&mut |c| read_parsed_number(c, attr));
+    expr.node.for_each_child_mut(&mut |c| parse_number(c, attr, number));
     if matches!(&*expr.node, ExprNode::Ivar { name } if name == attr) {
-        let support = class_const(&ClassId(Symbol::from("ActiveSupport")));
-        *expr = send(support, "numericality_number", vec![nil(), ivar(attr)]);
+        *expr = number.clone();
+    }
+}
+
+/// The type a check of a document's field may count on. Not the column's for the rest: `Hash`, `DateTime` and `BigDecimal`
+/// have another one there, and `numericality:` checks what the field was given.
+fn document_attr_ty<'a>(attr_ty: Option<&'a Ty>, rule: &ValidationRule) -> Option<&'a Ty> {
+    attr_ty.filter(|ty| {
+        !matches!(rule, ValidationRule::Numericality { .. }) && matches!(peel_nilable(Some(ty)).0, Some(Ty::Str | Ty::Array { .. }))
+    })
+}
+
+/// Where Mongoid's own validators differ from Rails': `false` is present, and a number is checked as it was given
+/// (`<attr>_before_type_cast`, which `lower::document_accessors` writes).
+fn check_as_mongoid(check: &mut Expr, attr: &Symbol, rule: &ValidationRule) {
+    match rule {
+        ValidationRule::Presence => {
+            if let ExprNode::If { cond, .. } = &mut *check.node {
+                let is_false = send(ivar(attr), "==", vec![Expr::new(Span::synthetic(), ExprNode::Lit { value: Literal::Bool { value: false } })]);
+                *cond = bool_op(BoolOpKind::And, cond.clone(), send(is_false, "!", vec![]));
+            }
+        }
+        ValidationRule::Numericality { .. } => {
+            let casts = class_const(&ClassId(Symbol::from("MongoidCast")));
+            parse_number(check, attr, &send(casts, "number", vec![ivar(attr)]));
+            read_through_reader(check, attr);
+            rename_call(check, attr, &Symbol::from(format!("{}_before_type_cast", attr.as_str())));
+            always_numeric(check);
+        }
+        _ => {}
+    }
+}
+
+/// `MongoidCast.number` answers a number or nil, and Spinel before d51d9c8 says no to `is_a?(Numeric)` of a BigDecimal in it.
+fn always_numeric(expr: &mut Expr) {
+    expr.node.for_each_child_mut(&mut always_numeric);
+    if let ExprNode::Send { method, args, .. } = &*expr.node
+        && method.as_str() == "is_a?"
+        && matches!(args.as_slice(), [class] if matches!(&*class.node, ExprNode::Const { path } if path.last().is_some_and(|c| c.as_str() == "Numeric")))
+    {
+        *expr = Expr::new(Span::synthetic(), ExprNode::Lit { value: Literal::Bool { value: true } });
+    }
+}
+
+fn rename_call(expr: &mut Expr, from: &Symbol, to: &Symbol) {
+    expr.node.for_each_child_mut(&mut |c| rename_call(c, from, to));
+    if let ExprNode::Send { recv: None, method, args, .. } = &mut *expr.node
+        && method == from
+        && args.is_empty()
+    {
+        *method = to.clone();
     }
 }
 

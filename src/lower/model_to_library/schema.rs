@@ -1900,6 +1900,10 @@ fn params_field_assign(
             ExprNode::Send { recv: Some(recv.clone()), method, args: vec![value], block: None, parenthesized: false },
         )
     };
+    // A document's writer casts the request's text itself.
+    if !model.storage.is_relational() {
+        return send(Symbol::from(format!("{}=", field.as_str())), p_field);
+    }
     let (setter, value) = params_field_write(model, table, spec, field, p_field.clone());
     let nilable = matches!(field_ty(spec, field), Ty::Union { variants } if variants.contains(&Ty::Nil));
     let col = table.and_then(|table| table.columns.iter().find(|c| c.name == *field));
@@ -2841,13 +2845,23 @@ pub(super) fn push_from_params_method(
         },
     );
 
+    // `new` of a document writes the lambda defaults last, so it is given what the request sent.
+    let given = (!model.storage.is_relational()).then(|| Symbol::from("given"));
+    let (local, start) = match &given {
+        Some(given) => {
+            let ty = Ty::Hash { key: Ty::Sym.into(), value: Ty::Untyped.into() };
+            (given, with_ty(Expr::new(Span::synthetic(), ExprNode::Hash { entries: Vec::new(), kwargs: false }), ty))
+        }
+        None => (&instance, new_call),
+    };
+
     let mut stmts: Vec<Expr> = Vec::new();
     stmts.push(multiparameter_guard(model, table, fields, &p, "creating"));
     stmts.push(Expr::new(
         Span::synthetic(),
         ExprNode::Assign {
-            target: LValue::Var { id: VarId(0), name: instance.clone() },
-            value: new_call,
+            target: LValue::Var { id: VarId(0), name: local.clone() },
+            value: start,
         },
     ));
 
@@ -2862,7 +2876,19 @@ pub(super) fn push_from_params_method(
                 parenthesized: false,
             },
         );
-        let assign = params_field_assign(model, table, spec, field, var_ref(instance.clone()), p_field);
+        let assign = match &given {
+            Some(given) => Expr::new(
+                Span::synthetic(),
+                ExprNode::Send {
+                    recv: Some(var_ref(given.clone())),
+                    method: Symbol::from("[]="),
+                    args: vec![lit_sym(field.clone()), p_field],
+                    block: None,
+                    parenthesized: false,
+                },
+            ),
+            None => params_field_assign(model, table, spec, field, var_ref(instance.clone()), p_field),
+        };
         // The params class carries a `<field>_provided` flag. Rails'
         // `new(attrs)` never sees an absent key, so assigning one here
         // would write `""` over the column default.
@@ -2888,7 +2914,13 @@ pub(super) fn push_from_params_method(
         });
     }
 
-    stmts.push(var_ref(instance));
+    stmts.push(match given {
+        Some(given) => Expr::new(
+            Span::synthetic(),
+            ExprNode::Send { recv: Some(class_const(owner)), method: Symbol::from("new"), args: vec![var_ref(given)], block: None, parenthesized: true },
+        ),
+        None => var_ref(instance),
+    });
 
     let owner_ty = Ty::Class { id: owner.clone(), args: vec![].into() };
     let params_ty = Ty::Class { id: spec.class_id.clone(), args: vec![].into() };
@@ -7796,7 +7828,7 @@ fn assigns_in_turn(model: &Model, table: &Table, runtime_relation: super::Runtim
         }) || table.columns.iter().any(|col| app_defines_writer(model, &col.name)))
 }
 
-fn virtual_writer_fields(model: &Model, table: &Table) -> std::collections::BTreeSet<Symbol> {
+pub(super) fn virtual_writer_fields(model: &Model, table: &Table) -> std::collections::BTreeSet<Symbol> {
     let mut virtuals = super::writable_field_set(model, table);
     // A module's public writer is assignable too (Devise's `DatabaseAuthenticatable#password=`): Rails assigns through `public_send`.
     for module in crate::analyze::model_includes(model) {

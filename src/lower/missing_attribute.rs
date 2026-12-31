@@ -62,7 +62,8 @@ use crate::span::Span;
 const UNLOADED_IVAR: &str = "__unloaded_columns";
 
 pub fn apply(lcs: &mut [LibraryClass], app: &App) {
-    for model in &app.models {
+    // Not a document, which is not loaded in part.
+    for model in app.models.iter().filter(|m| m.storage.is_relational()) {
         // An ignored column is no attribute: a method of its name (a `delegate`, since it moved to another table) reads none.
         let read = crate::lower::model_to_library::schema_without_ignored(model, &app.models, &app.schema);
         let Some(table) = read.as_ref().unwrap_or(&app.schema).tables.get(&model.table.0) else { continue };

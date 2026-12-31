@@ -2556,6 +2556,22 @@ fn settle_clock_columns(files: &mut Vec<(String, String)>, app: &App) -> Result<
     Ok(())
 }
 
+/// `boot.rb` requires the casts a document's accessors call, only for an app with a Mongoid model. Both Spinel and
+/// the ruby overlay call this, each for the `boot.rb` it wrote last.
+fn inject_mongoid_cast_require(files: &mut [(String, String)], app: &App) -> Result<(), String> {
+    const ANCHOR: &str = "require_relative \"runtime/json_column\"\n";
+    const REQUIRE: &str = "require_relative \"runtime/mongoid/cast\"\n";
+    if app.models.iter().all(|m| m.storage.is_relational()) {
+        return Ok(());
+    }
+    let (_, boot) = files.iter_mut().rfind(|(path, _)| path == "boot.rb").ok_or("boot.rb missing for the mongoid/cast require")?;
+    if !boot.contains(REQUIRE) {
+        let at = boot.find(ANCHOR).ok_or("boot.rb missing the json_column require (mongoid/cast anchor)")?;
+        boot.insert_str(at + ANCHOR.len(), REQUIRE);
+    }
+    Ok(())
+}
+
 /// `boot.rb` requires `runtime/active_record_encryption` after the JSON-column
 /// seam, only for an app that declares `encrypts` or configures
 /// `ActiveRecord::Encryption` at boot. Both Spinel and the ruby overlay call this.
@@ -7777,6 +7793,7 @@ fn ruby_family_runtime_files(
     inject_array_column_require(&mut files, app)?;
     inject_hstore_column_require(&mut files)?;
     inject_active_record_encryption_require(&mut files, app)?;
+    inject_mongoid_cast_require(&mut files, app)?;
     // The overlay's json_column carries the store codec over ActiveSupport's own indifferent Hash, and the serialize
     // coders over CRuby's Psych.
     files.retain(|(p, _)| p != "runtime/json_store.rb" && p != "runtime/serialize_coders.rb");
@@ -14829,6 +14846,8 @@ fn spinel_files(app: &App, fixture: &Path, param_binds: bool, cruby: bool) -> Re
     if app.models.iter().any(|m| !m.storage.is_relational()) {
         for (from, to) in [
             ("runtime/spinel/mongo_driver.rbs", "sig/runtime/mongo_driver.rbs"),
+            ("runtime/ruby/mongoid/cast.rb", "runtime/mongoid/cast.rb"),
+            ("runtime/ruby/mongoid/cast.rbs", "sig/runtime/mongoid/cast.rbs"),
             ("runtime/ruby/mongoid/store.rb", "runtime/mongoid/store.rb"),
             ("runtime/ruby/mongoid/store.rbs", "sig/runtime/mongoid/store.rbs"),
         ] {
@@ -14837,9 +14856,10 @@ fn spinel_files(app: &App, fixture: &Path, param_binds: bool, cruby: bool) -> Re
     } else {
         files.retain(|(p, _)| p != "runtime/mongo_driver.rb");
     }
+    inject_mongoid_cast_require(&mut files, app)?;
 
-    // `store :col, coder: JSON`'s indifferent Hash and codec, only for an app that declares one.
-    if app.models.iter().any(|m| !crate::lower::serialize::json_store_columns(m).is_empty()) {
+    // `store :col, coder: JSON`'s indifferent Hash and codec, only for an app that declares one, or whose documents hold one.
+    if app.models.iter().any(|m| !m.storage.is_relational() || !crate::lower::serialize::json_store_columns(m).is_empty()) {
         let rbs = crate::runtime_files::read_to_string("runtime/spinel/json_store.rbs")
             .map_err(|e| format!("read runtime/spinel/json_store.rbs: {e}"))?;
         files.push(("sig/runtime/json_store.rbs".to_string(), rbs));
@@ -23935,8 +23955,14 @@ mod tests {
     /// The document runtime ships with a Mongoid model, and no other tree has any of it.
     #[test]
     fn only_a_mongoid_app_ships_the_document_runtime() {
-        const SHIPPED: [&str; 4] =
-            ["runtime/mongo_driver.rb", "runtime/mongoid/store.rb", "sig/runtime/mongo_driver.rbs", "sig/runtime/mongoid/store.rbs"];
+        const SHIPPED: [&str; 6] = [
+            "runtime/mongo_driver.rb",
+            "runtime/mongoid/cast.rb",
+            "runtime/mongoid/store.rb",
+            "sig/runtime/mongo_driver.rbs",
+            "sig/runtime/mongoid/cast.rbs",
+            "sig/runtime/mongoid/store.rbs",
+        ];
         for (fixture, expected) in [("fixtures/tiny-mongoid", &SHIPPED[..]), ("fixtures/tiny-blog", &[])] {
             let fixture = Path::new(fixture);
             let app = crate::ingest::ingest_app(fixture).expect("ingest the fixture");

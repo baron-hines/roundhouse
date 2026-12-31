@@ -1,0 +1,56 @@
+# Mongoid's casts (cast.rb): a value as a field's document stores it, and what
+# the field's reader answers for that.
+module Mongoid
+  module Errors
+    class UnknownAttribute < StandardError
+    end
+  end
+end
+
+module MongoidCast
+  def self.string: (untyped value) -> String?
+  def self.numeric?: (String text) -> bool
+  def self.integer: (untyped value) -> Integer?
+  def self.float: (untyped value) -> Float?
+  def self.decimal: (untyped value) -> BSON::Decimal128?
+  def self.decimal_text: (BigDecimal value) -> String
+  def self.decimal_value: (BSON::Decimal128? stored) -> BigDecimal?
+  def self.boolean: (untyped value) -> bool?
+  def self.time: (untyped value) -> Time?
+  def self.time_value: (Time? stored) -> Time?
+  def self.datetime_value: (Time? stored) -> DateTime?
+  def self.date: (untyped value) -> Time?
+  def self.date_value: (Time? stored) -> Date?
+  def self.number: (untyped given) -> untyped
+  def self.time_text: (Time? stored) -> String?
+  def self.date_text: (Time? stored) -> String?
+  # An id, or what was given in place of one.
+  def self.object_id_of: (untyped value) -> untyped
+  def self.list: (untyped value) -> Array[untyped]?
+  def self.document: (untyped value) -> ActiveSupport::HashWithIndifferentAccess?
+  def self.element: (untyped value) -> untyped
+  def self.copy: (untyped value) -> untyped
+  def self.nested: (untyped attributes, String path) -> untyped
+  def self.host_time: (String text) -> Time?
+  def self.zone_time: (String text) -> Time?
+  def self.unzoned_time: (String text) -> Time
+  def self.parts_time: (Array[untyped] parts) -> Time?
+  def self.part_number: (untyped part, bool month) -> Integer?
+end
+
+# What cast.rb calls that no signature under runtime/ruby types.
+class Time
+  %a{abstract}
+  def self.parse: (String str, ?Time now) -> Time
+end
+
+module ActiveSupport
+  class HashWithIndifferentAccess
+    %a{abstract}
+    def []: (untyped key) -> untyped
+    def dig: (untyped key, *untyped rest) -> untyped
+  end
+
+  %a{abstract}
+  def self.now: () -> Time
+end
