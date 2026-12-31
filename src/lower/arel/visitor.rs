@@ -305,29 +305,38 @@ fn visit_select(
         ColumnSpec::Pluck(col) => emit_pluck(sel, table, col, param),
         ColumnSpec::GroupCount(col) => emit_group_count(sel, table, col, param),
         ColumnSpec::Named(_) => {
-            // Reserved — no Phase 1 builder produces Named yet (it's for
-            // find_by(<col>)). Degrade instead of crashing: report the
-            // gap to the emit sink (so the transpile path surfaces and
-            // gates on it) and return a stub node annotated with the
-            // diagnostic, so every per-target emitter drops a raise stub
-            // at the site via the `Expr.diagnostic` short-circuit.
-            let detail = "find_by(<col>) projection not yet wired";
-            // The arel IR doesn't carry spans — synthetic until it does.
-            crate::emit::diagnostics::push(crate::diagnostic::Diagnostic::unsupported(
-                crate::span::Span::synthetic(),
-                None,
-                "ColumnSpec::Named",
-                detail,
-            ));
-            let mut stub = nil_lit();
-            stub.set_diagnostic(Some(crate::diagnostic::DiagnosticKind::Unsupported {
-                target: None,
-                construct: Symbol::from("ColumnSpec::Named"),
-                detail: detail.to_string(),
-            }));
-            stub
+            // Reserved — no SQL builder produces Named yet (it's for
+            // find_by(<col>)).
+            refuse("ColumnSpec::Named", "find_by(<col>) projection not yet wired")
         }
+        ColumnSpec::Distinct(col) => refuse_field(col),
     }
+}
+
+/// Degrade instead of crashing: report the gap to the emit sink (so the
+/// transpile path surfaces and gates on it) and return a stub node
+/// annotated with the diagnostic, so every per-target emitter drops a
+/// raise stub at the site via the `Expr.diagnostic` short-circuit.
+fn refuse(construct: &str, detail: &str) -> Expr {
+    // The arel IR doesn't carry spans — synthetic until it does.
+    crate::emit::diagnostics::push(crate::diagnostic::Diagnostic::unsupported(
+        Span::synthetic(),
+        None,
+        construct,
+        detail,
+    ));
+    let mut stub = nil_lit();
+    stub.set_diagnostic(Some(crate::diagnostic::DiagnosticKind::Unsupported {
+        target: None,
+        construct: Symbol::from(construct),
+        detail: detail.to_string(),
+    }));
+    stub
+}
+
+/// A part of a `DocumentQuery`, which no SQL says. Only a document's query is built with one.
+fn refuse_field(col: &super::ir::ColRef) -> Expr {
+    refuse("Mongoid query", &format!("SQL has no form of what it asks of `{}`", col.column))
 }
 
 /// `SELECT <cols> FROM <table> [WHERE …] LIMIT 1` →
@@ -1189,7 +1198,7 @@ fn compose_sql_select_with_ignored(
             .join(", "),
         ColumnSpec::Count => "COUNT(*)".to_string(),
         ColumnSpec::Exists => "1".to_string(),
-        ColumnSpec::Pluck(col) => crate::naming::sql_ident(col.column.as_str()),
+        ColumnSpec::Pluck(col) | ColumnSpec::Distinct(col) => crate::naming::sql_ident(col.column.as_str()),
         // The grouped column is projected BESIDE the aggregate, in that
         // order — the hydrate reads key at index 0, count at index 1.
         ColumnSpec::GroupCount(col) => format!("{}, COUNT(*)", crate::naming::sql_ident(col.column.as_str())),
@@ -1299,6 +1308,7 @@ fn push_predicate_segments(
             push_value_segment(segments, val, param, binds);
             segments.push(lit_str(")".to_string()));
         }
+        Predicate::Compare { col, .. } | Predicate::In(col, _) | Predicate::NotIn(col, _) => segments.push(refuse_field(col)),
         Predicate::And(l, r) => {
             push_predicate_segments(segments, l, param, binds, read_id);
             segments.push(lit_str(" AND ".to_string()));
@@ -1331,7 +1341,7 @@ fn push_value_segment(segments: &mut Vec<Expr>, val: &Value, param: bool, binds:
             segments.push(lit_str("?".to_string()));
             binds.push(Bind { expr: expr.clone(), ty: *ty, nullable_column: None, parameterized: true });
         }
-        Value::Runtime { .. } | Value::SqlDefault { .. } => segments.push(escape_value(&db, val)),
+        Value::Runtime { .. } | Value::SqlDefault { .. } | Value::Field { .. } => segments.push(escape_value(&db, val)),
     }
 }
 
@@ -1362,6 +1372,7 @@ pub(crate) fn escape_value(db: &ClassId, val: &Value) -> Expr {
             };
             db_call(db, method, vec![expr.clone()])
         }
+        Value::Field { .. } => refuse("Mongoid query", "SQL has no form of what it compares a field with"),
         Value::LiteralInt(n) => lit_str(n.to_string()),
         Value::LiteralStr(s) => lit_str(format!("'{}'", s.replace('\'', "''"))),
         Value::LiteralBool(b) => lit_str(Dialect::current().boolean(*b).to_string()),
@@ -2065,6 +2076,41 @@ mod tests {
                 None
             })
             .collect()
+    }
+
+    /// No SQL builder makes a document's predicates. Were one handed to this visitor, the site is refused.
+    #[test]
+    fn a_documents_predicates_are_refused() {
+        let (schema, owner) = fixture_schema();
+        let value = || Value::Field { expr: lit_int(1) };
+        let and = |r: Predicate| Predicate::And(Box::new(Predicate::Eq(id_col(), Value::LiteralInt(1))), Box::new(r));
+        let compare = Predicate::Compare { op: super::super::ir::CompareOp::Gt, col: id_col(), value: value() };
+        for (columns, pred) in [
+            (ColumnSpec::All, compare),
+            (ColumnSpec::Count, and(Predicate::In(id_col(), value()))),
+            (ColumnSpec::Exists, and(Predicate::NotIn(id_col(), value()))),
+            (ColumnSpec::Pluck(id_col()), Predicate::Eq(id_col(), value())),
+            (ColumnSpec::Distinct(id_col()), Predicate::Eq(id_col(), Value::LiteralInt(1))),
+        ] {
+            for param_binds in [false, true] {
+                let op = ArelOp::Select(Select {
+                    single_record: false,
+                    table: id_col().table,
+                    columns: columns.clone(),
+                    conditions: Some(pred.clone()),
+                    orders: vec![],
+                    limit: None,
+                    joins: vec![],
+                    preloads: vec![],
+                });
+                fn refused(e: &Expr) -> bool {
+                    let mut found = e.diagnostic().is_some();
+                    e.node.for_each_child(&mut |c| found |= refused(c));
+                    found
+                }
+                assert!(refused(&SqliteVisitor { param_binds }.visit(&op, &schema, &owner)), "{columns:?} {pred:?}");
+            }
+        }
     }
 
     #[test]

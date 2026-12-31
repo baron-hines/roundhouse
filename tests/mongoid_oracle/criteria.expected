@@ -1,0 +1,186 @@
+Shipment.all
+  find
+Shipment.find("64b7f0c2a1d3e4f5a6b7c8d9")
+  find; where _id = "64b7f0c2a1d3e4f5a6b7c8d9"; or raises
+Shipment.where(hazardous: true).find("64b7f0c2a1d3e4f5a6b7c8d9")
+  find; where hazardous = true and _id = "64b7f0c2a1d3e4f5a6b7c8d9"; or raises
+Shipment.find_by(name: "Coal")
+  find; where name = "Coal"; or raises
+Shipment.find_by(:weight_tons.gt => 5, name: "Coal")
+  find; where weight_tons $gt 5 and name = "Coal"; or raises
+Shipment.find_by!(name: "Coal")
+  find; where name = "Coal"; or raises
+Shipment.order_by(name: :desc).where(hazardous: true).find_by(name: "Coal")
+  find; where hazardous = true and name = "Coal"; sort name -1; or raises
+Shipment.where(name: "Coal")
+  find; where name = "Coal"
+Shipment.where("name" => "Coal")
+  find; where name = "Coal"
+Shipment.where({ name: "Coal" })
+  find; where name = "Coal"
+Shipment.where(name: "Coal", hazardous: true)
+  find; where name = "Coal" and hazardous = true
+Shipment.where(name: "Coal").where(weight_tons: 130)
+  find; where name = "Coal" and weight_tons = 130
+Shipment.where(name: "Coal").where(name: "Steel")
+  find; where name = "Coal" and name = "Steel"
+Shipment.where(rate: nil)
+  find; where rate = nil
+Shipment.where(rate: 1.5)
+  find; where rate = 1.5
+Shipment.where(tags: "bulk")
+  find; where tags = "bulk"
+Shipment.where(tags: ["bulk", "2"])
+  find; where tags = ["bulk", "2"]
+Shipment.where(waybill: "WB-1")
+  find; where wb = "WB-1"
+Shipment.where(wb: "WB-1")
+  find; where wb = "WB-1"
+Shipment.where(id: "64b7f0c2a1d3e4f5a6b7c8d9")
+  find; where _id = "64b7f0c2a1d3e4f5a6b7c8d9"
+Shipment.where(_id: "64b7f0c2a1d3e4f5a6b7c8d9")
+  find; where _id = "64b7f0c2a1d3e4f5a6b7c8d9"
+Shipment.where(:weight_tons.gt => 18)
+  find; where weight_tons $gt 18
+Shipment.where(:weight_tons.gte => 18)
+  find; where weight_tons $gte 18
+Shipment.where(:weight_tons.lt => 18)
+  find; where weight_tons $lt 18
+Shipment.where(:weight_tons.lte => 18)
+  find; where weight_tons $lte 18
+Shipment.where(:weight_tons.ne => 18)
+  find; where weight_tons $ne 18
+Shipment.where(:name.in => ["Coal", "Steel"])
+  find; where name $in ["Coal", "Steel"]
+Shipment.where(:name.nin => ["Coal", "Steel"])
+  find; where name $nin ["Coal", "Steel"]
+Shipment.where(:weight_tons.gt => 4, :weight_tons.lte => 130, name: "Coal")
+  find; where weight_tons $gt 4 and weight_tons $lte 130 and name = "Coal"
+Shipment.where(weight_tons: { "$gt" => 18 })
+  find; where weight_tons $gt 18
+Shipment.where(weight_tons: { "$gte" => 18 })
+  find; where weight_tons $gte 18
+Shipment.where(weight_tons: { "$lt" => 18 })
+  find; where weight_tons $lt 18
+Shipment.where(weight_tons: { "$lte" => 18 })
+  find; where weight_tons $lte 18
+Shipment.where(weight_tons: { "$ne" => 18 })
+  find; where weight_tons $ne 18
+Shipment.where(name: { "$in" => ["Coal", "Steel"] })
+  find; where name $in ["Coal", "Steel"]
+Shipment.where(name: { "$nin" => ["Coal", "Steel"] })
+  find; where name $nin ["Coal", "Steel"]
+Shipment.where(weight_tons: { "$gt": 4, "$lte": 130 })
+  find; where weight_tons $gt 4 and weight_tons $lte 130
+Shipment.gt(weight_tons: 18)
+  find; where weight_tons $gt 18
+Shipment.gte(weight_tons: 18)
+  find; where weight_tons $gte 18
+Shipment.lt(weight_tons: 18)
+  find; where weight_tons $lt 18
+Shipment.lte(weight_tons: 18)
+  find; where weight_tons $lte 18
+Shipment.ne(weight_tons: 18)
+  find; where weight_tons $ne 18
+Shipment.in(name: ["Coal", "Steel"])
+  find; where name $in ["Coal", "Steel"]
+Shipment.nin(name: ["Coal", "Steel"])
+  find; where name $nin ["Coal", "Steel"]
+Shipment.in(name: "Coal")
+  find; where name $in ["Coal"]
+Shipment.nin(name: nil)
+  find; where name $nin [nil]
+Shipment.gt(weight_tons: 4, rate: 1.5).lt(weight_tons: 130)
+  find; where weight_tons $gt 4 and weight_tons $lt 130 and rate $gt 1.5
+Shipment.gt(weight_tons: 4).gt(weight_tons: 9)
+  find; where weight_tons $gt 4 and weight_tons $gt 9
+Shipment.in(name: ["Coal", "Steel"]).in(name: ["Steel"])
+  find; where name $in ["Coal", "Steel"] and name $in ["Steel"]
+Shipment.where(weight_tons: 5).ne(weight_tons: 7)
+  find; where weight_tons = 5 and weight_tons $ne 7
+Shipment.order(name: :asc)
+  find; sort name 1
+Shipment.order(name: :desc, weight_tons: :asc)
+  find; sort name -1, weight_tons 1
+Shipment.order_by(name: :desc)
+  find; sort name -1
+Shipment.order_by(name: 1, weight_tons: -1)
+  find; sort name 1, weight_tons -1
+Shipment.order_by("name" => "DESC")
+  find; sort name -1
+Shipment.order_by("name asc, weight_tons desc")
+  find; sort name 1, weight_tons -1
+Shipment.order_by([:name, :desc])
+  find; sort name -1
+Shipment.order_by([[:name, :desc], [:weight_tons, 1]])
+  find; sort name -1, weight_tons 1
+Shipment.order_by({ name: 1 }, { weight_tons: -1 })
+  find; sort name 1, weight_tons -1
+Shipment.order_by(waybill: 1, id: -1)
+  find; sort wb 1, _id -1
+Shipment.order_by(name: 1).order_by(weight_tons: -1)
+  find; sort name 1, weight_tons -1
+Shipment.order_by(name: 1, weight_tons: 1).order_by(name: -1)
+  find; sort name -1, weight_tons 1
+Shipment.limit(2)
+  find; limit 2
+Shipment.limit(2).limit(3)
+  find; limit 3
+Shipment.skip(2)
+  find; skip 2
+Shipment.offset(2)
+  find; skip 2
+Shipment.order(name: :asc).skip(1).limit(2)
+  find; sort name 1; skip 1; limit 2
+Shipment.first
+  find; sort _id 1; limit 1
+Shipment.where(hazardous: false).first
+  find; where hazardous = false; sort _id 1; limit 1
+Shipment.order_by(name: :desc).first
+  find; sort name -1; limit 1
+Shipment.skip(1).limit(5).first
+  find; sort _id 1; skip 1; limit 1
+Shipment.first(2)
+  find; sort _id 1; limit 2
+Shipment.last
+  find; sort _id -1; limit 1
+Shipment.where(hazardous: false).last
+  find; where hazardous = false; sort _id -1; limit 1
+Shipment.order_by(name: :desc, weight_tons: 1).last
+  find; sort name 1, weight_tons -1; limit 1
+Shipment.limit(5).last
+  find; sort _id -1; limit 1
+Shipment.count
+  count
+Shipment.where(hazardous: true).count
+  count; where hazardous = true
+Shipment.order(name: :asc).skip(1).limit(2).count
+  count
+Shipment.exists?
+  find; limit 1; read _id
+Shipment.where(name: "Coal").exists?
+  find; where name = "Coal"; limit 1; read _id
+Shipment.exists?(name: "Coal")
+  find; where name = "Coal"; limit 1; read _id
+Shipment.where(hazardous: true).exists?(:weight_tons.gt => 5)
+  find; where hazardous = true and weight_tons $gt 5; limit 1; read _id
+Shipment.exists?("64b7f0c2a1d3e4f5a6b7c8d9")
+  find; where _id = "64b7f0c2a1d3e4f5a6b7c8d9"; limit 1; read _id
+Shipment.order(name: :asc).skip(1).limit(5).exists?
+  find; sort name 1; skip 1; limit 1; read _id
+Shipment.pluck(:name)
+  find; read name
+Shipment.pluck("name")
+  find; read name
+Shipment.pluck(:waybill)
+  find; read wb
+Shipment.where(hazardous: true).order(name: :asc).limit(3).pluck(:name)
+  find; where hazardous = true; sort name 1; limit 3; read name
+Shipment.pluck(:name, :weight_tons)
+  find; read name, weight_tons
+Shipment.distinct(:name)
+  distinct name
+Shipment.where(hazardous: false).distinct(:weight_tons)
+  distinct weight_tons; where hazardous = false
+Shipment.order(name: :asc).skip(1).limit(2).distinct(:name)
+  distinct name

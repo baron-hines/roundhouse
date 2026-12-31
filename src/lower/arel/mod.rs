@@ -13,17 +13,21 @@
 //!                a Send call site to an `ArelOp`. Returns None
 //!                for shapes the lowerer can't statically resolve;
 //!                those route to runtime fallback in Phase 2.
+//! - `document` — `try_build_document_query`: the same for a query
+//!                of a Mongoid document, which no SQL visitor takes.
 
 pub mod build;
+pub mod document;
 pub mod ir;
 mod optimization;
 pub mod visitor;
 mod ruby_values;
 
 pub use build::{try_build_arel, try_build_arel_with_assocs};
+pub use document::try_build_document_query;
 pub use optimization::QueryOptimization;
 pub use ir::{
-    ArelOp, Assignment, ColRef, ColumnSpec, Delete, Direction, Insert, Join, JoinKind, LimitSpec,
+    ArelOp, Assignment, ColRef, ColumnSpec, CompareOp, Delete, Direction, DocumentQuery, Insert, Join, JoinKind, LimitSpec,
     Order, Predicate, PreloadDirective, Select, Update, Value, ValueType,
 };
 pub use visitor::{ArelVisitor, SqliteVisitor};

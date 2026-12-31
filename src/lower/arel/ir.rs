@@ -164,7 +164,8 @@ pub enum ColumnSpec {
     /// Every schema column in declaration order. Visitor expands at
     /// visit time so the hydrate path knows the expected order.
     All,
-    /// Reserved — explicit projection (e.g. `SELECT id, title`).
+    /// Reserved — explicit projection (e.g. `SELECT id, title`). A
+    /// [`DocumentQuery`] has one for `pluck` of several fields.
     /// Not built by Phase 1 patterns; landed here so the find_by
     /// extension can target it later without a schema bump.
     Named(Vec<ColRef>),
@@ -205,6 +206,9 @@ pub enum ColumnSpec {
     /// and would each land as a sibling variant here, once each has a
     /// lowering and a runtime method to be consistent with (issue #78).
     GroupCount(ColRef),
+    /// `distinct(:field)` of a document: each value once, in the order the server gives them. A document without the
+    /// field adds none, where SQL's DISTINCT has a NULL. A [`DocumentQuery`]'s only.
+    Distinct(ColRef),
 }
 
 /// Boolean expression in the WHERE position. Phase 1 is small on
@@ -229,8 +233,35 @@ pub enum Predicate {
     /// as Rails compares a String. A nilable value pairs it with
     /// `NullSafeEq` under `Or`, since `LOWER(NULL)` matches nothing.
     LowerEq(ColRef, Value),
+    /// `{ col: { "$gt" => value } }`, of a document's field. Not SQL's comparison, which a NULL never passes: MongoDB's
+    /// `$ne` matches a document without the field. Only a [`DocumentQuery`] has one, and a SQL visitor refuses it.
+    Compare { op: CompareOp, col: ColRef, value: Value },
+    /// `{ col: { "$in" => value } }`, with an Array for `value`. A [`DocumentQuery`]'s only.
+    In(ColRef, Value),
+    /// `{ col: { "$nin" => value } }`, which a document without the field matches. A [`DocumentQuery`]'s only.
+    NotIn(ColRef, Value),
     And(Box<Predicate>, Box<Predicate>),
     Or(Box<Predicate>, Box<Predicate>),
+}
+
+/// The operator of a [`Predicate::Compare`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompareOp {
+    Gt,
+    Gte,
+    Lt,
+    Lte,
+    Ne,
+}
+
+/// A read of one collection: what `lower::arel::document` builds, and no SQL visitor takes.
+#[derive(Clone, Debug)]
+pub struct DocumentQuery {
+    /// Its columns are fields by the names their readers have, and its values [`Value::Field`]s.
+    pub select: Select,
+    pub skip: Option<LimitSpec>,
+    /// `find` and `find_by!`: no document found is an error, not nil.
+    pub raises: bool,
 }
 
 /// Reference to a column. Just (table, col) for now; joins will
@@ -259,6 +290,9 @@ pub enum Value {
     /// program — typically `id` (Var ref to a method param) or
     /// `instance.<col>` (instance-field accessor) or `@id` (Ivar).
     Runtime { expr: Expr, ty: ValueType },
+    /// What a [`DocumentQuery`] compares a field with, literal or not, as the source has it. Mongoid casts it to the
+    /// field's type (`where(age: "18")` asks for 18), and nothing here has yet.
+    Field { expr: Expr },
     /// A nil model slot asks the database to evaluate its schema default.
     SqlDefault { expr: Expr, ty: ValueType, sql: String },
 }
