@@ -156,6 +156,9 @@ d = b.dup
 d.price = 1
 puts "a copy's own fields: " + b.attributes.key?("price").to_s
 puts "state: " + [a.new_record?, a.persisted?].inspect
+puts "given its stored name: " + Crate.new(w: "4").weight.inspect
+puts "110: " + FlagCast.new(v: "110").v.inspect
+puts "held in UTC: " + MomentCast.new(v: Time.new(2026, 12, 30, 1, 0, 0, "+02:00")).attributes["v"].utc?.to_s
 puts "ids in a list: " + shown(RefCast.new(v: [HEX, "", nil, "abc"]).v)
 puts "ids in a hash: " + shown(RefCast.new(v: { "$oid" => HEX }).v) + " " + shown(RefCast.new(v: { "a" => HEX }).v)
 puts "not an id: " + attempt { shown(RefCast.new(v: { "$oid" => "abc" }).v) }
@@ -192,6 +195,9 @@ assign_attributes: {_id: objectId <id>, w: int32 10, tags: [string "new", string
 dup: [false, "Y", false, true]
 a copy's own fields: false
 state: [true, false]
+given its stored name: 4
+110: true
+held in UTC: true
 ids in a list: [ObjectId 64b7f0c2a1d3e4f5a6b7c8d9, "abc"]
 ids in a hash: ObjectId 64b7f0c2a1d3e4f5a6b7c8d9 {"a" => ObjectId 64b7f0c2a1d3e4f5a6b7c8d9}
 not an id: raises BSON::Error::InvalidObjectId
