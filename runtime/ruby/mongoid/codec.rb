@@ -128,6 +128,31 @@ module MongoidCodec
     end
   end
 
+  # Whether a field that held `before` holds the same now. By hand, as the driver's own values are compared by what they
+  # are and not by which object, and 1 is 1.0 as in Ruby.
+  def self.same?(before, now)
+    case before
+    when Array
+      return false unless now.is_a?(Array) && now.length == before.length
+      before.each_with_index { |element, i| return false unless same?(element, now[i]) }
+      true
+    when Hash
+      return false unless now.is_a?(Hash) && now.length == before.length
+      before.each { |key, element| return false unless now.key?(key) && same?(element, now[key]) }
+      true
+    when BSON::Decimal128 then now.is_a?(BSON::Decimal128) && now.to_s == before.to_s
+    when BSON::ObjectId then now.is_a?(BSON::ObjectId) && now.to_s == before.to_s
+    else before == now
+    end
+  end
+
+  # What Mongoid asks of a value about to be assigned: there a decimal is its number, whatever its digits.
+  def self.same_number?(held, given)
+    held = held.to_big_decimal if held.is_a?(BSON::Decimal128)
+    given = given.to_big_decimal if given.is_a?(BSON::Decimal128)
+    same?(held, given)
+  end
+
   # By the day's number, as the gem: before 1582-10-15 a Date is Julian and a Time is not.
   def self.midnight(day)
     Time.at((day.jd - 2_440_588) * 86_400).utc

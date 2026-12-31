@@ -108,17 +108,13 @@ puts "==== databases"
 
 /// Phases to come take these one by one.
 const REFUSED: &str = r#"
-refused("save") { kept.save }
-refused("save!") { kept.save! }
-refused("update") { kept.update(name: "Tea") }
-refused("update!") { kept.update!(name: "Tea") }
-refused("update_attribute") { kept.update_attribute(:name, "Tea") }
 refused("update_columns") { kept.update_columns(name: "Tea") }
+refused("update_column") { kept.update_column(:name, "Tea") }
+refused("update_attribute!") { kept.update_attribute!(:name, "Tea") }
+refused("increment!") { kept.increment!(:weight_tons) }
+refused("toggle") { kept.toggle(:hazardous) }
+refused("toggle!") { kept.toggle!(:hazardous) }
 refused("touch") { kept.touch }
-refused("delete") { kept.delete }
-refused("destroy") { kept.destroy }
-refused("destroy!") { kept.destroy! }
-refused("reload") { kept.reload }
 refused("first") { Shipment.first }
 refused("last") { Shipment.last }
 refused("exists?") { Shipment.exists?(kept.id) }
@@ -301,7 +297,7 @@ fn tested_app() -> emit_and_run::Overlay {
     tiny_mongoid().write("test/models/shipment_test.rb", &format!("{source}{failing}"))
 }
 
-const PASSED: [&str; 2] = ["ShipmentTest: 8 tests passed", "ShipmentsControllerTest: 6 tests passed"];
+const PASSED: [&str; 2] = ["ShipmentTest: 10 tests passed", "ShipmentsControllerTest: 10 tests passed"];
 
 /// The emitted test files, alone, all at once and twice, and one that fails.
 fn files_in_databases_of_their_own(db: &MongoTestDb, tree: &Path, command: &dyn Fn(usize) -> Command) {

@@ -1,0 +1,652 @@
+Recorded by updates.rb. Don't edit.
+
+== update
+ one field
+  sends update {_id: an id} {$set: {name: "b", updated_at: now}}
+  true
+  new_record? false, persisted? true, destroyed? false, changed? false, errors []
+ two, not in the declared order
+  sends update {_id: an id} {$set: {rate: 2.5, name: "c", updated_at: now}}
+  true
+ under its stored name and as text
+  sends update {_id: an id} {$set: {wt: 2, updated_at: now}}
+  true
+ nothing
+  true
+ the same value
+  true
+ to nil
+  sends update {_id: an id} {$set: {wt: nil, rate: nil, sealed: nil, due: nil, day: nil, owner: nil, tags: nil, extra: nil, price: nil, updated_at: now}}
+  true
+ nil to nil
+  true
+ back
+  sends update {_id: an id} {$set: {wt: 1, rate: 1.0, sealed: false, due: 2026-01-02T00:00:00.000Z, day: 2026-01-03T00:00:00.000Z, owner: ID, tags: [1], extra: {b: 1}, price: decimal 3, updated_at: now}}
+  true
+ a timestamp given
+  sends update {_id: an id} {$set: {name: "d", updated_at: 2026-01-02T00:00:00.000Z}}
+  true
+ only a timestamp
+  sends update {_id: an id} {$set: {created_at: 2026-01-02T00:00:00.000Z, updated_at: now}}
+  true
+ invalid
+  false
+  new_record? false, persisted? true, destroyed? false, changed? true, errors ["Name can't be blank"]
+ invalid still
+  false
+ made valid
+  sends update {_id: an id} {$set: {name: "e", wt: 5, updated_at: now}}
+  true
+  new_record? false, persisted? true, destroyed? false, changed? false, errors []
+  raises Mongoid::Errors::UnknownAttribute
+  crates: 1
+    {_id: an id, name: "e", wt: 5, rate: 1.0, price: decimal 3.0, sealed: false, due: 2026-01-02T00:00:00.000Z, day: 2026-01-03T00:00:00.000Z, owner: ID, tags: [1], extra: {b: 1}, updated_at: now, created_at: 2026-01-02T00:00:00.000Z}
+
+== update!
+ one field
+  sends update {_id: an id} {$set: {name: "b", updated_at: now}}
+  true
+ nothing
+  true
+  raises Mongoid::Errors::Validations
+
+message:
+  Validation of Crate failed.
+summary:
+  The following errors were found: Name can't be blank
+resolution:
+  Try persisting the document with valid data or remove the validations.
+  new_record? false, persisted? true, destroyed? false, changed? true, errors ["Name can't be blank"]
+ made valid
+  sends update {_id: an id} {$set: {name: "c", updated_at: now}}
+  true
+
+== save on a stored document
+ nothing changed
+  true
+ nothing changed, save!
+  true
+ two fields
+  sends update {_id: an id} {$set: {name: "b", wt: 2, updated_at: now}}
+  true
+  new_record? false, persisted? true, destroyed? false, changed? false, errors []
+  false
+ save!
+  sends update {_id: an id} {$set: {name: "c", updated_at: now}}
+  true
+  new_record? false, persisted? true, destroyed? false, changed? false, errors []
+ changed and changed back
+  true
+ changed twice
+  sends update {_id: an id} {$set: {name: "e", wt: 3, updated_at: now}}
+  true
+ the same value first
+  sends update {_id: an id} {$set: {wt: 4, name: "f", updated_at: now}}
+  true
+ invalid
+  false
+  raises Mongoid::Errors::Validations
+
+message:
+  Validation of Crate failed.
+summary:
+  The following errors were found: Name can't be blank
+resolution:
+  Try persisting the document with valid data or remove the validations.
+ invalid, without validation
+  sends update {_id: an id} {$set: {name: nil, updated_at: now}}
+  true
+  new_record? false, persisted? true, destroyed? false, changed? false, errors []
+ update_attribute
+  sends update {_id: an id} {$set: {name: "", updated_at: now}}
+  true
+ update_attribute, the same
+  true
+ by []=
+  sends update {_id: an id} {$set: {name: "g", wt: 9, updated_at: now}}
+  true
+ by attributes=
+  sends update {_id: an id} {$set: {rate: 3.5, updated_at: now}}
+  true
+ by assign_attributes
+  sends update {_id: an id} {$set: {rate: 4.5, updated_at: now}}
+  true
+
+== the document just created
+ nothing changed
+  true
+ one field
+  sends update {_id: an id} {$set: {name: "b", updated_at: now}}
+  true
+ its own time
+  true
+ its list
+  sends update {_id: an id} {$set: {tags: [1, 2], updated_at: now}}
+  true
+
+== lists and hashes
+  new_record? false, persisted? true, destroyed? false, changed? true, errors []
+ a list, in place
+  sends update {_id: an id} {$set: {tags: ["x", {deep: [1, 2]}, "y"], updated_at: now}}
+  true
+  new_record? false, persisted? true, destroyed? false, changed? false, errors []
+ deep in a list
+  sends update {_id: an id} {$set: {tags: ["x", {deep: [1, 2, 3]}, "y"], updated_at: now}}
+  true
+ a hash, in place
+  sends update {_id: an id} {$set: {extra: {a: 1, b: [1, 2], c: nil}, updated_at: now}}
+  true
+ only read
+  true
+ changed back in place
+  true
+ between two fields
+  sends update {_id: an id} {$set: {name: "b", tags: ["x", {deep: [1, 2, 3]}, "y", "z"], wt: 2, updated_at: now}}
+  true
+ read before a field
+  sends update {_id: an id} {$set: {tags: ["x", {deep: [1, 2, 3]}, "y", "z", "w"], name: "c", updated_at: now}}
+  true
+ assigned
+  sends update {_id: an id} {$set: {tags: ["x", {deep: [1, 2, 3]}, "y", "z", "w", "v"], updated_at: now}}
+  true
+ a hash in another order
+  true
+ a String, in place
+  true
+  sends update {_id: an id} {$set: {tags: [1, 2.0], updated_at: now}}
+ the same numbers of other classes
+  true
+ by []
+  sends update {_id: an id} {$set: {tags: [1.0, 2, 3], updated_at: now}}
+  true
+ by attributes
+  true
+  crates: 5
+    {_id: an id, name: "e", wt: 5, rate: 1.0, price: decimal 3.0, sealed: false, due: 2026-01-02T00:00:00.000Z, day: 2026-01-03T00:00:00.000Z, owner: ID, tags: [1], extra: {b: 1}, updated_at: now, created_at: 2026-01-02T00:00:00.000Z}
+    {_id: an id, name: "c", wt: 1, rate: 1.5, price: decimal 1.0, sealed: true, due: 2026-01-02T03:04:05.000Z, day: 2026-01-02T00:00:00.000Z, owner: ID, tags: ["x", {deep: [1, 2]}], extra: {a: 1, b: [1]}, updated_at: now, created_at: now}
+    {_id: an id, name: "g", wt: 9, rate: 4.5, price: decimal 1.0, sealed: true, due: 2026-01-02T03:04:05.000Z, day: 2026-01-02T00:00:00.000Z, owner: ID, tags: ["x", {deep: [1, 2]}], extra: {a: 1, b: [1]}, updated_at: now, created_at: now}
+    {_id: an id, name: "b", due: 2026-01-02T03:00:00.123Z, tags: [1, 2], updated_at: now, created_at: now}
+    {_id: an id, name: "c", wt: 2, rate: 1.5, price: decimal 1.0, sealed: true, due: 2026-01-02T03:04:05.000Z, day: 2026-01-02T00:00:00.000Z, owner: ID, tags: [1.0, 2, 3], extra: {a: 1, b: [1, 2], c: nil}, updated_at: now, created_at: now}
+
+== other types
+ the same values
+  true
+ the same decimal, with other digits
+  true
+ another decimal
+  sends update {_id: an id} {$set: {price: decimal 1.10, updated_at: now}}
+  true
+ a time by its microseconds
+  sends update {_id: an id} {$set: {due: 2026-01-02T03:00:00.123Z, updated_at: now}}
+  true
+ the same time again
+  true
+ int64
+  sends update {_id: an id} {$set: {wt: 2147483648, updated_at: now}}
+  true
+ the first decimal again
+  true
+  new_record? false, persisted? true, destroyed? false, changed? true, errors []
+ Infinity
+  sends update {_id: an id} {$set: {price: decimal 1.1, rate: Infinity, updated_at: now}}
+  true
+
+== remove_attribute
+  new_record? false, persisted? true, destroyed? false, changed? true, errors []
+  nil false
+ one
+  sends update {_id: an id} {$unset: {rate: true}, $set: {updated_at: now}}
+  true
+ two and a field
+  sends update {_id: an id} {$unset: {wt: true, tags: true}, $set: {name: "b", updated_at: now}}
+  true
+ removed, then assigned
+  sends update {_id: an id} {$set: {name: "c", updated_at: now}}
+  true
+ removed, then given its value back
+  true
+ assigned, then removed
+  sends update {_id: an id} {$unset: {rate: true}}
+  true
+ one that is not there
+  sends update {_id: an id} {$unset: {rate: true}}
+  true
+  sends update {_id: an id} {$set: {name: "d", updated_at: now}}
+ and the next update
+  sends update {_id: an id} {$set: {rate: 1.5, updated_at: now}}
+  true
+ of a new document
+  true
+  crates: 8
+    {_id: an id, name: "e", wt: 5, rate: 1.0, price: decimal 3.0, sealed: false, due: 2026-01-02T00:00:00.000Z, day: 2026-01-03T00:00:00.000Z, owner: ID, tags: [1], extra: {b: 1}, updated_at: now, created_at: 2026-01-02T00:00:00.000Z}
+    {_id: an id, name: "c", wt: 1, rate: 1.5, price: decimal 1.0, sealed: true, due: 2026-01-02T03:04:05.000Z, day: 2026-01-02T00:00:00.000Z, owner: ID, tags: ["x", {deep: [1, 2]}], extra: {a: 1, b: [1]}, updated_at: now, created_at: now}
+    {_id: an id, name: "g", wt: 9, rate: 4.5, price: decimal 1.0, sealed: true, due: 2026-01-02T03:04:05.000Z, day: 2026-01-02T00:00:00.000Z, owner: ID, tags: ["x", {deep: [1, 2]}], extra: {a: 1, b: [1]}, updated_at: now, created_at: now}
+    {_id: an id, name: "b", due: 2026-01-02T03:00:00.123Z, tags: [1, 2], updated_at: now, created_at: now}
+    {_id: an id, name: "c", wt: 2, rate: 1.5, price: decimal 1.0, sealed: true, due: 2026-01-02T03:04:05.000Z, day: 2026-01-02T00:00:00.000Z, owner: ID, tags: [1.0, 2, 3], extra: {a: 1, b: [1, 2], c: nil}, updated_at: now, created_at: now}
+    {_id: an id, name: "a", wt: 2147483648, rate: Infinity, price: decimal 1.1, sealed: true, due: 2026-01-02T03:00:00.123Z, day: 2026-01-02T00:00:00.000Z, owner: ID, tags: ["x", {deep: [1, 2]}], extra: {a: 1, b: [1]}, updated_at: now, created_at: now}
+    {_id: an id, name: "d", price: decimal 1.0, sealed: true, due: 2026-01-02T03:04:05.000Z, day: 2026-01-02T00:00:00.000Z, owner: ID, extra: {a: 1, b: [1]}, updated_at: now, created_at: now, rate: 1.5}
+    {_id: an id, name: "n", updated_at: now, created_at: now}
+
+== defaults a stored document lacks
+  new_record? false, persisted? true, destroyed? false, changed? true, errors []
+  "A" [] false
+ go in the next update
+  sends update {_id: ID} {$set: {grade: "A", slots: [], open: false, rows: 3}}
+  true
+ and not in the one after
+  sends update {_id: ID} {$set: {rows: 4}}
+  true
+  shelves: 1
+    {_id: ID, name: "old", grade: "A", open: false, rows: 4, slots: []}
+  new_record? false, persisted? true, destroyed? false, changed? false, errors []
+ null is a value
+  true
+  nil
+ a list no field has
+  sends update {_id: an id} {$set: {other: [1, 2]}}
+  true
+ text in an Integer field
+  sends update {_id: an id} {$set: {rows: 0}}
+  true
+  shelves: 2
+    {_id: ID, name: "old", grade: "A", open: false, rows: 4, slots: []}
+    {_id: an id, name: "nulls", grade: nil, slots: nil, open: nil, other: [1, 2], rows: 0}
+
+== callbacks
+  after_initialize "a"
+  before_validation changed? true, new_record? true, persisted? false, destroyed? false
+  before_save changed? true, new_record? true, persisted? false, destroyed? false
+  before_create changed? true, new_record? true, persisted? false, destroyed? false
+  after_save changed? false, new_record? false, persisted? true, destroyed? false
+  after_commit changed? false, new_record? false, persisted? true, destroyed? false
+ update
+  before_validation changed? true, new_record? false, persisted? true, destroyed? false
+  before_save changed? true, new_record? false, persisted? true, destroyed? false
+  before_update changed? true, new_record? false, persisted? true, destroyed? false
+  sends update {_id: an id} {$set: {name: "b", updated_at: now}}
+  after_update changed? false, new_record? false, persisted? true, destroyed? false
+  after_save changed? false, new_record? false, persisted? true, destroyed? false
+  after_commit changed? false, new_record? false, persisted? true, destroyed? false
+  true
+ nothing changed
+  before_validation changed? false, new_record? false, persisted? true, destroyed? false
+  before_save changed? false, new_record? false, persisted? true, destroyed? false
+  before_update changed? false, new_record? false, persisted? true, destroyed? false
+  after_update changed? false, new_record? false, persisted? true, destroyed? false
+  after_save changed? false, new_record? false, persisted? true, destroyed? false
+  after_commit changed? false, new_record? false, persisted? true, destroyed? false
+  true
+ invalid
+  before_validation changed? true, new_record? false, persisted? true, destroyed? false
+  false
+ changed in before_update
+  before_validation changed? true, new_record? false, persisted? true, destroyed? false
+  before_save changed? true, new_record? false, persisted? true, destroyed? false
+  before_update changed? true, new_record? false, persisted? true, destroyed? false
+  sends update {_id: an id} {$set: {name: "changed in before_update", updated_at: now, lifts: 7}}
+  after_update changed? false, new_record? false, persisted? true, destroyed? false
+  after_save changed? false, new_record? false, persisted? true, destroyed? false
+  after_commit changed? false, new_record? false, persisted? true, destroyed? false
+  true
+  before_validation changed? true, new_record? false, persisted? true, destroyed? false
+  before_save changed? true, new_record? false, persisted? true, destroyed? false
+  before_update changed? true, new_record? false, persisted? true, destroyed? false
+  sends update {_id: an id} {$set: {name: "c", updated_at: now}}
+  after_update changed? false, new_record? false, persisted? true, destroyed? false
+  after_save changed? false, new_record? false, persisted? true, destroyed? false
+  after_commit changed? false, new_record? false, persisted? true, destroyed? false
+ halted in before_save
+  before_validation changed? true, new_record? false, persisted? true, destroyed? false
+  before_save changed? true, new_record? false, persisted? true, destroyed? false
+  after_commit changed? true, new_record? false, persisted? true, destroyed? false
+  false
+  new_record? false, persisted? true, destroyed? false, changed? true, errors []
+ halted in before_update
+  before_validation changed? true, new_record? false, persisted? true, destroyed? false
+  before_save changed? true, new_record? false, persisted? true, destroyed? false
+  before_update changed? true, new_record? false, persisted? true, destroyed? false
+  after_commit changed? true, new_record? false, persisted? true, destroyed? false
+  false
+  new_record? false, persisted? true, destroyed? false, changed? true, errors []
+  after_initialize "halted in before_save"
+ halted in before_save, a new one
+  before_validation changed? true, new_record? true, persisted? false, destroyed? false
+  before_save changed? true, new_record? true, persisted? false, destroyed? false
+  after_commit changed? true, new_record? true, persisted? false, destroyed? false
+  false
+ halted in before_create
+  before_validation changed? true, new_record? true, persisted? false, destroyed? false
+  before_save changed? true, new_record? true, persisted? false, destroyed? false
+  before_create changed? true, new_record? true, persisted? false, destroyed? false
+  after_commit changed? true, new_record? true, persisted? false, destroyed? false
+  false
+  before_validation changed? true, new_record? false, persisted? true, destroyed? false
+  before_save changed? true, new_record? false, persisted? true, destroyed? false
+  before_update changed? true, new_record? false, persisted? true, destroyed? false
+  after_commit changed? true, new_record? false, persisted? true, destroyed? false
+  raises Mongoid::Errors::Callback
+
+message:
+  Calling save! on Crane resulted in a false return from a callback.
+summary:
+  If a before callback returns false when using Document.create!, Document#save!, or Document#update_attributes! this error will get raised since the document did not actually get saved.
+resolution:
+  Double check all before callbacks to make sure they are not unintentionally returning false.
+  before_validation changed? true, new_record? false, persisted? true, destroyed? false
+  before_save changed? true, new_record? false, persisted? true, destroyed? false
+  before_update changed? true, new_record? false, persisted? true, destroyed? false
+  after_commit changed? true, new_record? false, persisted? true, destroyed? false
+  raises Mongoid::Errors::Callback
+
+message:
+  Calling update_attributes! on Crane resulted in a false return from a callback.
+summary:
+  If a before callback returns false when using Document.create!, Document#save!, or Document#update_attributes! this error will get raised since the document did not actually get saved.
+resolution:
+  Double check all before callbacks to make sure they are not unintentionally returning false.
+  after_initialize "c"
+  new_record? false, persisted? true, destroyed? false, changed? false, errors []
+  cranes: 1
+    {_id: an id, name: "c", updated_at: now, created_at: now, lifts: 7}
+
+== only before_update changes something
+  after_initialize "a"
+  before_validation changed? true, new_record? true, persisted? false, destroyed? false
+  before_save changed? true, new_record? true, persisted? false, destroyed? false
+  before_create changed? true, new_record? true, persisted? false, destroyed? false
+  after_save changed? false, new_record? false, persisted? true, destroyed? false
+  after_commit changed? false, new_record? false, persisted? true, destroyed? false
+ nothing changed
+  before_validation changed? false, new_record? false, persisted? true, destroyed? false
+  before_save changed? false, new_record? false, persisted? true, destroyed? false
+  before_update changed? false, new_record? false, persisted? true, destroyed? false
+  sends update {_id: an id} {$set: {lifts: 7}}
+  after_update changed? false, new_record? false, persisted? true, destroyed? false
+  after_save changed? false, new_record? false, persisted? true, destroyed? false
+  after_commit changed? false, new_record? false, persisted? true, destroyed? false
+  true
+  cranes: 2
+    {_id: an id, name: "c", updated_at: now, created_at: now, lifts: 7}
+    {_id: an id, name: "a", lifts: 7, updated_at: now, created_at: now}
+
+== commit callbacks
+ a halted create
+  after_update_commit
+  false
+ a create
+  after_create_commit
+  true
+ a halted update after it
+  after_create_commit
+  false
+ a halted destroy after it
+  after_create_commit
+  false
+ an update
+  sends update {_id: an id} {$set: {name: "b"}}
+  after_update_commit
+  true
+ a halted update
+  after_update_commit
+  false
+ a halted destroy
+  after_update_commit
+  false
+ a destroy
+  sends delete {_id: an id}
+  after_destroy_commit
+  true
+ a save after it
+  after_destroy_commit
+  true
+
+== destroy
+  after_initialize "gone"
+  before_validation changed? true, new_record? true, persisted? false, destroyed? false
+  before_save changed? true, new_record? true, persisted? false, destroyed? false
+  before_create changed? true, new_record? true, persisted? false, destroyed? false
+  after_save changed? false, new_record? false, persisted? true, destroyed? false
+  after_commit changed? false, new_record? false, persisted? true, destroyed? false
+ a stored document
+  before_destroy changed? false, new_record? false, persisted? true, destroyed? false
+  sends delete {_id: an id}
+  after_destroy changed? false, new_record? false, persisted? false, destroyed? true
+  after_commit changed? false, new_record? false, persisted? false, destroyed? true
+  true
+  new_record? false, persisted? false, destroyed? true, changed? false, errors []
+ again
+  before_destroy changed? false, new_record? false, persisted? false, destroyed? true
+  sends delete {_id: an id}
+  after_destroy changed? false, new_record? false, persisted? false, destroyed? true
+  after_commit changed? false, new_record? false, persisted? false, destroyed? true
+  true
+  raises Mongoid::Errors::DocumentNotFound
+
+message:
+  Document(s) not found for class Crane with id(s) <id>.
+summary:
+  When calling Crane.find with an id or array of ids, each parameter must match a document in the database or this error will be raised. The search was for the id(s): <id> ... (1 total) and the following ids were not found: <id>.
+resolution:
+  Search for an id that is in the database or set the Mongoid.raise_not_found_error configuration option to false, which will cause nil to be returned instead of raising this error when searching for a single id, or only the matched documents when searching for multiples.
+ save after it
+  before_validation changed? false, new_record? false, persisted? false, destroyed? true
+  before_save changed? false, new_record? false, persisted? false, destroyed? true
+  before_update changed? false, new_record? false, persisted? false, destroyed? true
+  after_update changed? false, new_record? false, persisted? false, destroyed? true
+  after_save changed? false, new_record? false, persisted? false, destroyed? true
+  after_commit changed? false, new_record? false, persisted? false, destroyed? true
+  true
+  new_record? false, persisted? false, destroyed? true, changed? false, errors []
+  "gone"
+  raises FrozenError
+  raises FrozenError
+  raises FrozenError
+  after_initialize "halted in before_destroy"
+  before_validation changed? true, new_record? true, persisted? false, destroyed? false
+  before_save changed? true, new_record? true, persisted? false, destroyed? false
+  before_create changed? true, new_record? true, persisted? false, destroyed? false
+  after_save changed? false, new_record? false, persisted? true, destroyed? false
+  after_commit changed? false, new_record? false, persisted? true, destroyed? false
+ halted
+  before_destroy changed? false, new_record? false, persisted? true, destroyed? false
+  after_commit changed? false, new_record? false, persisted? true, destroyed? false
+  false
+  new_record? false, persisted? true, destroyed? false, changed? false, errors []
+  before_destroy changed? false, new_record? false, persisted? true, destroyed? false
+  after_commit changed? false, new_record? false, persisted? true, destroyed? false
+  raises Mongoid::Errors::DocumentNotDestroyed
+
+message:
+  Crane with id BSON::ObjectId('<id>') was not destroyed.
+summary:
+  When calling Crane#destroy! and a callback halts the destroy callback chain by returning a false value, the deletion will not actually occur.
+resolution:
+  Check the before/after destroy callbacks to ensure that the return values are truthy for the chain to continue.
+ destroy!
+  before_destroy changed? true, new_record? false, persisted? true, destroyed? false
+  sends delete {_id: an id}
+  after_destroy changed? true, new_record? false, persisted? false, destroyed? true
+  after_commit changed? true, new_record? false, persisted? false, destroyed? true
+  true
+  new_record? false, persisted? false, destroyed? true, changed? true, errors []
+  after_initialize "never saved"
+ a new document
+  before_destroy changed? true, new_record? true, persisted? false, destroyed? false
+  sends delete {_id: an id}
+  after_destroy changed? true, new_record? true, persisted? false, destroyed? true
+  after_commit changed? true, new_record? true, persisted? false, destroyed? true
+  true
+  new_record? true, persisted? false, destroyed? true, changed? true, errors []
+  cranes: 2
+    {_id: an id, name: "c", updated_at: now, created_at: now, lifts: 7}
+    {_id: an id, name: "a", lifts: 7, updated_at: now, created_at: now}
+
+== delete
+  after_initialize "first"
+  before_validation changed? true, new_record? true, persisted? false, destroyed? false
+  before_save changed? true, new_record? true, persisted? false, destroyed? false
+  before_create changed? true, new_record? true, persisted? false, destroyed? false
+  after_save changed? false, new_record? false, persisted? true, destroyed? false
+  after_commit changed? false, new_record? false, persisted? true, destroyed? false
+  after_initialize "second"
+  before_validation changed? true, new_record? true, persisted? false, destroyed? false
+  before_save changed? true, new_record? true, persisted? false, destroyed? false
+  before_create changed? true, new_record? true, persisted? false, destroyed? false
+  after_save changed? false, new_record? false, persisted? true, destroyed? false
+  after_commit changed? false, new_record? false, persisted? true, destroyed? false
+ a stored document
+  sends delete {_id: an id}
+  true
+  new_record? false, persisted? false, destroyed? true, changed? false, errors []
+ again
+  sends delete {_id: an id}
+  true
+  after_initialize "never saved"
+ a new document
+  sends delete {_id: an id}
+  true
+  new_record? true, persisted? false, destroyed? true, changed? true, errors []
+  cranes: 3
+    {_id: an id, name: "c", updated_at: now, created_at: now, lifts: 7}
+    {_id: an id, name: "a", lifts: 7, updated_at: now, created_at: now}
+    {_id: an id, name: "second", updated_at: now, created_at: now}
+
+== reload
+  sends update {_id: an id} {$set: {name: "z", wt: 8, tags: ["new"], updated_at: now}}
+  true
+  new_record? false, persisted? true, destroyed? false, changed? false, errors []
+  "z" 8 1.5 ["new"]
+ nothing changed
+  true
+  sends update {_id: an id} {$unset: {wt: true}, $set: {updated_at: now}}
+  nil false
+  new_record? false, persisted? true, destroyed? false, changed? false, errors ["Name can't be blank"]
+  sends delete {}
+  new_record? false, persisted? true, destroyed? false, changed? true, errors []
+  "old" "A"
+ a default it lacks
+  sends update {_id: ID} {$set: {grade: "A", slots: [], open: false}}
+  true
+  sends delete {_id: an id}
+  raises Mongoid::Errors::DocumentNotFound
+
+message:
+  Document(s) not found for class Crate with id(s) <id>.
+summary:
+  When calling Crate.find with an id or array of ids, each parameter must match a document in the database or this error will be raised. The search was for the id(s): <id> (1 total) and the following ids were not found: <id>.
+resolution:
+  Search for an id that is in the database or set the Mongoid.raise_not_found_error configuration option to false, which will cause nil to be returned instead of raising this error when searching for a single id, or only the matched documents when searching for multiples.
+  new_record? false, persisted? true, destroyed? false, changed? false, errors ["Name can't be blank"]
+  "z"
+  raises Mongoid::Errors::DocumentNotFound
+
+message:
+  Document(s) not found for class Crate with id(s) <id>.
+summary:
+  When calling Crate.find with an id or array of ids, each parameter must match a document in the database or this error will be raised. The search was for the id(s): <id> (1 total) and the following ids were not found: <id>.
+resolution:
+  Search for an id that is in the database or set the Mongoid.raise_not_found_error configuration option to false, which will cause nil to be returned instead of raising this error when searching for a single id, or only the matched documents when searching for multiples.
+  raises Mongoid::Errors::DocumentNotFound
+
+message:
+  Document(s) not found for class Crate with id(s) <id>.
+summary:
+  When calling Crate.find with an id or array of ids, each parameter must match a document in the database or this error will be raised. The search was for the id(s): <id> (1 total) and the following ids were not found: <id>.
+resolution:
+  Search for an id that is in the database or set the Mongoid.raise_not_found_error configuration option to false, which will cause nil to be returned instead of raising this error when searching for a single id, or only the matched documents when searching for multiples.
+
+== a document that is no longer there
+  sends delete {_id: an id}
+ update
+  sends update {_id: an id} {$set: {name: "b", updated_at: now}}
+  true
+  new_record? false, persisted? true, destroyed? false, changed? false, errors []
+ destroy
+  sends delete {_id: an id}
+  true
+  crates: 8
+    {_id: an id, name: "e", wt: 5, rate: 1.0, price: decimal 3.0, sealed: false, due: 2026-01-02T00:00:00.000Z, day: 2026-01-03T00:00:00.000Z, owner: ID, tags: [1], extra: {b: 1}, updated_at: now, created_at: 2026-01-02T00:00:00.000Z}
+    {_id: an id, name: "c", wt: 1, rate: 1.5, price: decimal 1.0, sealed: true, due: 2026-01-02T03:04:05.000Z, day: 2026-01-02T00:00:00.000Z, owner: ID, tags: ["x", {deep: [1, 2]}], extra: {a: 1, b: [1]}, updated_at: now, created_at: now}
+    {_id: an id, name: "g", wt: 9, rate: 4.5, price: decimal 1.0, sealed: true, due: 2026-01-02T03:04:05.000Z, day: 2026-01-02T00:00:00.000Z, owner: ID, tags: ["x", {deep: [1, 2]}], extra: {a: 1, b: [1]}, updated_at: now, created_at: now}
+    {_id: an id, name: "b", due: 2026-01-02T03:00:00.123Z, tags: [1, 2], updated_at: now, created_at: now}
+    {_id: an id, name: "c", wt: 2, rate: 1.5, price: decimal 1.0, sealed: true, due: 2026-01-02T03:04:05.000Z, day: 2026-01-02T00:00:00.000Z, owner: ID, tags: [1.0, 2, 3], extra: {a: 1, b: [1, 2], c: nil}, updated_at: now, created_at: now}
+    {_id: an id, name: "a", wt: 2147483648, rate: Infinity, price: decimal 1.1, sealed: true, due: 2026-01-02T03:00:00.123Z, day: 2026-01-02T00:00:00.000Z, owner: ID, tags: ["x", {deep: [1, 2]}], extra: {a: 1, b: [1]}, updated_at: now, created_at: now}
+    {_id: an id, name: "d", price: decimal 1.0, sealed: true, due: 2026-01-02T03:04:05.000Z, day: 2026-01-02T00:00:00.000Z, owner: ID, extra: {a: 1, b: [1]}, updated_at: now, created_at: now, rate: 1.5}
+    {_id: an id, name: "n", updated_at: now, created_at: now}
+
+== another id
+  raises Mongoid::Errors::ImmutableAttribute
+
+message:
+  Attempted to change the immutable attribute '_id' with the value: <id>.
+summary:
+  Immutable attributes can only have values set when the document is a new record.
+resolution:
+  Do not attempt to update the value of '_id' after the document is persisted.
+  raises Mongoid::Errors::ImmutableAttribute
+
+message:
+  Attempted to change the immutable attribute '_id' with the value: <id>.
+summary:
+  Immutable attributes can only have values set when the document is a new record.
+resolution:
+  Do not attempt to update the value of '_id' after the document is persisted.
+  raises Mongoid::Errors::DocumentNotFound
+ the same id as text
+  true
+
+== read-only
+  raises Mongoid::Errors::ReadonlyDocument
+
+message:
+  Attempted to persist a readonly document of class 'Crate'.
+summary:
+  Documents that are marked readonly cannot be persisted.
+resolution:
+  Don't attempt to persist documents that are flagged as readonly.
+  raises Mongoid::Errors::ReadonlyDocument
+
+message:
+  Attempted to persist a readonly document of class 'Crate'.
+summary:
+  Documents that are marked readonly cannot be persisted.
+resolution:
+  Don't attempt to persist documents that are flagged as readonly.
+  raises Mongoid::Errors::ReadonlyDocument
+
+message:
+  Attempted to persist a readonly document of class 'Crate'.
+summary:
+  Documents that are marked readonly cannot be persisted.
+resolution:
+  Don't attempt to persist documents that are flagged as readonly.
+  raises Mongoid::Errors::ReadonlyDocument
+
+message:
+  Attempted to persist a readonly document of class 'Crate'.
+summary:
+  Documents that are marked readonly cannot be persisted.
+resolution:
+  Don't attempt to persist documents that are flagged as readonly.
+  true
+  "a"
+  raises Mongoid::Errors::ReadonlyDocument
+
+message:
+  Attempted to persist a readonly document of class 'Crate'.
+summary:
+  Documents that are marked readonly cannot be persisted.
+resolution:
+  Don't attempt to persist documents that are flagged as readonly.
+
+== the timestamps
+ updated_at alone
+  sends update {_id: an id} {$set: {text: "b", updated_at: now}}
+  true
+ created_at alone
+  sends update {_id: an id} {$set: {text: "b"}}
+  true
+ both
+  sends update {_id: an id} {$set: {name: "b", updated_at: now}}
+  true
+  2026-01-02T00:00:00.000Z now
