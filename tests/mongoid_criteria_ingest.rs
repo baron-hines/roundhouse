@@ -210,21 +210,15 @@ fn every_spelling_makes_the_query_mongoid_sends() {
 /// The queries documents-design.md §2.1 lists. Each is in the recording, by every name it has.
 #[test]
 fn the_recording_has_every_query_in_scope() {
-    for method in [
-        "all", "find", "find_by", "where", "in", "nin", "gt", "gte", "lt", "lte", "ne", "order", "order_by", "limit", "skip", "first", "last",
-        "count", "exists?", "pluck", "distinct",
-    ] {
-        let spelled = |(query, _): &(&str, &str)| query.contains(&format!(".{method}(")) || query.ends_with(&format!(".{method}"));
-        assert!(recorded().iter().any(spelled), "{method}");
+    let recorded = recorded();
+    let has = |text: String| recorded.iter().any(|(query, _)| query.contains(&text) || query.ends_with(text.trim_end_matches('(')));
+    for method in ["all", "find", "find_by", "where", "order", "order_by", "limit", "skip", "first", "last", "count", "exists?", "pluck", "distinct"] {
+        assert!(has(format!(".{method}(")), "{method}");
     }
     for operator in ["gt", "gte", "lt", "lte", "ne", "in", "nin"] {
-        for spelling in [format!("(:weight_tons.{operator} =>"), format!("(:name.{operator} =>")] {
-            let hash = format!("{{ \"${operator}\" =>");
-            if recorded().iter().any(|(query, _)| query.contains(&spelling)) {
-                assert!(recorded().iter().any(|(query, _)| query.contains(&hash)), "{hash}");
-            }
+        for spelling in [format!("(:weight_tons.{operator} =>"), format!("{{ \"${operator}\" =>"), format!("Shipment.{operator}(")] {
+            assert!(has(spelling.replace(":weight_tons", if operator.contains("in") { ":name" } else { ":weight_tons" })), "{spelling}");
         }
-        assert!(recorded().iter().any(|(query, _)| query.contains(&format!(".{operator} =>"))), "{operator}");
     }
 }
 
@@ -368,6 +362,45 @@ fn what_is_not_a_query_is_not_refused() {
     }
     let found = refusals(app_with("  def self.sum(of) = of\n  def self.total = sum(1)\n", &[]));
     assert_eq!(found, Vec::<String>::new());
+}
+
+/// The emit of both targets takes every query there is, and makes SQL of none.
+#[test]
+fn no_query_is_emitted_as_sql() {
+    let bodies: String = recorded().iter().enumerate().map(|(i, (query, _))| format!("  def query_{i}\n    {query}\n  end\n")).collect();
+    let service = format!("class Queries\n{bodies}end\n");
+    let scope = "  scope :heavy, -> { where(:weight_tons.gt => 100).order_by(name: 1) }\n  def self.next_page = heavy.skip(10).limit(5)\n";
+    let shipment = format!("class Shipment\n  include Mongoid::Document\n{FIELDS}{scope}end\n");
+    let controller = "class ShipmentsController < ApplicationController\n  def index\n    @shipments = Shipment.where(:rate.gt => 1).order_by(name: 1)\n    \
+                      @first = Shipment.find_by(name: params[:name])\n    head :ok\n  end\nend\n";
+    let dir = std::env::temp_dir().join(format!("mongoid-criteria-{}", std::process::id()));
+    for (path, text) in [
+        ("Gemfile", "gem \"rails\"\ngem \"mongoid\"\n"),
+        ("config/mongoid.yml", "test:\n  clients:\n    default:\n      uri: mongodb://127.0.0.1:27017/test\n"),
+        ("config/routes.rb", "Rails.application.routes.draw do\n  resources :shipments, only: [:index]\nend\n"),
+        ("app/controllers/application_controller.rb", "class ApplicationController < ActionController::Base\nend\n"),
+        ("app/controllers/shipments_controller.rb", controller),
+        ("app/models/shipment.rb", &shipment),
+        ("app/services/queries.rb", &service),
+    ] {
+        let path = dir.join("app").join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).expect("a source directory");
+        std::fs::write(path, text).expect("a source file");
+    }
+    for target in ["ruby", "spinel"] {
+        let out = dir.join(target);
+        let run = std::process::Command::new(env!("CARGO_BIN_EXE_roundhouse"))
+            .args(["--target", target, "--allow-unsupported", "-o"])
+            .args([&out, &dir.join("app")])
+            .output()
+            .expect("run roundhouse");
+        assert!(run.status.success(), "{target}: {}", String::from_utf8_lossy(&run.stderr));
+        for path in ["app/models/shipment.rb", "app/services/queries.rb", "app/controllers/shipments_controller.rb"] {
+            let text = std::fs::read_to_string(out.join(path)).unwrap_or_else(|e| panic!("{target} {path}: {e}"));
+            assert!(!text.contains("SELECT") && !text.contains("Db."), "{target} {path}:\n{text}");
+        }
+    }
+    std::fs::remove_dir_all(&dir).expect("remove the trees");
 }
 
 /// Chains known only as the program runs, which are Phase 33's: no query is made of part of one.
