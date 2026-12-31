@@ -43,7 +43,7 @@ use crate::App;
 use crate::dialect::{MethodDef, Model, ModelBodyItem};
 use crate::expr::{Expr, ExprNode};
 use crate::ident::Symbol;
-use crate::lower::model_to_library::markers::is_abstract_class;
+use crate::lower::model_to_library::markers::{body_item_accessor_methods_at, is_abstract_class};
 use crate::lower::model_to_library::{model_defines_instance_method, model_defines_writer};
 use crate::schema::Schema;
 use crate::span::Span;
@@ -128,6 +128,11 @@ fn declaration(expr: &Expr) -> Option<(Symbol, Symbol)> {
     Some((interned_name(new)?, interned_name(old)?))
 }
 
+/// The methods `model`'s `attr_reader`, `attr_writer` and `attr_accessor` give it.
+fn accessor_methods(model: &Model) -> Vec<String> {
+    (0..model.body.len()).flat_map(|at| body_item_accessor_methods_at(model, at)).collect()
+}
+
 fn identifier(name: &str) -> bool {
     let mut chars = name.chars();
     chars.next().is_some_and(|c| c == '_' || c.is_ascii_lowercase()) && chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
@@ -144,12 +149,27 @@ pub(super) fn expand(app: &mut App) {
             {
                 // Rails' alias reads and writes the stored column (`_read_attribute`), past an accessor the model
                 // writes for it: that one's `super`, the generated accessor (`ingest::column_accessors`).
-                let read = if model_defines_instance_method(model, &old) { format!("_read_{old}_raw") } else { format!("self.{old}") };
-                let write = if model_defines_writer(model, &old) { format!("_write_{old}_raw(value)") } else { format!("self.{old} = value") };
+                // An `attr_accessor` over either name of a document's field takes that name's accessor only.
+                let accessors = if model.storage.is_relational() { Vec::new() } else { accessor_methods(model) };
+                let replaced = |name: String| accessors.contains(&name);
+                let read = if replaced(old.to_string()) {
+                    format!("self[{:?}]", new.as_str())
+                } else if model_defines_instance_method(model, &old) {
+                    format!("_read_{old}_raw")
+                } else {
+                    format!("self.{old}")
+                };
+                let write = if replaced(format!("{old}=")) {
+                    format!("self[{:?}] = value", new.as_str())
+                } else if model_defines_writer(model, &old) {
+                    format!("_write_{old}_raw(value)")
+                } else {
+                    format!("self.{old} = value")
+                };
                 let source =
                     format!("def {new}\n  {read}\nend\n\ndef {new}=(value)\n  {write}\nend\n\ndef {new}?\n  {old}?\nend\n");
                 for method in methods(&source, expr.span) {
-                    if !model_defines_instance_method(model, &method.name) {
+                    if !model_defines_instance_method(model, &method.name) && !replaced(method.name.to_string()) {
                         at += 1;
                         model.body.insert(at, ModelBodyItem::Method { method, leading_comments: Vec::new(), leading_blank_line: false });
                     }

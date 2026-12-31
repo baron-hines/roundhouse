@@ -50,6 +50,8 @@ jobs:
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '4.0.9'
+      # What an emitted `has_secure_password` hashes with.
+      - run: gem install --no-document bcrypt -v 3.1.22
       # bson first: mongo takes any 5.x, and would pick the newest.
       - run: gem install --no-document bson -v 5.2.1
       - run: gem install --no-document mongo -v 2.26.0

@@ -41,7 +41,7 @@ pub(crate) fn push_secure_password_methods(methods: &mut Vec<MethodDef>, model: 
     let Some(attr) = secure_password_attr(&model.body) else {
         return;
     };
-    let digest = digest_column(model, &attr);
+    let digest = Digest::of(model, &attr);
     let confirmation = Symbol::from(format!("{}_confirmation", attr.as_str()));
     // Rails names the authenticator after the attribute, except the
     // default `password` which gets the bare `authenticate`.
@@ -81,7 +81,7 @@ pub(crate) fn push_secure_password_methods(methods: &mut Vec<MethodDef>, model: 
         model,
         Symbol::from(format!("{}=", attr.as_str())),
         vec![Param::positional(plain.clone())],
-        plaintext_writer_body(&attr, &digest, holds_nil(model, &digest)),
+        plaintext_writer_body(&attr, &digest, holds_nil(model, &digest.column)),
         Some(fn_sig(vec![(plain, Ty::Str)], Ty::Nil)),
         AccessorKind::Method,
         true,
@@ -158,14 +158,36 @@ pub(crate) fn digest_column(model: &Model, attr: &Symbol) -> Symbol {
     crate::ingest::alias_attribute::method_column(model, &format!("{}_digest", attr.as_str()))
 }
 
+/// Where the macro keeps a digest: a row's column variable, and a document's field by its reader and writer, since a
+/// document has no variable by the field's name (`lower::document_accessors`).
+pub(crate) struct Digest {
+    column: Symbol,
+    field: bool,
+}
+
+impl Digest {
+    pub(crate) fn of(model: &Model, attr: &Symbol) -> Self {
+        Digest { column: digest_column(model, attr), field: !model.storage.is_relational() }
+    }
+
+    pub(crate) fn read(&self) -> Expr {
+        if self.field { send(Some(sp_expr(ExprNode::SelfRef)), self.column.as_str(), vec![]) } else { ivar_read(&self.column) }
+    }
+
+    fn target(&self) -> LValue {
+        let name = self.column.clone();
+        if self.field { LValue::Attr { recv: sp_expr(ExprNode::SelfRef), name } } else { LValue::Ivar { name } }
+    }
+}
+
 /// `@<digest>.nil? || @<digest>.empty? ? nil : BCrypt::Password.new(@<digest>).salt`
 /// — Rails' `BCrypt::Password.new(digest).salt if digest.present?`.
-fn salt_body(digest: &Symbol) -> Expr {
+fn salt_body(digest: &Digest) -> Expr {
     let blank = digest_blank(digest);
     let wrapped = send(
         Some(sp_expr(ExprNode::Const { path: vec![Symbol::from("BCrypt"), Symbol::from("Password")] })),
         "new",
-        vec![ivar_read(digest)],
+        vec![digest.read()],
     );
     sp_expr(ExprNode::If {
         cond: blank,
@@ -464,9 +486,9 @@ pub fn apply_secure_password_super(app: &mut App) {
         }
         if rewritten {
             let plain = Symbol::from("unencrypted_password");
-            let digest = digest_column(model, &attr);
+            let digest = Digest::of(model, &attr);
             // Typed here: the analyzer has already run.
-            let mut body = plaintext_writer_body(&attr, &digest, holds_nil(model, &digest));
+            let mut body = plaintext_writer_body(&attr, &digest, holds_nil(model, &digest.column));
             type_writer_body(&mut body, &plain);
             let method = MethodDef {
                 visibility: crate::dialect::MethodVisibility::Public,
@@ -540,9 +562,16 @@ fn helper_name(attr: &Symbol) -> Symbol {
 fn includes_a_module(model: &Model) -> bool {
     model.body.iter().any(|item| {
         matches!(item, ModelBodyItem::Unknown { expr, .. }
-            if matches!(&*expr.node, ExprNode::Send { recv: None, method, .. }
-                if matches!(method.as_str(), "include" | "prepend")))
+            if matches!(&*expr.node, ExprNode::Send { recv: None, method, args, .. }
+                if matches!(method.as_str(), "include" | "prepend") && !args.iter().all(|a| of_every_document(model, a))))
     })
+}
+
+/// Mongoid's own modules and the macro's, which a document includes to have it.
+fn of_every_document(model: &Model, module: &Expr) -> bool {
+    let ExprNode::Const { path } = &*module.node else { return false };
+    let names: Vec<&str> = path.iter().map(|s| s.as_str()).filter(|s| !s.is_empty()).collect();
+    !model.storage.is_relational() && matches!(names[..], ["Mongoid", ..] | ["ActiveModel", "SecurePassword"])
 }
 
 /// Does `model` name a method `name`: a `def`, an association, or a
@@ -657,6 +686,7 @@ pub(crate) fn declared_attr(args: &[Expr]) -> Symbol {
     args.iter()
         .find_map(|a| match &*a.node {
             ExprNode::Lit { value: Literal::Sym { value } } => Some(value.clone()),
+            ExprNode::Lit { value: Literal::Str { value } } => Some(Symbol::from(value.as_str())),
             _ => None,
         })
         .unwrap_or_else(|| Symbol::from("password"))
@@ -679,13 +709,13 @@ fn plain_ivar_assign(name: &Symbol, param: &Symbol) -> Expr {
 
 /// `BCrypt::Password.new(@<digest>) == unencrypted_password ? self : false`, and false with no digest, as Rails asks
 /// `digest.present?` first: bcrypt raises for one that is no hash.
-fn authenticate_body(digest: &Symbol) -> Expr {
+fn authenticate_body(digest: &Digest) -> Expr {
     let wrapped = sp_expr(ExprNode::Send {
         recv: Some(sp_expr(ExprNode::Const {
             path: vec![Symbol::from("BCrypt"), Symbol::from("Password")],
         })),
         method: Symbol::from("new"),
-        args: vec![ivar_read(digest)],
+        args: vec![digest.read()],
         block: None,
         parenthesized: true,
     });
@@ -705,12 +735,12 @@ fn authenticate_body(digest: &Symbol) -> Expr {
 }
 
 /// `@<digest>.nil? || @<digest>.empty?`
-fn digest_blank(digest: &Symbol) -> Expr {
+fn digest_blank(digest: &Digest) -> Expr {
     sp_expr(ExprNode::BoolOp {
         op: crate::expr::BoolOpKind::Or,
         surface: crate::expr::BoolOpSurface::Symbol,
-        left: send(Some(ivar_read(digest)), "nil?", vec![]),
-        right: send(Some(ivar_read(digest)), "empty?", vec![]),
+        left: send(Some(digest.read()), "nil?", vec![]),
+        right: send(Some(digest.read()), "empty?", vec![]),
     })
 }
 
@@ -736,7 +766,7 @@ fn holds_nil(model: &Model, digest: &Symbol) -> bool {
 /// DIVERGENCE, nil: Rails also writes nil to the digest. The slot of a
 /// `null: false` column is a String, so there the digest is kept, and only
 /// the plaintext is cleared; a nullable one is cleared too.
-fn plaintext_writer_body(attr: &Symbol, digest: &Symbol, clears_digest: bool) -> Expr {
+fn plaintext_writer_body(attr: &Symbol, digest: &Digest, clears_digest: bool) -> Expr {
     let value_var = || {
         sp_expr(ExprNode::Var { id: VarId(0), name: Symbol::from("unencrypted_password") })
     };
@@ -765,7 +795,7 @@ fn plaintext_writer_body(attr: &Symbol, digest: &Symbol, clears_digest: bool) ->
         parenthesized: false,
     });
     let store_digest = sp_expr(ExprNode::Assign {
-        target: LValue::Ivar { name: digest.clone() },
+        target: digest.target(),
         value: digest_str,
     });
     let pred = |name: &str| sp_expr(ExprNode::Send {
@@ -784,7 +814,7 @@ fn plaintext_writer_body(attr: &Symbol, digest: &Symbol, clears_digest: bool) ->
         cond: pred("nil?"),
         then_branch: if clears_digest {
             let clear_digest = sp_expr(ExprNode::Assign {
-                target: LValue::Ivar { name: digest.clone() },
+                target: digest.target(),
                 value: sp_expr(ExprNode::Lit { value: Literal::Nil }),
             });
             sp_expr(ExprNode::Seq { exprs: vec![clear_plain, clear_digest] })

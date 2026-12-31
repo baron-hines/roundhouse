@@ -14484,14 +14484,7 @@ fn register_has_secure_password(
         if method.as_str() != "has_secure_password" {
             continue;
         }
-        // First positional symbol is the attribute name (kwargs like
-        // `validations: false` are Hash args, skipped by symbol_arg);
-        // default is `password`.
-        let attr = args
-            .iter()
-            .find_map(|a| symbol_arg(a))
-            .map(|s| s.as_str().to_string())
-            .unwrap_or_else(|| "password".to_string());
+        let attr = crate::lower::secure_password::declared_attr(args).to_string();
         methods
             .entry(Symbol::from(format!("{attr}=")))
             .or_insert(Ty::Str);

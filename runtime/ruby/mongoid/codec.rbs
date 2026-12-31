@@ -2,8 +2,11 @@
 module MongoidCodec
   def self.string: (untyped value) -> String?
   def self.integer: (untyped value) -> Integer?
+  def self.held_integer: (untyped value) -> Integer?
   def self.float: (untyped value) -> Float?
   def self.decimal: (untyped value) -> BSON::Decimal128?
+  def self.held_decimal: (untyped value) -> BSON::Decimal128?
+  def self.decimal_read: (untyped value) -> BigDecimal?
   def self.decimal_from_text: (String text) -> BSON::Decimal128?
   def self.boolean: (untyped value) -> bool?
   def self.time: (untyped value) -> Time?
@@ -13,5 +16,6 @@ module MongoidCodec
   def self.plain: (untyped value) -> untyped
   def self.kept: (untyped value) -> untyped
   def self.sent: (untyped value) -> untyped
+  def self.midnight: (Date day) -> Time
   def self.plain_document: (Hash[String, untyped] value) -> ActiveSupport::HashWithIndifferentAccess
 end

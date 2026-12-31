@@ -86,11 +86,12 @@ module ActiveRecord
         # /hottest dump: the user's settings blob holds a homepage
         # value, the JSON has no homepage key). Column storage = the
         # same-named ivar, or the `_raw` ivar the datetime lowering
-        # renames storage to.
+        # renames storage to, or a document's (`lower::document_accessors`).
         # Not by its ivar for an `attribute` name: its reader sets the ivar on the first read, applying the default.
         next unless declared.include?(n) ||
                     instance_variable_defined?("@#{n}") ||
-                    instance_variable_defined?("@#{n}_raw")
+                    instance_variable_defined?("@#{n}_raw") ||
+                    instance_variable_defined?("@__field_#{n}")
         if respond_to?(n)
           value = send(n)
           # Date-only JSON is YYYY-MM-DD. DateTime is a distinct

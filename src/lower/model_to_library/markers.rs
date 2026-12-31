@@ -652,6 +652,13 @@ pub(super) fn push_attr_accessor_methods(methods: &mut Vec<MethodDef>, model: &M
             let defines = |n: &Symbol| {
                 crate::lower::model_to_library::model_defines_instance_method(model, n)
             };
+            // Over a document's field it takes the place of the field's own: Mongoid defines those in a module, so the
+            // class's is found first, wherever it stands. `[]` and what is stored stay the field's.
+            if !model.storage.is_relational() {
+                methods.retain(|m| {
+                    m.receiver != MethodReceiver::Instance || !((want_reader && m.name == *name) || (want_writer && m.name == setter))
+                });
+            }
             if want_reader && !defines(name) && !methods.iter().any(|m| m.name == *name) {
                 methods.push(MethodDef {
                     visibility: crate::dialect::MethodVisibility::Public,

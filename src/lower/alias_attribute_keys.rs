@@ -95,6 +95,9 @@ struct Aliases {
     /// (`def self.where`), and its instance methods of an attribute or list call (`def [](name)`, `def pick(list)`).
     /// Ruby calls those, which receive the alias as written.
     own_calls: HashSet<(ClassId, &'static str, bool)>,
+    /// Whether the models are documents: each reads a field by either of its names, and has it by the stored one
+    /// (`has_attribute?`), so an attribute call keeps the name it gives.
+    documents: bool,
 }
 
 impl Aliases {
@@ -166,7 +169,8 @@ impl Aliases {
                 if instance { ATTRIBUTE.contains(&name) || LISTS.contains(&name) } else { !ATTRIBUTE.contains(&name) }
             })
             .collect();
-        Some(Aliases { of: out, tables, bases, own_calls })
+        let documents = app.models.iter().any(|m| !m.storage.is_relational());
+        Some(Aliases { of: out, tables, bases, own_calls, documents })
     }
 
     /// Whether a model writes an instance method of a list call (`def pick(list)`): there a receiver typed as the model
@@ -390,6 +394,9 @@ pub(super) fn reaches_own(sides: &[bool], method: &str, own: impl Fn(bool) -> bo
 /// A call that names a declared alias: the names it gives, and what it is made on.
 fn site(expr: &Expr, owner: Option<&ClassId>, side: Option<MethodReceiver>, aliases: &Aliases) -> Option<(Vec<Named>, Receiver)> {
     let ExprNode::Send { recv, method, args, .. } = &*expr.node else { return None };
+    if aliases.documents && ATTRIBUTE.contains(&method.as_str()) {
+        return None;
+    }
     let names = attribute_names(method.as_str(), args);
     if !names.iter().any(|named| aliases.any(&named.name)) {
         return None;

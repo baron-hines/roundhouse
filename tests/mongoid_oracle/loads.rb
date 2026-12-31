@@ -24,7 +24,8 @@ INPUTS = [
   'BSON::ObjectId.from_string("64b7f0c2a1d3e4f5a6b7c8d9")',
   '[]', '[1, BSON::Decimal128.new("1.50"), [Time.utc(2026, 12, 30)]]',
   '{}', '{ "a" => 1, "b" => { "c" => BSON::Decimal128.new("1.50") } }',
-  'BSON::Timestamp.new(5, 1)'
+  'BSON::Timestamp.new(5, 1)',
+  '1.0 / 0.0', '"NaN"', '"Infinity"', '"1234567890123456789012345678901234567890.5"'
 ].freeze
 
 def shown(value)

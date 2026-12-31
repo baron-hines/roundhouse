@@ -19,7 +19,7 @@
 //!   SPINEL_MONGO_REPO=https://github.com/baron-hines/spinel-mongo SPINEL_MONGO_REF=v0.3.1 \
 //!   cargo test --test mongoid_codec_runtime
 //!
-//! No server is needed. Without the gem, Spinel or the two SPINEL_MONGO
+//! No server is needed, but CRuby needs the `bcrypt` gem beside `mongo`. Without `mongo`, Spinel or the two SPINEL_MONGO
 //! variables a test says so and passes; with ROUNDHOUSE_MONGO_TEST_REQUIRED
 //! set it fails (tests/support/mongo_probe.rs).
 
@@ -141,6 +141,87 @@ const LOCKER: &str = r#"class Locker
 end
 "#;
 
+/// Read as JSON, which on CRuby finds a field by its variable.
+const SLIP: &str = r#"class Slip
+  include Mongoid::Document
+  field :name, type: String
+  field :n, type: Integer
+  field :rate, type: Float
+  field :at, type: Time
+  field :day, type: Date
+  field :tags, type: Array
+  field :ok, type: Mongoid::Boolean, default: false
+  field :none, type: String
+end
+"#;
+
+/// Its digest is a field.
+const ACCOUNT: &str = r#"class Account
+  include Mongoid::Document
+  include ActiveModel::SecurePassword
+  field :email, type: String
+  field :password_digest, type: String
+  has_secure_password
+end
+"#;
+
+/// The digest is stored by another name, and the model has a writer of its own.
+const MEMBER: &str = r#"class Member
+  include Mongoid::Document
+  include ActiveModel::SecurePassword
+  field :pwd, as: :password_digest, type: String
+  has_secure_password validations: false
+
+  def password=(value)
+    super(value.to_s.strip)
+  end
+end
+"#;
+
+/// Accessors by the names of fields, which take the place of the fields' own.
+const LEDGER: &str = r#"class Ledger
+  include Mongoid::Document
+  field :memo, type: String
+  field :note, type: String
+  field :tags, type: Array
+  attr_reader :memo
+  attr_accessor :note
+
+  def scribble(text)
+    @memo = text
+  end
+
+  def add(tag)
+    # Not `||=`, whose C for `[]` gcc refuses from Spinel.
+    self.tags = [] if tags.nil?
+    tags.push(tag)
+  end
+end
+"#;
+
+/// An accessor by one of a field's two names, which leaves the other.
+const TIN: &str = r#"class Tin
+  include Mongoid::Document
+  field :al, as: :long, type: String
+  attr_accessor :long
+end
+"#;
+const CAN: &str = r#"class Can
+  include Mongoid::Document
+  field :al, as: :long, type: String
+  attr_accessor :al
+end
+"#;
+
+/// The macro's name as a String.
+const VAULT: &str = r#"class Vault
+  include Mongoid::Document
+  include ActiveModel::SecurePassword
+  field :pin_digest, type: String
+  has_secure_password "pin", validations: false
+end
+"#;
+
 /// The app's own code, which the compiler types and rewrites.
 const BARRELS: &str = r#"class Barrels
   def self.filtered(barrel)
@@ -158,6 +239,82 @@ const BARRELS: &str = r#"class Barrels
     some = barrel.extra.select { |_, value| value == 1 }
     rest = barrel.extra.reject { |_, value| value == 1 }
     [some[:a], rest[:c][:d]]
+  end
+
+  def self.changed(barrel)
+    barrel.changed.sort
+  end
+
+  def self.before_cast(ledger)
+    [ledger.read_attribute_before_type_cast("memo"), ledger.read_attribute_before_type_cast(:nope)]
+  end
+
+  def self.given(record, names)
+    names.map { |name| record.read_attribute_before_type_cast(name) }
+  end
+
+  def self.weighed
+    barrel = Barrel.new(code: "x")
+    barrel["w"] = "abc"
+    [barrel.valid?, barrel.errors.to_a, barrel["w"], barrel.has_attribute?("w"), barrel.has_attribute?("weight"),
+     barrel.read_attribute_before_type_cast("w"), barrel.read_attribute_before_type_cast("weight")]
+  end
+
+  def self.unlocks?(vault, pin)
+    vault.authenticate_pin(pin) ? true : false
+  end
+
+  def self.json(slip)
+    slip.to_json
+  end
+
+  def self.json_but_id(slip)
+    slip.to_json(except: [:id, :_id])
+  end
+
+  def self.json_of_one(slip)
+    slip.to_json(only: [:name])
+  end
+
+  def self.json_of_a_list
+    [Slip.new(name: "c", n: 1)].to_json(only: [:name, :day])
+  end
+
+  def self.hash_but_id(slip)
+    slip.serializable_hash(except: [:id, :_id])
+  end
+
+  def self.hash_of(slip)
+    slip.serializable_hash(only: [:n, :day, :ok])
+  end
+
+  def self.hash_of_all(slip)
+    slip.serializable_hash
+  end
+
+  def self.opens?(account, password)
+    account.authenticate(password) ? true : false
+  end
+
+  def self.member?(member, password)
+    member.authenticate(password) ? true : false
+  end
+end
+"#;
+
+/// Only on CRuby: the compiler refuses `as_json` for Spinel, where a list of records whose class it can't tell drops
+/// the options of its `to_json`.
+const AS_JSON: &str = r#"class AsJson
+  def self.but_id(slip)
+    slip.as_json(except: [:id, :_id])
+  end
+
+  def self.of(slip)
+    slip.as_json(only: [:name, "at", :none])
+  end
+
+  def self.text_of_all(slip)
+    [slip].to_json(only: [:name])
   end
 end
 "#;
@@ -213,6 +370,77 @@ puts "days put in later: " + hex(r)
 s = Locker.new(_save_halted: ["disk"], owner: "Ada")
 s.id = HEX
 puts "fields apart from variables: " + [s.note, s.owner, s.valid?, s._save_halted].inspect + " " + hex(s)
+def sorted(hash)
+  hash.to_a.sort_by { |pair| pair[0] }.map { |pair| pair[0] + ": " + shown(pair[1]) }.join(", ")
+end
+new_slip = Slip.new(name: "a", n: 1, rate: 2.5, at: Time.utc(2026, 1, 2, 3, 4, 5), day: Date.new(2026, 1, 2), tags: ["x", nil])
+new_slip.id = 1
+old_slip = Slip.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "name" => "b", "n" => 5 })))
+[new_slip, old_slip].each do |slip|
+  puts "to_json: " + sorted(JSON.parse(Barrels.json_but_id(slip)))
+  puts "to_json, only: " + Barrels.json_of_one(slip)
+  puts "as_json, a list: " + AsJson.text_of_all(slip)
+  puts "as_json: " + sorted(AsJson.but_id(slip))
+  puts "as_json, only: " + sorted(AsJson.of(slip))
+  puts "serializable_hash: " + sorted(Barrels.hash_but_id(slip))
+  puts "serializable_hash, only: " + sorted(Barrels.hash_of(slip))
+end
+puts "a list, only: " + Barrels.json_of_a_list
+a1 = Account.new(email: "a@b", password: "secret", password_confirmation: "secret")
+a1.id = 1
+puts "a password: " + [a1.valid?, a1.password_digest.nil?, a1["password_digest"] == a1.password_digest, Barrels.opens?(a1, "secret"), Barrels.opens?(a1, "other"), a1.attributes.keys].inspect
+a2 = Account.__from_bson_document(BSON.decode(BSON.encode(a1.__to_bson_document)))
+puts "once loaded: " + [a2.valid?, a2.password.nil?, Barrels.opens?(a2, "secret"), Barrels.opens?(a2, "other"), a2.password_digest == a1.password_digest].inspect
+a2.password = ""
+puts "a blank one: " + [Barrels.opens?(a2, "secret"), a2.password_digest == a1.password_digest].inspect
+a2.password = "new"
+a3 = Account.__from_bson_document(BSON.decode(BSON.encode(a2.__to_bson_document)))
+puts "another: " + [Barrels.opens?(a3, "new"), Barrels.opens?(a3, "secret"), a3.attributes.keys].inspect
+a3.password = nil
+puts "none: " + [a3.password_digest, Barrels.opens?(a3, "new"), a3.valid?, a3.errors.to_a].inspect + " " + hex(a3)
+a4 = Account.new(email: "a@b")
+puts "never one: " + [a4.valid?, a4.errors.to_a, a4.attributes.key?("password_digest")].inspect
+m1 = Member.new(password: " x ")
+m2 = Member.__from_bson_document(BSON.decode(BSON.encode(m1.__to_bson_document)))
+puts "by another name: " + [m1.attributes.keys, m1.password, Barrels.member?(m2, "x"), Barrels.member?(m2, " x ")].inspect
+u = Ledger.new(memo: "x", note: "y")
+u.id = 1
+u.add(1)
+puts "an accessor of the model's: " + [u.memo, u[:memo], u.note, u[:note], u.scribble("m"), u.memo, Barrels.before_cast(u)].inspect + " " + hex(u)
+v1 = Tin.new(al: "l", long: "m")
+v1.id = 1
+puts "an accessor by a field's second name: " + [v1.al, v1.long, v1[:al], v1[:long], v1.al?].inspect + " " + hex(v1)
+v2 = Can.new(al: "l", long: "m")
+v2.id = 1
+puts "an accessor by its stored name: " + [v2.al, v2.long, v2[:al], v2[:long], v2.long?].inspect + " " + hex(v2)
+v3 = Vault.__from_bson_document(BSON.decode(BSON.encode(Vault.new(pin: "1").__to_bson_document)))
+puts "a password named by a String: " + [v3.attributes.keys, Barrels.unlocks?(v3, "1"), Barrels.unlocks?(v3, "2")].inspect
+w1 = Slip.new(name: 5, n: "7")
+w2 = Member.new(password_digest: 5)
+w2[:password_digest] = 6
+w3 = Slip.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "name" => 5 })))
+puts "as given: " + [Barrels.given(w1, ["name", :n, "none", :nope]), Barrels.given(w2, ["pwd", :password_digest]), Barrels.given(w3, ["name"])].inspect
+puts "given by its stored name: " + Barrels.weighed.inspect
+["1.50", "-0", "1E+3"].each do |digits|
+  held = BSON::Decimal128.new(digits)
+  w4 = Slip.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "name" => held, "n" => held, "rate" => held, "ok" => held }))).dup
+  w4.id = 1
+  puts "a copy of decimals: " + hex(w4)
+end
+puts "changed: " + Barrels.changed(Barrel.new(code: "x", extra: nil)).inspect
+t = Barrel.new(tags: [])
+t.id = 1
+t.tags.push(Date.new(1582, 10, 15), Date.new(1582, 10, 4), Date.new(1500, 1, 1), DateTime.new(1500, 1, 1, 2, 3, 4))
+puts "days before 1582-10-15: " + hex(t)
+[0.0 / 0.0, 1.0 / 0.0].each do |no_integer|
+  z = Barrel.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "w" => no_integer, "code" => "x" })))
+  puts "no Integer: " + z.code.to_s + " " + attempt { z.weight.to_s } + ", " + attempt { z[:w].to_s } + " " + hex(z)
+  z.weight = 4
+  puts "assigned over it: " + z.weight.to_s + " " + hex(z)
+end
+puts "no UTF-8: " + attempt { hex(Barrel.new(grade: "\xFF")) } + ", " + attempt { BSON.decode(["0f00000002670003000000fffe0000"].pack("H*")).to_s }
+puts "its JSON: " + Barrels.json(new_slip)
+puts "its Hash: " + Barrels.hash_of_all(old_slip).keys.inspect
 source = BSON::Document.new({ "_id" => 1, "w" => [[1]], "tags" => [[1]], "extra" => { "a" => [1] }, "legacy" => { "x" => [1] } })
 n = Barrel.__from_bson_document(source)
 sent = n.__to_bson_document
@@ -236,8 +464,8 @@ puts "a BigDecimal on either runtime: " + shown(l.price) + " " + hex(l)
 "#;
 
 /// Mongoid 9.1.1 prints the same for this program, with `instantiate` and `as_document` for the two methods, down to
-/// `fields apart from variables`. What follows is this codec's own: the gem never reads a
-/// Decimal128, nor spinel-mongo a BigDecimal.
+/// `no UTF-8`. What follows is this codec's own: Mongoid's JSON has `_id` for `id`, a field's stored name, and sorts them;
+/// the gem never reads a Decimal128, nor spinel-mongo a BigDecimal.
 const LOADED_PRINTS: &str = r#"read: ["low", 7, 7, 7, "A", "low!", false, ["new"]]
 of no field: {"x" => [1, nil]} BigDecimal 3.5 nil
 state: [true, false, "64b7f0c2a1d3e4f5a6b7c8d9", "low true;"]
@@ -261,6 +489,46 @@ decimals of no field: {"x" => [BigDecimal 1.5, {"y" => BigDecimal 2.0}]} BigDeci
 by a Symbol: BigDecimal 2.0 BigDecimal 2.0
 days put in later: {_id: objectId 64b7f0c2a1d3e4f5a6b7c8d9, w: int32 3, grade: string "A", tags: [int32 1, date 2026-01-02T00:00:00.000000Z, [date 2026-01-02T01:00:00.000000Z]], extra: {a: int32 1, d: {e: date 2026-01-03T00:00:00.000000Z}}, label: string "!", sealed: bool false}
 fields apart from variables: ["a note", "Ada", true, ["disk"]] {_id: objectId 64b7f0c2a1d3e4f5a6b7c8d9, _save_halted: [string "disk"], owner: string "Ada"}
+to_json: at: "2026-01-02T03:04:05.000Z", day: "2026-01-02", n: 1, name: "a", none: nil, ok: false, rate: 2.5, tags: ["x", nil]
+to_json, only: {"name":"a"}
+as_json, a list: [{"name":"a"}]
+as_json: at: "2026-01-02T03:04:05.000Z", day: "2026-01-02", n: 1, name: "a", none: nil, ok: false, rate: 2.5, tags: ["x", nil]
+as_json, only: at: "2026-01-02T03:04:05.000Z", name: "a", none: nil
+serializable_hash: at: Time 2026-01-02T03:04:05.000000Z, day: Date 2026-01-02, n: 1, name: "a", none: nil, ok: false, rate: 2.5, tags: ["x", nil]
+serializable_hash, only: day: Date 2026-01-02, n: 1, ok: false
+to_json: at: nil, day: nil, n: 5, name: "b", none: nil, ok: false, rate: nil, tags: nil
+to_json, only: {"name":"b"}
+as_json, a list: [{"name":"b"}]
+as_json: at: nil, day: nil, n: 5, name: "b", none: nil, ok: false, rate: nil, tags: nil
+as_json, only: at: nil, name: "b", none: nil
+serializable_hash: at: nil, day: nil, n: 5, name: "b", none: nil, ok: false, rate: nil, tags: nil
+serializable_hash, only: day: nil, n: 5, ok: false
+a list, only: [{"name":"c","day":null}]
+a password: [true, false, true, true, false, ["_id", "email", "password_digest"]]
+once loaded: [true, true, true, false, true]
+a blank one: [true, true]
+another: [true, false, ["_id", "email", "password_digest"]]
+none: [nil, false, false, ["Password can't be blank"]] {_id: int32 1, email: string "a@b", password_digest: null}
+never one: [false, ["Password can't be blank"], false]
+by another name: [["_id", "pwd"], "x", true, false]
+an accessor of the model's: [nil, "x", "y", nil, "m", "m", ["x", nil]] {_id: int32 1, memo: string "x", tags: [int32 1]}
+an accessor by a field's second name: ["l", "m", "l", "l", true] {_id: int32 1, al: string "l"}
+an accessor by its stored name: ["l", "m", "m", "m", true] {_id: int32 1, al: string "m"}
+a password named by a String: [["_id", "pin_digest"], true, false]
+as given: [[5, "7", nil, nil], [5, 6], [5]]
+given by its stored name: [false, ["Weight is not a number"], nil, true, false, "abc", nil]
+a copy of decimals: {_id: int32 1, name: string "1.5", n: int32 1, rate: double 1.5, ok: null}
+a copy of decimals: {_id: int32 1, name: string "-0.0", n: int32 0, rate: double -0.0, ok: null}
+a copy of decimals: {_id: int32 1, name: string "1000.0", n: int32 1000, rate: double 1000.0, ok: null}
+changed: ["_id", "code", "grade", "label", "sealed", "tags", "w"]
+days before 1582-10-15: {_id: int32 1, w: int32 3, grade: string "A", tags: [date 1582-10-15T00:00:00.000000Z, date 1582-10-14T00:00:00.000000Z, date 1500-01-10T00:00:00.000000Z, date 1500-01-10T02:03:04.000000Z], label: string "!", sealed: bool false}
+no Integer: x raises FloatDomainError, raises FloatDomainError {_id: int32 1, w: double NaN, code: string "x", grade: string "A", tags: [string "new"], label: string "x!", sealed: bool false}
+assigned over it: 4 {_id: int32 1, w: int32 4, code: string "x", grade: string "A", tags: [string "new"], label: string "x!", sealed: bool false}
+no Integer: x raises FloatDomainError, raises FloatDomainError {_id: int32 1, w: double Infinity, code: string "x", grade: string "A", tags: [string "new"], label: string "x!", sealed: bool false}
+assigned over it: 4 {_id: int32 1, w: int32 4, code: string "x", grade: string "A", tags: [string "new"], label: string "x!", sealed: bool false}
+no UTF-8: raises EncodingError, raises EncodingError
+its JSON: {"id":1,"name":"a","n":1,"rate":2.5,"at":"2026-01-02T03:04:05.000Z","day":"2026-01-02","tags":["x",null],"ok":false,"none":null}
+its Hash: ["id", "name", "n", "rate", "at", "day", "tags", "ok", "none"]
 nothing shared: {_id: int32 1, w: [[int32 1]], tags: [[int32 1]], extra: {a: [int32 1]}, legacy: {x: [int32 1]}, grade: string "A", label: string "!", sealed: bool false}
 filtered, by a Symbol: [1, 2]
 a Decimal128 on either runtime: BigDecimal 1.5 BigDecimal 1.5 {_id: decimal 1.50, old: decimal 1.50, w: int32 3, grade: string "A", tags: [string "new"], label: string "!", sealed: bool false}
@@ -275,7 +543,7 @@ fn codecs_on_cruby() {
     // The gem's names for what the driver's own BSON module has.
     let gem = "def BSON.encode(document)\n  BSON::Document.new(document).to_bson.to_s\nend\n\
                def BSON.decode(bytes)\n  BSON::Document.from_bson(BSON::ByteBuffer.new(bytes))\nend\n";
-    if let Some(printed) = on_cruby("codecs_on_cruby", app(), &program(gem, false)) {
+    if let Some(printed) = on_cruby("codecs_on_cruby", app().write("app/services/as_json.rb", AS_JSON), &program(gem, false)) {
         compare(&printed, false);
     }
 }
@@ -318,15 +586,13 @@ fn a_field_cant_take_a_name_of_the_runtimes() {
     let mut names = std::collections::BTreeSet::new();
     for target in [BuildTarget::Ruby, BuildTarget::Spinel] {
         let (tree, _) = app().emit(target);
-        let mut files = vec![tree.join("runtime"), tree.join("app/models/bare.rb")];
-        while let Some(path) = files.pop() {
-            if path.is_dir() {
-                files.extend(std::fs::read_dir(&path).expect("read the tree").map(|e| e.unwrap().path()));
-            } else if path.extension().is_some_and(|e| e == "rb") {
-                let text = std::fs::read_to_string(&path).expect("read the tree");
-                assert!(!text.contains("@__field_"), "{} has a variable a field may have", path.display());
-                names.extend(document_methods(&text));
-            }
+        let mut files = ruby_files(&tree.join("runtime"));
+        files.extend(ruby_files(&tree.join("app/models/bare.rb")));
+        for (path, text) in files {
+            // JSON looks for a field's own by its name.
+            let theirs = text.replace("instance_variable_defined?(\"@__field_#{n}\")", "");
+            assert!(!theirs.contains("@__field_"), "{} has a variable a field may have", path.display());
+            names.extend(document_methods(&text));
         }
     }
     // Enough of them that the search still works.
@@ -353,6 +619,142 @@ fn a_field_cant_take_a_name_of_the_runtimes() {
     // Not every field is refused.
     let errors = errors_of(&["at_raw", "_type", "_save_halted", "lock_version"]);
     assert!(!errors.iter().any(|e| e.contains("method of its own")), "{errors:?}");
+}
+
+/// A document has no variable `@name` for a field, so what reads one finds nil, and says nothing. The compiler's own code
+/// must not, for any of the macros a document takes, nor the runtime's, which makes such a name from a String.
+#[test]
+fn nothing_reads_a_field_by_a_plain_variable() {
+    const PROBE: &str = r#"class Probe
+  include Mongoid::Document
+  include Mongoid::Timestamps
+  include ActiveModel::SecurePassword
+  field :zq_text, type: String, default: "a"
+  field :zq_whole, type: Integer, default: -> { 1 }
+  field :zq_rate, type: Float
+  field :zq_exact, type: BigDecimal
+  field :zq_flag, type: Mongoid::Boolean, default: false
+  field :zq_day, type: Date
+  field :zq_time, type: Time
+  field :zq_stamp, type: DateTime
+  field :zq_ref, type: BSON::ObjectId
+  field :zq_list, type: Array
+  field :zq_table, type: Hash
+  field :zq_short, as: :zq_long, type: String
+  field :zq_secret_digest, type: String
+  has_secure_password :zq_secret
+  validates :zq_text, presence: true, length: { minimum: 1, maximum: 9 }, format: { with: /a/ }
+  validates :zq_whole, numericality: { greater_than: 0, only_integer: true }, comparison: { less_than: 9 }
+  validates :zq_rate, :zq_exact, numericality: { less_than: 5 }, allow_nil: true
+  validates :zq_flag, inclusion: { in: [true, false] }
+  validates :zq_long, exclusion: { in: ["b"] }, confirmation: true
+  validates :zq_list, absence: true, if: :zq_flag
+  validates :zq_table, acceptance: true, unless: -> { zq_flag }
+  broadcasts_to :zq_text
+  broadcasts_to ->(probe) { probe.zq_long }
+  validates_presence_of :zq_day, :zq_time, :zq_stamp, :zq_ref, on: :update
+  before_validation :tidy
+  delegate :length, to: :zq_text, prefix: true
+
+  def tidy
+    self.zq_text = zq_text.to_s.strip
+    self.zq_whole += 1
+    self.zq_list ||= []
+  end
+end
+"#;
+    const PROBES: &str = r#"class Probes
+  def self.all(probe)
+    probe.zq_whole += 1
+    probe.assign_attributes(zq_text: "a", zq_secret: "b")
+    [probe.to_json(only: [:zq_text]), probe.as_json, probe.serializable_hash, probe.changed, probe.changes, probe.zq_text_changed?,
+     probe.zq_text_was, probe.dup, probe.attributes, probe.valid?, probe.authenticate_zq_secret("b"), probe.zq_text_length, probe.inspect]
+  end
+end
+"#;
+    let app = || documents_app().write("app/models/probe.rb", PROBE).write("app/services/probes.rb", PROBES);
+    let fields = [
+        "zq_text", "zq_whole", "zq_rate", "zq_exact", "zq_flag", "zq_day", "zq_time", "zq_stamp", "zq_ref", "zq_list", "zq_table", "zq_long", "zq_short",
+        "zq_secret_digest", "cargo", "weight_tons", "hazardous",
+    ];
+    for target in [BuildTarget::Ruby, BuildTarget::Spinel] {
+        let mut read = Vec::new();
+        for (path, text) in ruby_files(&app().emit(target).0) {
+            // A form's parameters are a class of their own.
+            if path.ends_with("app/models/shipment_params.rb") {
+                continue;
+            }
+            for line in text.lines() {
+                let names = line.split('@').skip(1).map(|rest| rest.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap());
+                if names.into_iter().any(|name| fields.iter().any(|f| name == *f || name.strip_suffix("_raw") == Some(*f))) {
+                    read.push(format!("{}: {}", path.display(), line.trim()));
+                }
+            }
+        }
+        assert!(read.is_empty(), "a document's field is in `@__field_<name>`, so these read or write another variable: use its accessor\n{read:#?}");
+    }
+
+    // Those whose code would are refused.
+    for (declaration, why) in [
+        ("encrypts :token", "`encrypts` of a Mongoid document"),
+        ("has_json :token, open: true", "`has_json` of a Mongoid document"),
+        ("has_secure_password :token", "`token` of Sealed: a field has that name"),
+        ("has_secure_password\n  has_secure_password :pin", "`pin` of Sealed: a document has one"),
+        ("field :password_confirmation, type: String\n  has_secure_password", "`password_confirmation` of Sealed: a field has that name"),
+        ("has_secure_password\n  field :c, as: :password_challenge, type: String", "`password_challenge` of Sealed: a field has that name"),
+        ("field :pin_salt, as: :s, type: String\n  has_secure_password :pin", "`pin_salt` of Sealed: a field has that name"),
+        ("has_secure_password \"pin\", validations: false\n  field :pin_confirmation, type: String", "`pin_confirmation` of Sealed: a field has that name"),
+    ] {
+        let sealed = format!("class Sealed\n  include Mongoid::Document\n  field :token, type: String\n  field :password_digest, type: String\n  {declaration}\nend\n");
+        let errors = documents_app().write("app/models/sealed.rb", &sealed).check_errors();
+        assert!(errors.iter().any(|e| e.contains(why)), "{declaration}: {errors:?}");
+    }
+
+    // The runtime's files that make a variable's name of a value, `"@#{name}"` or with `_raw` or `_before_type_cast` after it, and how often. None of these asks for a
+    // document's field, but for the JSON's, which asks for `@__field_` too. See to that for a new one, then count it here.
+    let known = [
+        ("action_view_helpers_cruby.rb", 2),
+        ("action_view_tags.rb", 3),
+        ("active_record_bang.rb", 4),
+        ("active_record_migration_cruby.rb", 6),
+        ("active_record_relation_ext.rb", 2),
+        ("active_record_serialization.rb", 2),
+        ("active_support_core_ext.rb", 1),
+        ("cookie_round_trip_cruby.rb", 2),
+        ("typed_store.rb", 1),
+    ];
+    let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime");
+    let mut found = Vec::new();
+    for (path, text) in ruby_files(&runtime) {
+        let names = text.lines().filter(|l| !l.trim_start().starts_with('#')).flat_map(|l| l.split("\"@#{").skip(1));
+        let ends = |end: &str| ["", "_raw", "_before_type_cast"].iter().any(|form| end.strip_prefix(form).is_some_and(|rest| rest.starts_with('"')));
+        let count = names.filter(|rest| rest.split_once('}').is_some_and(|(name, end)| !name.contains('"') && ends(end))).count();
+        if count > 0 {
+            let path = path.strip_prefix(&runtime).unwrap().to_string_lossy().replace('\\', "/");
+            found.push((path.trim_start_matches("spinel/scaffold/ruby_overlay/runtime/").to_string(), count));
+        }
+    }
+    found.sort();
+    let known = known.map(|(path, count)| (path.to_string(), count));
+    assert!(
+        found == known,
+        "The runtime makes a variable's name of a value in more or fewer places than are listed. Look at each new one: if it can \
+         meet a document, whose fields are in `@__field_<name>`, have it use the field's accessor. Then correct `known`.\n\
+         found {found:?}\nknown {known:?}"
+    );
+}
+
+fn ruby_files(root: &std::path::Path) -> Vec<(std::path::PathBuf, String)> {
+    let (mut dirs, mut out) = (vec![root.to_path_buf()], Vec::new());
+    while let Some(path) = dirs.pop() {
+        if path.is_dir() {
+            dirs.extend(std::fs::read_dir(&path).expect("read the directory").map(|e| e.unwrap().path()));
+        } else if path.extension().is_some_and(|e| e == "rb") {
+            let text = std::fs::read_to_string(&path).expect("read the file");
+            out.push((path, text));
+        }
+    }
+    out
 }
 
 /// The instance methods an emitted file gives a document, without a final `=`, `?` or `!`: those of the model, of
@@ -416,7 +818,16 @@ fn the_recordings_are_read_in_full() {
 }
 
 fn app() -> emit_and_run::Overlay {
-    documents_app().write("app/models/consignment.rb", CONSIGNMENT).write("app/models/barrel.rb", BARREL).write("app/models/locker.rb", LOCKER).write("app/services/barrels.rb", BARRELS)
+    documents_app().write("app/models/consignment.rb", CONSIGNMENT).write("app/models/barrel.rb", BARREL)
+        .write("app/models/locker.rb", LOCKER)
+        .write("app/models/slip.rb", SLIP)
+        .write("app/models/account.rb", ACCOUNT)
+        .write("app/models/member.rb", MEMBER)
+        .write("app/models/ledger.rb", LEDGER)
+        .write("app/models/tin.rb", TIN)
+        .write("app/models/can.rb", CAN)
+        .write("app/models/vault.rb", VAULT)
+        .write("app/services/barrels.rb", BARRELS)
 }
 
 fn program(prelude: &str, spinel: bool) -> String {
@@ -475,7 +886,10 @@ fn program(prelude: &str, spinel: bool) -> String {
     for (tons, _) in integers().iter().filter(|(tons, _)| !(spinel && *tons == TOO_BIG)) {
         out += &format!("puts attempt {{ hex(Wagon.new(tons: {tons})) }}\n");
     }
-    out + LOADED
+    for line in LOADED.lines().filter(|l| !(spinel && l.contains("AsJson"))) {
+        out += &format!("{line}\n");
+    }
+    out
 }
 
 /// The program's output, line by line.
@@ -551,7 +965,7 @@ fn compare(printed: &str, spinel: bool) {
             unhex(line).map_or_else(|| line.to_string(), |doc| field(&doc, "tons").to_string())
         });
     }
-    for (i, line) in LOADED_PRINTS.lines().enumerate() {
+    for (i, line) in LOADED_PRINTS.lines().filter(|l| !(spinel && l.starts_with("as_json"))).enumerate() {
         check(format!("loaded, line {}", i + 1), line.to_string(), &|line| {
             let (text, last) = line.rsplit_once(' ').unwrap_or(("", line));
             unhex(last).map_or_else(|| line.to_string(), |doc| format!("{text} {}", document(&doc)))
@@ -580,7 +994,7 @@ fn loaded(ty: &str, input: &str, read: &str, spinel: bool) -> String {
         return read.into();
     }
     // Spinel has no Integer past 64 bits.
-    if spinel && ty == "Integer" && ["1.0e+20", "BSON::Decimal128.new(\"1E+40\")"].contains(&input) {
+    if spinel && ty == "Integer" && ["1.0e+20", "BSON::Decimal128.new(\"1E+40\")", "\"1234567890123456789012345678901234567890.5\""].contains(&input) {
         return "raises RangeError".into();
     }
     // A list or document is held with BigDecimals, which have no trailing zeros. The gem reads every Decimal128 as one.

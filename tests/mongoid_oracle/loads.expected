@@ -38,6 +38,10 @@ BSON::ObjectId.from_string("64b7f0c2a1d3e4f5a6b7c8d9") -> "64b7f0c2a1d3e4f5a6b7c
 [1, BSON::Decimal128.new("1.50"), [Time.utc(2026, 12, 30)]] -> "[1, 0.15e1, [2026-12-30 00:00:00 UTC]]"
 {} -> "{}"
 { "a" => 1, "b" => { "c" => BSON::Decimal128.new("1.50") } } -> "{\"a\" => 1, \"b\" => {\"c\" => 0.15e1}}"
+1.0 / 0.0 -> "Infinity"
+"NaN" -> "NaN"
+"Infinity" -> "Infinity"
+"1234567890123456789012345678901234567890.5" -> "1234567890123456789012345678901234567890.5"
 
 == Integer
 nil -> nil
@@ -78,6 +82,10 @@ BSON::ObjectId.from_string("64b7f0c2a1d3e4f5a6b7c8d9") -> nil
 {} -> nil
 { "a" => 1, "b" => { "c" => BSON::Decimal128.new("1.50") } } -> nil
 BSON::Timestamp.new(5, 1) -> nil
+1.0 / 0.0 -> raises FloatDomainError
+"NaN" -> 0
+"Infinity" -> 0
+"1234567890123456789012345678901234567890.5" -> 1234567890123456789012345678901234567890
 
 == Float
 nil -> nil
@@ -118,6 +126,10 @@ BSON::ObjectId.from_string("64b7f0c2a1d3e4f5a6b7c8d9") -> nil
 {} -> nil
 { "a" => 1, "b" => { "c" => BSON::Decimal128.new("1.50") } } -> nil
 BSON::Timestamp.new(5, 1) -> nil
+1.0 / 0.0 -> Infinity
+"NaN" -> 0.0
+"Infinity" -> 0.0
+"1234567890123456789012345678901234567890.5" -> 1.2345678901234568e+39
 
 == BigDecimal
 nil -> nil
@@ -158,6 +170,10 @@ BSON::ObjectId.from_string("64b7f0c2a1d3e4f5a6b7c8d9") -> nil
 {} -> nil
 { "a" => 1, "b" => { "c" => BSON::Decimal128.new("1.50") } } -> nil
 BSON::Timestamp.new(5, 1) -> nil
+1.0 / 0.0 -> BigDecimal Infinity
+"NaN" -> BigDecimal NaN
+"Infinity" -> BigDecimal Infinity
+"1234567890123456789012345678901234567890.5" -> BigDecimal 1234567890123456789012345678901234567890.5
 
 == Mongoid::Boolean
 nil -> nil
@@ -198,6 +214,10 @@ BSON::ObjectId.from_string("64b7f0c2a1d3e4f5a6b7c8d9") -> nil
 {} -> nil
 { "a" => 1, "b" => { "c" => BSON::Decimal128.new("1.50") } } -> nil
 BSON::Timestamp.new(5, 1) -> nil
+1.0 / 0.0 -> nil
+"NaN" -> nil
+"Infinity" -> nil
+"1234567890123456789012345678901234567890.5" -> nil
 
 == Time
 nil -> nil
@@ -235,6 +255,10 @@ BSON::ObjectId.from_string("64b7f0c2a1d3e4f5a6b7c8d9") -> nil
 {} -> nil
 { "a" => 1, "b" => { "c" => BSON::Decimal128.new("1.50") } } -> nil
 BSON::Timestamp.new(5, 1) -> ActiveSupport::TimeWithZone 1970-01-01T00:00:05.000000Z
+1.0 / 0.0 -> nil
+"NaN" -> nil
+"Infinity" -> nil
+"1234567890123456789012345678901234567890.5" -> nil
 
 == DateTime
 nil -> nil
@@ -272,6 +296,10 @@ BSON::ObjectId.from_string("64b7f0c2a1d3e4f5a6b7c8d9") -> nil
 {} -> nil
 { "a" => 1, "b" => { "c" => BSON::Decimal128.new("1.50") } } -> nil
 BSON::Timestamp.new(5, 1) -> DateTime 1970-01-01T00:00:05.000000+00:00
+1.0 / 0.0 -> nil
+"NaN" -> nil
+"Infinity" -> nil
+"1234567890123456789012345678901234567890.5" -> nil
 
 == Date
 nil -> nil
@@ -309,6 +337,10 @@ BSON::ObjectId.from_string("64b7f0c2a1d3e4f5a6b7c8d9") -> nil
 {} -> nil
 { "a" => 1, "b" => { "c" => BSON::Decimal128.new("1.50") } } -> nil
 BSON::Timestamp.new(5, 1) -> nil
+1.0 / 0.0 -> nil
+"NaN" -> nil
+"Infinity" -> nil
+"1234567890123456789012345678901234567890.5" -> nil
 
 == BSON::ObjectId
 nil -> nil
@@ -349,6 +381,10 @@ BSON::ObjectId.from_string("64b7f0c2a1d3e4f5a6b7c8d9") -> ObjectId 64b7f0c2a1d3e
 {} -> {}
 { "a" => 1, "b" => { "c" => BSON::Decimal128.new("1.50") } } -> {"a" => 1, "b" => {"c" => BigDecimal 1.5}}
 BSON::Timestamp.new(5, 1) -> Timestamp 5
+1.0 / 0.0 -> Infinity
+"NaN" -> "NaN"
+"Infinity" -> "Infinity"
+"1234567890123456789012345678901234567890.5" -> "1234567890123456789012345678901234567890.5"
 
 == Array
 nil -> nil
@@ -389,6 +425,10 @@ BSON::ObjectId.from_string("64b7f0c2a1d3e4f5a6b7c8d9") -> ObjectId 64b7f0c2a1d3e
 {} -> {}
 { "a" => 1, "b" => { "c" => BSON::Decimal128.new("1.50") } } -> {"a" => 1, "b" => {"c" => BigDecimal 1.5}}
 BSON::Timestamp.new(5, 1) -> Timestamp 5
+1.0 / 0.0 -> Infinity
+"NaN" -> "NaN"
+"Infinity" -> "Infinity"
+"1234567890123456789012345678901234567890.5" -> "1234567890123456789012345678901234567890.5"
 
 == Hash
 nil -> nil
@@ -429,3 +469,7 @@ BSON::ObjectId.from_string("64b7f0c2a1d3e4f5a6b7c8d9") -> ObjectId 64b7f0c2a1d3e
 {} -> {}
 { "a" => 1, "b" => { "c" => BSON::Decimal128.new("1.50") } } -> {"a" => 1, "b" => {"c" => BigDecimal 1.5}}
 BSON::Timestamp.new(5, 1) -> Timestamp 5
+1.0 / 0.0 -> Infinity
+"NaN" -> "NaN"
+"Infinity" -> "Infinity"
+"1234567890123456789012345678901234567890.5" -> "1234567890123456789012345678901234567890.5"
