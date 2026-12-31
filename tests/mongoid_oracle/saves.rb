@@ -90,7 +90,7 @@ def held(collection)
 end
 
 def state(document)
-  puts "  new_record? " + document.new_record?.to_s + ", persisted? " + document.persisted?.to_s + ", errors " + document.errors.full_messages.inspect
+  puts "  new_record? " + document.new_record?.to_s + ", persisted? " + document.persisted?.to_s + ", errors " + document.errors.to_a.inspect
 end
 
 def raised
