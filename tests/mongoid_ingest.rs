@@ -42,6 +42,11 @@ fn refused(files: &[(&str, &str)]) -> Vec<String> {
 
 /// The tree `--target target` writes for an app of `files`, by path.
 fn emitted(name: &str, target: &str, files: &[(&str, &str)]) -> BTreeMap<String, String> {
+    transpiled(name, target, files).0
+}
+
+/// [`emitted`], and what the run printed.
+fn transpiled(name: &str, target: &str, files: &[(&str, &str)]) -> (BTreeMap<String, String>, String) {
     fn read(root: &Path, dir: &Path, out: &mut BTreeMap<String, String>) {
         for entry in std::fs::read_dir(dir).expect("an emitted directory") {
             let path = entry.expect("an entry").path();
@@ -69,7 +74,7 @@ fn emitted(name: &str, target: &str, files: &[(&str, &str)]) -> BTreeMap<String,
     let mut out = BTreeMap::new();
     read(&dir.join("out"), &dir.join("out"), &mut out);
     let _ = std::fs::remove_dir_all(&dir);
-    out
+    (out, String::from_utf8_lossy(&run.stderr).into_owned())
 }
 
 /// The files that make an app a document one, and routes for a controller of shipments.
@@ -375,4 +380,69 @@ fn nothing_emitted_for_a_document_is_sql_or_makes_text_of_an_object_id() {
 
     let roda = emitted("roda", "roda", &files);
     assert!(!roda.keys().any(|path| path.starts_with("db/migrate/")), "{:?}", roda.keys());
+}
+
+/// Mongoid installed beside the app, whose source doesn't parse. `shelf` needs Mongoid, which needs `tray`: a gem no
+/// row names is compiled when the app names it, and so would what it needs and what needs it be.
+fn with_installed_gems<'a>(files: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+    let [_, config, routes, _] = APP;
+    let mut out = vec![
+        config,
+        routes,
+        ("Gemfile", "gem \"mongoid\"\ngem \"shelf\"\ngem \"tray\"\n"),
+        (
+            "Gemfile.lock",
+            "GEM\n  remote: https://rubygems.org/\n  specs:\n    mongoid (9.0.6)\n      tray (~> 1.0)\n    shelf (1.0.0)\n      mongoid (~> 9.0)\n    \
+             tray (1.0.0)\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n  mongoid\n  shelf\n  tray\n",
+        ),
+        (".bundle/config", "---\nBUNDLE_PATH: \"vendor/bundle\"\n"),
+        ("vendor/bundle/ruby/4.0.0/gems/mongoid-9.0.6/lib/mongoid.rb", "module Mongoid\n  def self.configure(\nend\n"),
+        (
+            "vendor/bundle/ruby/4.0.0/gems/shelf-1.0.0/lib/shelf.rb",
+            "require \"mongoid\"\nmodule Shelf\n  def self.missing\n    Mongoid::Errors::DocumentNotFound\n  end\nend\n",
+        ),
+        ("vendor/bundle/ruby/4.0.0/gems/tray-1.0.0/lib/tray.rb", "module Tray\n  def self.size\n    1\n  end\nend\n"),
+        ("app/models/shipment.rb", SHIPMENT),
+    ];
+    out.extend(files);
+    out
+}
+
+const PLAIN_CONTROLLER: (&str, &str) = APP[3];
+
+#[test]
+fn mongoids_own_source_is_never_compiled() {
+    let rescue = "class ApplicationController < ActionController::Base\n  rescue_from Mongoid::Errors::DocumentNotFound, with: :missing\n\n  \
+                  def missing\n    head :not_found\n  end\nend\n";
+    let configure = "Mongoid.configure do |config|\n  config.raise_not_found_error = false\nend\n";
+    let service = "class Setup\n  def run\n    Mongoid.configure { |config| config.raise_not_found_error = false }\n  end\nend\n";
+    let no_runtime = "no document runtime yet for Shipment";
+    for (name, files, says) in [
+        ("rescue", vec![("app/controllers/application_controller.rb", rescue)], "`Mongoid::Errors::DocumentNotFound` belongs to the mongoid gem"),
+        ("initializer", vec![PLAIN_CONTROLLER, ("config/initializers/mongoid.rb", configure)], no_runtime),
+        ("service", vec![PLAIN_CONTROLLER, ("app/services/setup.rb", service)], "`Mongoid` belongs to the mongoid gem"),
+    ] {
+        let (tree, printed) = transpiled(name, "spinel", &with_installed_gems(&files));
+        assert!(printed.contains(says) && printed.contains(no_runtime), "{name}: {printed}");
+        assert!(!printed.contains("source_gems/mongoid") && !printed.contains("[parse]"), "{name}: {printed}");
+        assert!(!tree.keys().any(|path| path.starts_with("app/models/mongoid")), "{name}: {:?}", tree.keys());
+    }
+}
+
+#[test]
+fn a_gem_beside_mongoid_is_compiled_without_it() {
+    let sourced = |constant: &str| {
+        let service = format!("class Loader\n  def run\n    {constant}\n  end\nend\n");
+        let dir = std::env::temp_dir().join(format!("mongoid-gems-{}-{}", constant.replace('.', "-"), std::process::id()));
+        for (path, text) in with_installed_gems(&[PLAIN_CONTROLLER, ("app/services/loader.rb", &service)]) {
+            let path = dir.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).expect("a source directory");
+            std::fs::write(path, text).expect("a source file");
+        }
+        let app = ingest_app(&dir).expect("ingest");
+        let _ = std::fs::remove_dir_all(&dir);
+        app.auto_source_gems
+    };
+    assert_eq!(sourced("Shelf.missing"), ["shelf"], "Mongoid is what it needs");
+    assert_eq!(sourced("Tray.size"), ["tray"], "Mongoid is what needs it");
 }
