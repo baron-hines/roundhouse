@@ -9085,7 +9085,7 @@ fn mongoid_config(app: &App, target: RequireTarget) -> String {
         // spinel-mongo logs nothing.
         RequireTarget::Spinel => "",
         RequireTarget::RubyFamily => {
-            "\n# Its default is every command, to stdout. An initializer may set another.\n\
+            "\n# Its warnings, which it writes to stdout. An initializer may set another.\n\
              Mongo::Logger.logger = ::Logger.new($stderr, level: ::Logger::WARN)\n"
         }
     };

@@ -40,7 +40,7 @@ const RUNTIME: [(&str, &str); 4] = [
 fn the_store_on_cruby() {
     let Some(db) = TestDb::new("the_store_on_cruby") else { return };
     let dir = program("mongoid-store-cruby");
-    // The gem logs every command to stdout unless told otherwise.
+    // The gem logs to stdout unless told otherwise.
     let script = "require 'mongo'; Mongo::Logger.logger.level = Logger::WARN; load ARGV.shift";
     let mut ruby = Command::new("ruby");
     ruby.args(["-e", script, "contract.rb"]).envs(db.env()).current_dir(&dir);

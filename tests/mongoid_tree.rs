@@ -59,7 +59,8 @@ fn code(files: &[(String, String)]) -> impl Iterator<Item = (&str, &str)> {
 #[test]
 fn neither_tree_has_a_sql_database() {
     for target in TARGETS {
-        let (tree, _) = tiny_mongoid().emit(target);
+        // A SQL app's become db/seed.sql too.
+        let (tree, _) = tiny_mongoid().write("db/seeds.rb", "Shipment.create!(name: \"boxcar\")\n").emit(target);
         let files = files(&tree);
         let sql = |path: &str| {
             let name = path.rsplit('/').next().unwrap();
@@ -148,7 +149,7 @@ fn boot_configures_the_store() {
         let files = files(&tree);
         let config = text(&files, "config/mongoid.rb");
         assert!(config.contains(uris), "{target:?}: {config}");
-        // The gem logs each command to stdout; spinel-mongo has no logger.
+        // The gem logs to stdout; spinel-mongo has no logger.
         assert_eq!(config.contains("Mongo::Logger.logger = ::Logger.new($stderr, level: ::Logger::WARN)"), target == BuildTarget::Ruby, "{config}");
         let boot = text(&files, "boot.rb");
         let at = |line: &str| boot.lines().position(|l| l == line).unwrap_or_else(|| panic!("{target:?}: no {line}"));
@@ -227,14 +228,21 @@ fn an_activerecord_model_beside_a_document_is_an_error() {
     }
 }
 
-/// `config/database.yml` left from before: the tree is Mongoid's all the same.
+/// `config/database.yml` left from before: which database it names changes nothing in the tree.
 #[test]
 fn a_postgresql_configuration_is_not_read() {
-    let yml = "test:\n  adapter: postgresql\n  database: old\n";
     for target in TARGETS {
-        let (tree, _) = tiny_mongoid().write("config/database.yml", yml).emit(target);
-        assert!(std::fs::read_to_string(tree.join("runtime/db.rb")).unwrap().contains("\"mongodb\""), "{target:?}");
-        assert!(!std::fs::read_to_string(tree.join("Gemfile")).unwrap().contains("gem \"pg\""), "{target:?}");
+        let [postgresql, sqlite] = ["postgresql", "sqlite3"].map(|adapter| {
+            let yml = format!("test:\n  adapter: {adapter}\n  database: old\n");
+            let mut files = files(&tiny_mongoid().write("config/database.yml", &yml).emit(target).0);
+            // The file's SQLite path, which nothing here reads.
+            let (_, boot) = files.iter_mut().find(|(path, _)| path == "boot.rb").expect("boot.rb");
+            boot.truncate(boot.find("module AppDatabase").expect("AppDatabase"));
+            files
+        });
+        assert!(text(&postgresql, "runtime/db.rb").contains("\"mongodb\""), "{target:?}");
+        let differ: Vec<_> = postgresql.iter().zip(&sqlite).filter(|(a, b)| a != b).map(|(a, _)| &a.0).collect();
+        assert!(differ.is_empty() && postgresql.len() == sqlite.len(), "{target:?}: {differ:?}");
     }
 }
 
