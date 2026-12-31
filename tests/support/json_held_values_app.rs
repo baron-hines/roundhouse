@@ -10,6 +10,14 @@ pub fn app(store: bool) -> emit_and_run::Overlay {
     check("a store's Array changed in place is a change", n.changed == ["prefs"])
     n.save!
     check("save writes it", Note.find(n.id).prefs[:tags] == ["x", "y"])
+    f = Note.find(Note.create!(name: "f", prefs: { "a" => 1, "b" => nil, "c" => { "d" => 2 } }).id)
+    ones = f.prefs.select { |key, value| key == "a" || value.nil? }
+    check("select answers a store's own kind of Hash", ones == { "a" => 1, "b" => nil } && ones[:a] == 1 && ones.key?(:b))
+    check("so does filter", f.prefs.filter { |_, value| value == 1 }[:a] == 1)
+    rest = f.prefs.reject { |_, value| value == 1 }
+    check("so does reject", rest.keys == ["b", "c"] && rest[:c][:d] == 2)
+    ones[:e] = 3
+    check("the store keeps its entries", f.prefs.keys == ["a", "b", "c"] && !f.changed?)
     z = Note.find(Note.create!(name: "z").id)
     z.prefs[:a] = 1
     z.reload

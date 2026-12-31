@@ -15,6 +15,7 @@ INPUTS = {
   BigDecimal => [
     'BigDecimal("100")', 'BigDecimal("1.0")', 'BigDecimal("1.50")', 'BigDecimal("0")', 'BigDecimal("0.00")',
     'BigDecimal("-0.0100")', 'BigDecimal("1E+3")', 'BigDecimal("12345678901234567890.12")', 'BigDecimal("0.000000001")',
+    'Rational(1, 2)', 'Rational(1, 3)', 'Rational(-20000, 3)', 'Rational(100, 1)',
     '100', '-20', '1.0', '100.0', '1e-7', '"100"', '"1.50"', '"0.00"', '"1E+3"', 'BSON::Decimal128.new("1.50")', 'BSON::Decimal128.new("100")'
   ],
   Array => [

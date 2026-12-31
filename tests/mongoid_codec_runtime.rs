@@ -126,6 +126,16 @@ const BARREL: &str = r#"class Barrel
 end
 "#;
 
+/// The app's own code, which the compiler types and rewrites.
+const BARRELS: &str = r#"class Barrels
+  def self.filtered(barrel)
+    some = barrel.extra.select { |key, value| key == "a" || value.nil? }
+    rest = barrel.extra.reject { |key, value| value == 1 }
+    [some, rest, some["a"], rest["c"]["d"], barrel.extra]
+  end
+end
+"#;
+
 const LOADED: &str = r#"stored = { "_id" => BSON::ObjectId.from_string(HEX), "legacy" => { "x" => [1, nil] }, "code" => "low", "w" => "7", "price" => BSON::Decimal128.new("2.5"), "old" => BSON::Decimal128.new("3.5") }
 b = Barrel.__from_bson_document(BSON.decode(BSON.encode(stored)))
 puts "read: " + [b.code, b.weight, b.w, b[:w], b.grade, b.label, b.sealed, b.tags].inspect
@@ -145,6 +155,7 @@ puts "assigned: " + hex(b)
 d = Barrel.__from_bson_document(BSON.decode(BSON.encode({ "_id" => BSON::ObjectId.from_string(HEX), "w" => nil, "grade" => nil, "tags" => nil, "sealed" => nil, "label" => nil })))
 puts "nil is no default's: " + hex(d)
 e = Barrel.__from_bson_document(BSON.decode(BSON.encode({ "code" => "x", "extra" => { "a" => { "b" => 1 } } })))
+puts "filtered: " + Barrels.filtered(Barrel.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "extra" => { "a" => 1, "b" => nil, "c" => { "d" => 2 } } })))).map { |v| shown(v) }.join(" ")
 puts "without an id: " + [e.id.is_a?(BSON::ObjectId), e.attributes.key?("_id"), e.persisted?].inspect
 puts "by either key: " + [e.extra["a"]["b"], e.extra[:a]].inspect
 odd = { "_id" => "sku-1", "t" => BSON::Timestamp.new(5, 1), "bin" => BSON::Binary.new("ab"), "w" => 2**40, "label" => "", "sealed" => true, "grade" => "", "tags" => [[], {}] }
@@ -192,6 +203,7 @@ its order: ["_id", "w", "grade", "tags", "code", "price", "label", "sealed", "le
 by a path: [2, [1, nil, 2], nil, true]
 assigned: {_id: objectId 64b7f0c2a1d3e4f5a6b7c8d9, legacy: {x: [int32 1, null, int32 2]}, code: string "", w: int32 8, price: decimal 2.5, old: decimal 3.5, grade: string "A", tags: [string "new"], label: string "low!", sealed: bool false}
 nil is no default's: {_id: objectId 64b7f0c2a1d3e4f5a6b7c8d9, w: null, grade: null, tags: null, sealed: null, label: null}
+filtered: {"a" => 1, "b" => nil} {"b" => nil, "c" => {"d" => 2}} 1 2 {"a" => 1, "b" => nil, "c" => {"d" => 2}}
 without an id: [true, true, true]
 by either key: [1, {"b" => 1}]
 an id of another type: "sku-1" true
@@ -258,7 +270,7 @@ fn the_recordings_are_read_in_full() {
 }
 
 fn app() -> emit_and_run::Overlay {
-    documents_app().write("app/models/consignment.rb", CONSIGNMENT).write("app/models/barrel.rb", BARREL)
+    documents_app().write("app/models/consignment.rb", CONSIGNMENT).write("app/models/barrel.rb", BARREL).write("app/services/barrels.rb", BARRELS)
 }
 
 fn program(prelude: &str, spinel: bool) -> String {
