@@ -1,0 +1,100 @@
+# Typing for runtime/spinel/mongo_driver.rb, and for the driver's methods:
+# those are sig/mongo.rbs of spinel-mongo v0.3.0, whose tests hold them to
+# the driver and to the mongo gem. tests/mongoid_store_mongo_runtime.rs fails
+# when the two differ.
+module MongoDriver
+  def self.open: (String uri) -> Mongo::Client
+  def self.collection: (Mongo::Client client, String name) -> Mongo::Collection
+  def self.insert: (Mongo::Collection collection, BSON::Document doc) -> void
+  def self.first: (Mongo::Collection collection, Hash[String, untyped] filter) -> BSON::Document?
+  def self.each: (Mongo::Collection collection, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, Integer limit) { (BSON::Document) -> void } -> void
+  def self.update: (Mongo::Collection collection, Hash[String, untyped] filter, Hash[String, untyped] change) -> void
+  def self.delete: (Mongo::Collection collection, Hash[String, untyped] filter) -> void
+  def self.count: (Mongo::Collection collection, Hash[String, untyped] filter) -> Integer
+  def self.distinct: (Mongo::Collection collection, String field, Hash[String, untyped] filter) -> Array[untyped]
+end
+
+module BSON
+  def self.decode: (String bytes) -> BSON::Document
+
+  # A Hash with String keys that takes Symbol keys too. The rest of its
+  # methods are Hash's.
+  class Document < Hash[String, untyped]
+    def initialize: (?Hash[String | Symbol, untyped]? hash) -> void
+    def []: (String | Symbol key) -> untyped
+    def []=: (String | Symbol key, untyped value) -> untyped
+    def key?: (String | Symbol key) -> bool
+  end
+
+  class ObjectId
+    def initialize: (?String? data) -> void
+    def self.from_string: (String string) -> BSON::ObjectId
+    def to_s: () -> String
+    def ==: (untyped other) -> bool
+  end
+
+  class Decimal128
+    def initialize: (String | BigDecimal object, ?String? data) -> void
+    def to_s: () -> String
+    def to_big_decimal: () -> BigDecimal
+  end
+end
+
+module Mongo
+  class Client
+    def initialize: (String | Array[String] addresses_or_uri, ?Hash[Symbol, untyped] options, ?Mongo::Server? shared) -> void
+    def []: (String | Symbol name) -> Mongo::Collection
+    def database: () -> Mongo::Database
+    def use: (String | Symbol name) -> Mongo::Client
+    def close: () -> bool
+  end
+
+  class Database
+    def name: () -> String
+    def command: (Hash[String | Symbol, untyped] cmd, ?Hash[Symbol, untyped] opts) -> Mongo::Operation::Result
+  end
+
+  class Collection
+    def find: (?Hash[String | Symbol, untyped]? filter, ?Hash[Symbol, untyped] options) -> Mongo::Collection::View
+    def insert_one: (Hash[String | Symbol, untyped] document, ?Hash[Symbol, untyped] opts) -> Mongo::Operation::Insert::Result
+    def update_one: (Hash[String | Symbol, untyped] filter, Hash[String | Symbol, untyped] update, ?Hash[Symbol, untyped] options) -> Mongo::Operation::Update::Result
+    def delete_one: (?Hash[String | Symbol, untyped]? filter, ?Hash[Symbol, untyped] options) -> Mongo::Operation::Delete::Result
+    def count_documents: (?Hash[String | Symbol, untyped] filter, ?Hash[Symbol, untyped] options) -> Integer
+    def distinct: (String | Symbol field_name, ?Hash[String | Symbol, untyped]? filter, ?Hash[Symbol, untyped] options) -> Array[untyped]
+    def drop: (?Hash[Symbol, untyped] opts) -> (Mongo::Operation::Result | false)
+
+    class View
+      def sort: (Hash[String | Symbol, untyped] spec) -> Mongo::Collection::View
+      def skip: (Integer n) -> Mongo::Collection::View
+      def limit: (Integer n) -> Mongo::Collection::View
+      # Returns nil here, and the cursor in the gem.
+      def each: () { (BSON::Document) -> void } -> void
+      def first: () -> BSON::Document?
+    end
+  end
+
+  # Which server a client talks to, shared by the clients made with use.
+  class Server
+  end
+
+  module Operation
+    class Result
+      def first: () -> BSON::Document
+    end
+
+    class Insert
+      class Result < Mongo::Operation::Result
+      end
+    end
+
+    class Update
+      class Result < Mongo::Operation::Result
+      end
+    end
+
+    class Delete
+      class Result < Mongo::Operation::Result
+      end
+    end
+  end
+end

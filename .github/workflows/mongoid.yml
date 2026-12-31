@@ -1,13 +1,14 @@
 name: mongoid
 
-# Mongoid support, on the fork that develops it: the fixture's baseline and
-# every test that needs a MongoDB (tests/*_mongo_runtime.rs). ci.yml doesn't
-# run it, and upstream skips it.
+# Mongoid support, on the fork that develops it: the fixture's baseline, how
+# documents are read, and every test that needs a MongoDB
+# (tests/*_mongo_runtime.rs), compiled with the Spinel ci.yml pins. ci.yml
+# doesn't run it, and upstream skips it.
 on:
   push:
     branches: [mongoid]
   pull_request:
-    branches: [mongoid]
+    branches: [mongoid, mongoid-ingest]
   workflow_dispatch:
 
 permissions:
@@ -45,13 +46,35 @@ jobs:
         with:
           ruby-version: '4.0.9'
       - run: gem install --no-document mongo -v 2.26.0
+      - name: Read the pinned Spinel revision
+        id: spinel
+        run: echo "revision=$(cat .github/spinel-revision)" >> "$GITHUB_OUTPUT"
+      - name: Restore Spinel
+        id: spinel-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/spinel
+          key: mongoid-spinel-${{ runner.os }}-${{ runner.arch }}-${{ steps.spinel.outputs.revision }}
+      - name: Build Spinel
+        if: steps.spinel-cache.outputs.cache-hit != 'true'
+        env:
+          REVISION: ${{ steps.spinel.outputs.revision }}
+        run: |
+          src="$RUNNER_TEMP/spinel-src"
+          git init --quiet "$src"
+          git -C "$src" fetch --quiet --depth 1 https://github.com/matz/spinel "$REVISION"
+          git -C "$src" checkout --quiet FETCH_HEAD
+          make -C "$src" deps
+          make -C "$src" -j4 all
+          make -C "$src" install PREFIX="$HOME/spinel"
+      - run: echo "$HOME/spinel/bin" >> "$GITHUB_PATH"
       - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@v2
-      - name: Baseline and MongoDB tests
+      - name: Baseline, ingest and MongoDB tests
         run: |
-          tests="--test mongoid_baseline"
+          spinel --version
+          tests="--test mongoid_baseline --test mongoid_ingest"
           for file in tests/*_mongo_runtime.rs; do
-            [ -e "$file" ] || { echo "no *_mongo_runtime.rs yet"; break; }
             tests="$tests --test $(basename "$file" .rs)"
           done
           # shellcheck disable=SC2086

@@ -14825,6 +14825,19 @@ fn spinel_files(app: &App, fixture: &Path, param_binds: bool, cruby: bool) -> Re
     files.retain(|(p, _)| p != "runtime/active_record_encryption.rbs");
     inject_active_record_encryption_require(&mut files, app)?;
 
+    // `Mongoid::Store` and the driver under it, only for an app with a Mongoid model.
+    if app.models.iter().any(|m| !m.storage.is_relational()) {
+        for (from, to) in [
+            ("runtime/spinel/mongo_driver.rbs", "sig/runtime/mongo_driver.rbs"),
+            ("runtime/ruby/mongoid/store.rb", "runtime/mongoid/store.rb"),
+            ("runtime/ruby/mongoid/store.rbs", "sig/runtime/mongoid/store.rbs"),
+        ] {
+            files.push((to.to_string(), crate::runtime_files::read_to_string(from)?));
+        }
+    } else {
+        files.retain(|(p, _)| p != "runtime/mongo_driver.rb");
+    }
+
     // `store :col, coder: JSON`'s indifferent Hash and codec, only for an app that declares one.
     if app.models.iter().any(|m| !crate::lower::serialize::json_store_columns(m).is_empty()) {
         let rbs = crate::runtime_files::read_to_string("runtime/spinel/json_store.rbs")
@@ -23917,6 +23930,26 @@ mod tests {
             .map(|(p, _)| p.as_str())
             .collect();
         assert!(marked.is_empty(), "ruby tree carries spinel markers: {marked:?}");
+    }
+
+    /// The document runtime ships with a Mongoid model, and no other tree has any of it.
+    #[test]
+    fn only_a_mongoid_app_ships_the_document_runtime() {
+        const SHIPPED: [&str; 4] =
+            ["runtime/mongo_driver.rb", "runtime/mongoid/store.rb", "sig/runtime/mongo_driver.rbs", "sig/runtime/mongoid/store.rbs"];
+        for (fixture, expected) in [("fixtures/tiny-mongoid", &SHIPPED[..]), ("fixtures/tiny-blog", &[])] {
+            let fixture = Path::new(fixture);
+            let app = crate::ingest::ingest_app(fixture).expect("ingest the fixture");
+            let trees = [
+                spinel_base_files(&app, fixture).expect("spinel tree"),
+                ruby_runtime_files(&app, fixture, BuildTarget::Ruby.param_binds_enabled(None)).expect("ruby tree"),
+            ];
+            for tree in trees {
+                let mut found: Vec<&str> = tree.iter().map(|(p, _)| p.as_str()).filter(|p| p.contains("runtime/mongo")).collect();
+                found.sort();
+                assert_eq!(found, expected, "{}", fixture.display());
+            }
+        }
     }
 
     /// DatabaseTasks keeps `Array[HashConfig]` for Roundhouse; Spinel
