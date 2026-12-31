@@ -416,11 +416,12 @@ fn bind_param(e: &mut Expr, param: &Symbol, model: &Model) {
     e.node.for_each_child_mut(&mut |c| bind_param(c, param, model));
 }
 
-/// Not always the ivar: an association, an enum label or an app's own reader has none that answers it.
+/// Not always the ivar: an association, an enum label, a document's field or an app's own reader has none that answers it.
 fn record_read(model: &Model, name: &Symbol, span: crate::span::Span, ty: Option<crate::ty::Ty>) -> Expr {
     use crate::ty::Ty;
     let column = model.attributes.fields.get(name);
     let stored = matches!(column.map(Ty::peel_nilable), Some(Ty::Str | Ty::Int))
+        && model.storage.is_relational()
         && !model.enums.contains_key(name)
         && !model.methods().any(|m| m.name == *name);
     let node = if stored {

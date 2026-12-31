@@ -34,18 +34,17 @@ const LOAD: &str = "__load_bson_document";
 
 /// Whether a document has a generated method or instance variable of this name, which the app then can't give it.
 pub(crate) fn is_generated(name: &str) -> bool {
-    matches!(name, ENCODE | DECODE | LOAD | APPLY_FIXED_DEFAULTS | APPLY_LATE_DEFAULTS | STORED | WRITTEN | KEEP | "__kept")
+    matches!(name, ENCODE | DECODE | LOAD | APPLY_FIXED_DEFAULTS | APPLY_LATE_DEFAULTS | STORED | WRITTEN | KEEP | "__kept" | "__given")
         || name.starts_with("__default_")
-        || name.starts_with("__given_")
 }
 
 /// The statements that put the stored `value` in the field `col`.
 fn load(model: &Model, col: &Column) -> String {
     let (reader, own) = match field_type(model, col) {
         FieldType::String => ("string", "value.is_a?(String)"),
-        FieldType::Integer => ("integer", "value.is_a?(Integer)"),
+        FieldType::Integer => ("held_integer", "value.is_a?(Integer)"),
         FieldType::Float => ("float", "value.is_a?(Float)"),
-        FieldType::BigDecimal => ("decimal", "value.is_a?(BSON::Decimal128)"),
+        FieldType::BigDecimal => ("held_decimal", "value.is_a?(BSON::Decimal128)"),
         FieldType::Boolean => ("boolean", "value == true || value == false"),
         FieldType::Time | FieldType::DateTime => ("time", "value.is_a?(Time)"),
         FieldType::Date => ("date", "value.is_a?(Time)"),

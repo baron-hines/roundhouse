@@ -14,6 +14,7 @@ use crate::expr::{Expr, ExprNode, Literal};
 use crate::ident::{ClassId, Symbol};
 use crate::lower::document_accessors::{field_type, has_text_reader};
 use crate::lower::mongoid_codec;
+use crate::lower::secure_password::declared_attr;
 use crate::span::Span;
 use crate::ty::Ty;
 
@@ -26,6 +27,9 @@ const UNCOVERED: &[(&str, &[&str])] = &[
     ("raw SQL", &["find_by_sql", "count_by_sql", "connection"]),
     ("insert_all", &["insert", "insert!", "insert_all", "insert_all!", "upsert", "upsert_all"]),
     ("lock!", &["lock", "lock!", "with_lock"]),
+    // Their accessors keep a column's variable, which a field has not.
+    ("encrypts", &["encrypts"]),
+    ("has_json", &["has_json"]),
 ];
 
 /// The query methods whose String argument is SQL.
@@ -135,6 +139,27 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
                     _ => continue,
                 };
                 out.push(Diagnostic::unsupported(span, None, "Mongoid validation", format!("`{attr}` of {name}: {why}")));
+            }
+        }
+        let passwords = model.body.iter().filter_map(|item| match item {
+            ModelBodyItem::Unknown { expr, .. } => match &*expr.node {
+                ExprNode::Send { recv: None, method, args, .. } if method.as_str() == "has_secure_password" => Some((expr.span, declared_attr(args))),
+                _ => None,
+            },
+            _ => None,
+        });
+        for (i, (span, attr)) in passwords.enumerate() {
+            let mut refuse = |of: &str, why: &str| {
+                out.push(Diagnostic::unsupported(span, None, "has_secure_password", format!("`{of}` of {name}: {why}")));
+            };
+            // The field's writer would store the password as it was given, and the macro's checks would not see it.
+            let taken = ["", "_confirmation", "_challenge", "_salt"].map(|suffix| format!("{attr}{suffix}"));
+            let mut taken = taken.iter().filter(|of| has_field(app, model, &Symbol::from(of.as_str()))).peekable();
+            if taken.peek().is_none() && i > 0 {
+                refuse(attr.as_str(), "a document has one");
+            }
+            for of in taken {
+                refuse(of, "a field has that name");
             }
         }
         for (span, assoc) in model.spanned_associations() {

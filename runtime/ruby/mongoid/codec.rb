@@ -18,6 +18,13 @@ module MongoidCodec
     value.is_a?(Integer) ? value : MongoidCast.integer(plain(value))
   end
 
+  # What the field holds of it: nil for a number no Integer is, NaN or infinity, for which `integer` raises when it is read.
+  def self.held_integer(value)
+    integer(value)
+  rescue RangeError
+    nil
+  end
+
   def self.float(value)
     value.is_a?(Float) ? value : MongoidCast.float(plain(value))
   end
@@ -31,6 +38,18 @@ module MongoidCodec
     when String then decimal_from_text(value)
     else nil
     end
+  end
+
+  # What the field holds of it: nil for text past a Decimal128's digits or exponent, which `decimal_read` reads.
+  def self.held_decimal(value)
+    decimal(value)
+  rescue BSON::Error
+    nil
+  end
+
+  # What the reader answers for a value the field holds none of.
+  def self.decimal_read(value)
+    value.is_a?(String) && MongoidCast.numeric?(value) ? BigDecimal(value.strip) : nil
   end
 
   # Mongoid reads "1_000" and " 12 " here, though it refuses to assign them, and hex as 0.
@@ -99,7 +118,7 @@ module MongoidCodec
   def self.sent(value)
     case value
     when DateTime then value.to_time.getutc
-    when Date then Time.utc(value.year, value.month, value.day)
+    when Date then midnight(value)
     when Array then value.map { |element| sent(element) }
     when Hash
       document = ActiveSupport::HashWithIndifferentAccess.new
@@ -107,6 +126,11 @@ module MongoidCodec
       document
     else value
     end
+  end
+
+  # By the day's number, as the gem: before 1582-10-15 a Date is Julian and a Time is not.
+  def self.midnight(day)
+    Time.at((day.jd - 2_440_588) * 86_400).utc
   end
 
   def self.plain_document(value)

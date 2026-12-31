@@ -42,7 +42,7 @@ jobs:
     env:
       # The driver the emitted programs are built with.
       SPINEL_MONGO_REPO: https://github.com/baron-hines/spinel-mongo
-      SPINEL_MONGO_REF: v0.3.0
+      SPINEL_MONGO_REF: v0.3.1
       ROUNDHOUSE_MONGO_TEST_URL: mongodb://127.0.0.1:27017
       ROUNDHOUSE_MONGO_TEST_REQUIRED: "1"
     steps:
@@ -50,6 +50,8 @@ jobs:
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '4.0.9'
+      # What an emitted `has_secure_password` hashes with.
+      - run: gem install --no-document bcrypt -v 3.1.22
       # bson first: mongo takes any 5.x, and would pick the newest.
       - run: gem install --no-document bson -v 5.2.1
       - run: gem install --no-document mongo -v 2.26.0
