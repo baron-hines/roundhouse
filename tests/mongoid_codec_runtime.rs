@@ -150,9 +150,17 @@ g = MomentCast.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "v" =>
 h = MomentCast.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "v" => "2026-12-30" })))
 i = DayCast.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "v" => Time.utc(2026, 12, 30, 3) })))
 puts "times: " + shown(g.v) + " " + shown(h.v) + " " + shown(i.v)
+cost = BSON::Decimal128.new("1.50")
+[cost, [cost, [cost]], { "a" => { "b" => cost } }].each do |held|
+  j = Barrel.__from_bson_document(BSON::Document.new({ "_id" => held, "old" => cost }))
+  puts "a Decimal128 on either runtime: " + shown(j.id) + " " + shown(j["old"]) + " " + hex(j)
+end
+k = Barrel.__from_bson_document(BSON::Document.new({ "_id" => 1, "tags" => [cost, [cost]], "extra" => { "a" => [cost] } }))
+puts "in a list and a document: " + shown(k.tags) + " " + shown(k.extra)
 "#;
 
-/// Mongoid 9.1.1 prints the same for this program, with `instantiate` and `as_document` for the two methods.
+/// Mongoid 9.1.1 prints the same for this program, with `instantiate` and `as_document` for the two methods, down to
+/// `times`. The gem never reads a Decimal128, so what follows is this codec's own.
 const LOADED_PRINTS: &str = r#"read: ["low", 7, 7, 7, "A", "low!", false, ["new"]]
 of no field: {"x" => [1, nil]} BigDecimal 3.5 nil
 state: [true, false, "64b7f0c2a1d3e4f5a6b7c8d9", "low true;"]
@@ -165,6 +173,10 @@ without an id: [true, true, true]
 by either key: [1, {"b" => 1}]
 an id of another type: "sku-1" true
 times: Time 2026-12-30T03:00:00.000000Z Time 2026-12-30T00:00:00.000000Z Date 2026-12-30
+a Decimal128 on either runtime: BigDecimal 1.5 BigDecimal 1.5 {_id: decimal 1.50, old: decimal 1.50, w: int32 3, grade: string "A", tags: [string "new"], label: string "!", sealed: bool false}
+a Decimal128 on either runtime: [BigDecimal 1.5, [BigDecimal 1.5]] BigDecimal 1.5 {_id: [decimal 1.5, [decimal 1.5]], old: decimal 1.50, w: int32 3, grade: string "A", tags: [string "new"], label: string "!", sealed: bool false}
+a Decimal128 on either runtime: {"a" => {"b" => BigDecimal 1.5}} BigDecimal 1.5 {_id: {a: {b: decimal 1.5}}, old: decimal 1.50, w: int32 3, grade: string "A", tags: [string "new"], label: string "!", sealed: bool false}
+in a list and a document: [BigDecimal 1.5, [BigDecimal 1.5]] {"a" => [BigDecimal 1.5]}
 "#;
 
 #[test]
