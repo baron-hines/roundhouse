@@ -73,6 +73,18 @@ module Mongoid
       end
     end
 
+    class ReadonlyDocument < ActiveRecord::ReadOnlyRecord
+      def initialize(name)
+        super(
+          MongoidDocument.message(
+            "Attempted to persist a readonly document of class '" + name + "'.",
+            "Documents that are marked readonly cannot be persisted.",
+            "Don't attempt to persist documents that are flagged as readonly."
+          )
+        )
+      end
+    end
+
     class Callback < ActiveRecord::RecordNotSaved
       def initialize(document, method)
         super(
@@ -108,7 +120,24 @@ module ActiveRecord
       document
     end
 
+    def self.in_batches(of: 1000, order: nil)
+      MongoidDocument.refuse("in_batches")
+      all
+    end
+
+    def self.find_each(order: :asc)
+      MongoidDocument.refuse("find_each")
+      all
+    end
+
+    def self.find_in_batches(batch_size: 1000, order: :asc)
+      MongoidDocument.refuse("find_in_batches")
+      all
+    end
+
+    # A read-only document is refused before it is validated.
     def save(validate: true, context: nil)
+      _raise_readonly_record_error if readonly?
       return save_after_validation unless validate
       return false unless context.nil? ? valid? : valid?(context)
       _perform_create_or_update
@@ -132,6 +161,10 @@ module ActiveRecord
       true
     end
 
+    def _raise_readonly_record_error
+      raise Mongoid::Errors::ReadonlyDocument.new(self.class.name.to_s)
+    end
+
     def _raise_unsaved(method)
       raise Mongoid::Errors::Validations.new(self) unless errors.empty?
       raise Mongoid::Errors::Callback.new(self, method)
@@ -144,6 +177,8 @@ module ActiveRecord
       return false if _halted_by_abort { before_save }
       fill_timestamps(true)
       return false if _halted_by_abort { before_create }
+      # The gem would make one up that the document never hears of.
+      raise "Mongoid: a document without an id is not saved (" + self.class.name.to_s + ")" if id.nil?
       Mongoid::Store.insert(self.class.table_name, __to_bson_document)
       @persisted = true
       __track_saved_changes(true)
@@ -212,6 +247,21 @@ module ActiveRecord
     def _refuse_a_query
       MongoidDocument.refuse("a query of " + key_model.name.to_s + " other than for all of its documents") unless _every_document?
       nil
+    end
+
+    def in_batches(of: 1000, order: :asc)
+      MongoidDocument.refuse("in_batches")
+      self
+    end
+
+    def find_each(order: :asc)
+      MongoidDocument.refuse("find_each")
+      self
+    end
+
+    def find_in_batches(batch_size: 1000, order: :asc)
+      MongoidDocument.refuse("find_in_batches")
+      self
     end
 
     def load_records

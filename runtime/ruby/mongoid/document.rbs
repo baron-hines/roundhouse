@@ -25,6 +25,10 @@ module Mongoid
       def document: () -> ActiveRecord::Base
     end
 
+    class ReadonlyDocument < ActiveRecord::ReadOnlyRecord
+      def initialize: (String name) -> void
+    end
+
     class Callback < ActiveRecord::RecordNotSaved
       def initialize: (ActiveRecord::Base document, String method) -> void
     end
@@ -39,6 +43,10 @@ module ActiveRecord
     def self._adapter_all: () -> Array[Base]
     def self._adapter_count: () -> Integer
     def self._adapter_last: () -> Base?
+    def self.in_batches: (?of: Integer, ?order: Symbol?) ?{ (Relation) -> void } -> Relation
+    def self.find_each: (?order: Symbol) ?{ (Base) -> void } -> Relation
+    def self.find_in_batches: (?batch_size: Integer, ?order: Symbol) ?{ (Array[Base]) -> void } -> Relation
+    def _raise_readonly_record_error: () -> nil
     def save: (?validate: bool, ?context: Symbol?) -> bool
     def save!: (?validate: bool, ?context: Symbol?) -> bool
     def save_after_validation: () -> bool
@@ -56,6 +64,9 @@ module ActiveRecord
   class Relation
     def _every_document?: () -> bool
     def _refuse_a_query: () -> nil
+    def in_batches: (?of: Integer, ?order: Symbol) ?{ (Relation) -> void } -> Relation
+    def find_each: (?order: Symbol) ?{ (Base) -> void } -> Relation
+    def find_in_batches: (?batch_size: Integer, ?order: Symbol) ?{ (Array[Base]) -> void } -> Relation
     def load_records: () -> Array[Base]
     def count: () ?{ (Base) -> bool } -> Integer
     def find_primary_key: (untyped id) -> Base

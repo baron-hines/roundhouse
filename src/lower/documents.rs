@@ -31,6 +31,8 @@ const UNCOVERED: &[(&str, &[&str])] = &[
     // Their accessors keep a column's variable, which a field has not.
     ("encrypts", &["encrypts"]),
     ("has_json", &["has_json"]),
+    // Every read would return the documents it hides.
+    ("default_scope", &["default_scope"]),
 ];
 
 /// The query methods whose String argument is SQL.

@@ -30,6 +30,7 @@ class Crate
   field :seen, type: Array, default: -> { [] }
 
   validates :name, presence: true
+  validates :name, length: { minimum: 5 }, on: :strict
 
   before_save :note_save
   before_create :note_create
@@ -61,6 +62,11 @@ class Note
   include Mongoid::Timestamps::Created
   store_in collection: "jottings"
   field :text, type: String
+  after_commit :say_committed
+
+  def say_committed
+    puts "  after_commit " + new_record?.to_s
+  end
 end
 
 # == app/models/mark.rb
@@ -173,6 +179,33 @@ rescue StandardError => e
 end
 puts "  new_record? " + again.new_record?.to_s
 
+puts "", "== no id"
+nameless = Crate.new(name: "c")
+nameless.id = nil
+begin
+  nameless.save!
+  puts "  saved"
+rescue StandardError
+  puts "  raises"
+end
+state(nameless)
+puts "  " + raw("crates").length.to_s
+
+puts "", "== read only"
+sealed = Crate.new
+sealed.readonly!
+raised { sealed.save }
+raised { sealed.save(validate: false) }
+state(sealed)
+puts "  " + sealed.created_at.inspect
+
+puts "", "== in a context"
+short = Crate.new(name: "abc")
+puts "  " + short.save(context: :strict).to_s
+state(short)
+short.name = "abcdef"
+puts "  " + short.save(context: :strict).to_s
+
 puts "", "== find"
 found = Crate.find(crate.id.to_s)
 state(found)
@@ -202,3 +235,8 @@ Crate.create!(name: "f", updated_at: Time.utc(2026, 1, 2))
 held("jottings")
 held("marks")
 held("crates")
+
+puts "", "== more than the server sends at once"
+250.times { |i| Mark.create!(text: "many " + i.to_s) }
+marks = Mark.all.to_a
+puts "  " + marks.length.to_s + " " + Mark.count.to_s + " " + marks.map { |mark| mark.text }.uniq.length.to_s + " " + marks[-1].text.to_s
