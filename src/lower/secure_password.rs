@@ -686,6 +686,7 @@ pub(crate) fn declared_attr(args: &[Expr]) -> Symbol {
     args.iter()
         .find_map(|a| match &*a.node {
             ExprNode::Lit { value: Literal::Sym { value } } => Some(value.clone()),
+            ExprNode::Lit { value: Literal::Str { value } } => Some(Symbol::from(value.as_str())),
             _ => None,
         })
         .unwrap_or_else(|| Symbol::from("password"))

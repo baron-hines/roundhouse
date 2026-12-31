@@ -199,6 +199,29 @@ const LEDGER: &str = r#"class Ledger
 end
 "#;
 
+/// An accessor by one of a field's two names, which leaves the other.
+const TIN: &str = r#"class Tin
+  include Mongoid::Document
+  field :al, as: :long, type: String
+  attr_accessor :long
+end
+"#;
+const CAN: &str = r#"class Can
+  include Mongoid::Document
+  field :al, as: :long, type: String
+  attr_accessor :al
+end
+"#;
+
+/// The macro's name as a String.
+const VAULT: &str = r#"class Vault
+  include Mongoid::Document
+  include ActiveModel::SecurePassword
+  field :pin_digest, type: String
+  has_secure_password "pin", validations: false
+end
+"#;
+
 /// The app's own code, which the compiler types and rewrites.
 const BARRELS: &str = r#"class Barrels
   def self.filtered(barrel)
@@ -224,6 +247,14 @@ const BARRELS: &str = r#"class Barrels
 
   def self.before_cast(ledger)
     [ledger.read_attribute_before_type_cast("memo"), ledger.read_attribute_before_type_cast(:nope)]
+  end
+
+  def self.given(record, names)
+    names.map { |name| record.read_attribute_before_type_cast(name) }
+  end
+
+  def self.unlocks?(vault, pin)
+    vault.authenticate_pin(pin) ? true : false
   end
 
   def self.json(slip)
@@ -369,6 +400,25 @@ u = Ledger.new(memo: "x", note: "y")
 u.id = 1
 u.add(1)
 puts "an accessor of the model's: " + [u.memo, u[:memo], u.note, u[:note], u.scribble("m"), u.memo, Barrels.before_cast(u)].inspect + " " + hex(u)
+v1 = Tin.new(al: "l", long: "m")
+v1.id = 1
+puts "an accessor by a field's second name: " + [v1.al, v1.long, v1[:al], v1[:long], v1.al?].inspect + " " + hex(v1)
+v2 = Can.new(al: "l", long: "m")
+v2.id = 1
+puts "an accessor by its stored name: " + [v2.al, v2.long, v2[:al], v2[:long], v2.long?].inspect + " " + hex(v2)
+v3 = Vault.__from_bson_document(BSON.decode(BSON.encode(Vault.new(pin: "1").__to_bson_document)))
+puts "a password named by a String: " + [v3.attributes.keys, Barrels.unlocks?(v3, "1"), Barrels.unlocks?(v3, "2")].inspect
+w1 = Slip.new(name: 5, n: "7")
+w2 = Member.new(password_digest: 5)
+w2[:password_digest] = 6
+w3 = Slip.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "name" => 5 })))
+puts "as given: " + [Barrels.given(w1, ["name", :n, "none", :nope]), Barrels.given(w2, ["pwd", :password_digest]), Barrels.given(w3, ["name"])].inspect
+["1.50", "-0", "1E+3"].each do |digits|
+  held = BSON::Decimal128.new(digits)
+  w4 = Slip.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "name" => held, "n" => held, "rate" => held, "ok" => held }))).dup
+  w4.id = 1
+  puts "a copy of decimals: " + hex(w4)
+end
 puts "changed: " + Barrels.changed(Barrel.new(code: "x", extra: nil)).inspect
 t = Barrel.new(tags: [])
 t.id = 1
@@ -454,6 +504,13 @@ none: [nil, false, false, ["Password can't be blank"]] {_id: int32 1, email: str
 never one: [false, ["Password can't be blank"], false]
 by another name: [["_id", "pwd"], "x", true, false]
 an accessor of the model's: [nil, "x", "y", nil, "m", "m", ["x", nil]] {_id: int32 1, memo: string "x", tags: [int32 1]}
+an accessor by a field's second name: ["l", "m", "l", "l", true] {_id: int32 1, al: string "l"}
+an accessor by its stored name: ["l", "m", "m", "m", true] {_id: int32 1, al: string "m"}
+a password named by a String: [["_id", "pin_digest"], true, false]
+as given: [[5, "7", nil, nil], [5, 6], [5]]
+a copy of decimals: {_id: int32 1, name: string "1.5", n: int32 1, rate: double 1.5, ok: null}
+a copy of decimals: {_id: int32 1, name: string "-0.0", n: int32 0, rate: double -0.0, ok: null}
+a copy of decimals: {_id: int32 1, name: string "1000.0", n: int32 1000, rate: double 1000.0, ok: null}
 changed: ["_id", "code", "grade", "label", "sealed", "tags", "w"]
 days before 1582-10-15: {_id: int32 1, w: int32 3, grade: string "A", tags: [date 1582-10-15T00:00:00.000000Z, date 1582-10-14T00:00:00.000000Z, date 1500-01-10T00:00:00.000000Z, date 1500-01-10T02:03:04.000000Z], label: string "!", sealed: bool false}
 no Integer: x raises FloatDomainError, raises FloatDomainError {_id: int32 1, w: double NaN, code: string "x", grade: string "A", tags: [string "new"], label: string "x!", sealed: bool false}
@@ -625,7 +682,7 @@ end
                 }
             }
         }
-        assert!(read.is_empty(), "{read:#?}");
+        assert!(read.is_empty(), "a document's field is in `@__field_<name>`, so these read or write another variable: use its accessor\n{read:#?}");
     }
 
     // Those whose code would are refused.
@@ -634,21 +691,25 @@ end
         ("has_json :token, open: true", "`has_json` of a Mongoid document"),
         ("has_secure_password :token", "`token` of Sealed: a field has that name"),
         ("has_secure_password\n  has_secure_password :pin", "`pin` of Sealed: a document has one"),
+        ("field :password_confirmation, type: String\n  has_secure_password", "`password_confirmation` of Sealed: a field has that name"),
+        ("has_secure_password\n  field :c, as: :password_challenge, type: String", "`password_challenge` of Sealed: a field has that name"),
+        ("field :pin_salt, as: :s, type: String\n  has_secure_password :pin", "`pin_salt` of Sealed: a field has that name"),
+        ("has_secure_password \"pin\", validations: false\n  field :pin_confirmation, type: String", "`pin_confirmation` of Sealed: a field has that name"),
     ] {
         let sealed = format!("class Sealed\n  include Mongoid::Document\n  field :token, type: String\n  field :password_digest, type: String\n  {declaration}\nend\n");
         let errors = documents_app().write("app/models/sealed.rb", &sealed).check_errors();
         assert!(errors.iter().any(|e| e.contains(why)), "{declaration}: {errors:?}");
     }
 
-    // The runtime's files that make a variable's name of a value, `"@#{name}"`, and how often. None of these asks for a
+    // The runtime's files that make a variable's name of a value, `"@#{name}"` or with `_raw` or `_before_type_cast` after it, and how often. None of these asks for a
     // document's field, but for the JSON's, which asks for `@__field_` too. See to that for a new one, then count it here.
     let known = [
         ("action_view_helpers_cruby.rb", 2),
         ("action_view_tags.rb", 3),
-        ("active_record_bang.rb", 3),
-        ("active_record_migration_cruby.rb", 2),
+        ("active_record_bang.rb", 4),
+        ("active_record_migration_cruby.rb", 6),
         ("active_record_relation_ext.rb", 2),
-        ("active_record_serialization.rb", 1),
+        ("active_record_serialization.rb", 2),
         ("active_support_core_ext.rb", 1),
         ("cookie_round_trip_cruby.rb", 2),
         ("typed_store.rb", 1),
@@ -657,14 +718,21 @@ end
     let mut found = Vec::new();
     for (path, text) in ruby_files(&runtime) {
         let names = text.lines().filter(|l| !l.trim_start().starts_with('#')).flat_map(|l| l.split("\"@#{").skip(1));
-        let count = names.filter(|rest| rest.split_once('}').is_some_and(|(name, end)| !name.contains('"') && end.starts_with('"'))).count();
+        let ends = |end: &str| ["", "_raw", "_before_type_cast"].iter().any(|form| end.strip_prefix(form).is_some_and(|rest| rest.starts_with('"')));
+        let count = names.filter(|rest| rest.split_once('}').is_some_and(|(name, end)| !name.contains('"') && ends(end))).count();
         if count > 0 {
             let path = path.strip_prefix(&runtime).unwrap().to_string_lossy().replace('\\', "/");
             found.push((path.trim_start_matches("spinel/scaffold/ruby_overlay/runtime/").to_string(), count));
         }
     }
     found.sort();
-    assert_eq!(found, known.map(|(path, count)| (path.to_string(), count)));
+    let known = known.map(|(path, count)| (path.to_string(), count));
+    assert!(
+        found == known,
+        "The runtime makes a variable's name of a value in more or fewer places than are listed. Look at each new one: if it can \
+         meet a document, whose fields are in `@__field_<name>`, have it use the field's accessor. Then correct `known`.\n\
+         found {found:?}\nknown {known:?}"
+    );
 }
 
 fn ruby_files(root: &std::path::Path) -> Vec<(std::path::PathBuf, String)> {
@@ -747,6 +815,9 @@ fn app() -> emit_and_run::Overlay {
         .write("app/models/account.rb", ACCOUNT)
         .write("app/models/member.rb", MEMBER)
         .write("app/models/ledger.rb", LEDGER)
+        .write("app/models/tin.rb", TIN)
+        .write("app/models/can.rb", CAN)
+        .write("app/models/vault.rb", VAULT)
         .write("app/services/barrels.rb", BARRELS)
 }
 

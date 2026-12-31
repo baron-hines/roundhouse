@@ -34,9 +34,8 @@ const LOAD: &str = "__load_bson_document";
 
 /// Whether a document has a generated method or instance variable of this name, which the app then can't give it.
 pub(crate) fn is_generated(name: &str) -> bool {
-    matches!(name, ENCODE | DECODE | LOAD | APPLY_FIXED_DEFAULTS | APPLY_LATE_DEFAULTS | STORED | WRITTEN | KEEP | "__kept")
+    matches!(name, ENCODE | DECODE | LOAD | APPLY_FIXED_DEFAULTS | APPLY_LATE_DEFAULTS | STORED | WRITTEN | KEEP | "__kept" | "__given")
         || name.starts_with("__default_")
-        || name.starts_with("__given_")
 }
 
 /// The statements that put the stored `value` in the field `col`.

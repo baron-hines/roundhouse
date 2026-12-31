@@ -8,6 +8,8 @@
 //! in, and tells a field assigned nil from one never assigned. `@__kept` has
 //! the stored values no ivar holds as they are (`lower::mongoid_codec`), each
 //! until its field is assigned. `attributes` and `__stored` read the three.
+//! `@__given` has what each field was assigned, before its cast, under the
+//! name it was assigned by.
 //!
 //! `new` follows Mongoid: the id and the fixed defaults first, then what it
 //! was given, in that order, then the defaults that are lambdas or `false`
@@ -120,9 +122,9 @@ fn default_method(col: &Column) -> String {
 }
 
 /// The statements that store `value` in `col`. The cast comes first: a value it refuses leaves the field unwritten.
-fn write(model: &Model, col: &Column, value: &str) -> String {
-    let given = if checked_as_given(model, col) { format!("@__given_{} = {value}\n", col.name) } else { String::new() };
-    format!("{} = MongoidCast.{}({value})\n{given}{}\n", ivar(col), cast(field_type(model, col)), written(col))
+/// `name` is Ruby for the name it is given by.
+fn write(model: &Model, col: &Column, name: &str) -> String {
+    format!("{} = MongoidCast.{}(value)\n@__given[{name}] = value\n{}\n", ivar(col), cast(field_type(model, col)), written(col))
 }
 
 /// Those that store a default, which leaves the field unwritten where its cast is nil.
@@ -224,11 +226,8 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
     line!("def initialize(attrs = ActiveRecord::Base::EMPTY_ATTRS)\nsuper(attrs)");
     for col in columns() {
         line!("{} = nil", ivar(col));
-        if checked_as_given(model, col) {
-            line!("@__given_{} = nil", col.name);
-        }
     }
-    line!("@__written = []\n@__kept = {{}}");
+    line!("@__written = []\n@__kept = {{}}\n@__given = {{}}");
     // Not for a stored document, which `mongoid_codec` reads into the record.
     line!("unless attrs.equal?(ActiveRecord::Base::HYDRATE_ATTRS)\n{APPLY_FIXED_DEFAULTS}");
     line!("attrs.each {{ |name, value| _assign_mass_attribute(name.to_s, value) }} unless attrs.nil?");
@@ -262,13 +261,13 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
         let ivar = ivar(col);
         for name in names(col) {
             line!("def {name}\n{}\nend", read(model, col));
-            line!("def {name}=(value)\n{}end", write(model, col, "value"));
+            line!("def {name}=(value)\n{}end", write(model, col, &format!("{:?}", col.name_in_database().as_str())));
             // Of the value as stored: text in an Integer field is there, though the reader answers nil.
             line!("def {name}?\n!ActiveSupport.blank?({STORED}({:?}))\nend", col.name_in_database().as_str());
         }
         if checked_as_given(model, col) {
             for name in given_names(col) {
-                line!("def {name}_before_type_cast\n@__given_{0}.nil? ? {STORED}({1:?}) : @__given_{0}\nend", col.name, col.name_in_database().as_str());
+                line!("def {name}_before_type_cast\nread_attribute_before_type_cast({:?})\nend", col.name_in_database().as_str());
             }
         }
         // The text a view's JSON is written from.
@@ -288,11 +287,7 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
 
     line!("def []=(name, value)\ncase name.to_s");
     for col in columns() {
-        // Mongoid keeps what a field was given under the name used, and reads it by the stored one.
-        let alias = checked_as_given(model, col) && col.stored_name.is_some();
-        let given = if alias { format!("given_before = @__given_{}\n", col.name) } else { String::new() };
-        let kept = if alias { format!("@__given_{0} = given_before if name.to_s == {0:?}\n", col.name.as_str()) } else { String::new() };
-        line!("{}{given}{}{kept}", arm(col), write(model, col, "value"));
+        line!("{}{}", arm(col), write(model, col, "name.to_s"));
     }
     line!("else _unknown_mass_attribute(name.to_s)\nend\nvalue\nend");
 
@@ -304,13 +299,10 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
     line!("def {WRITTEN}\n@__written\nend");
     line!("def {KEEP}(name, value)\n@__kept[name] = value\n@__written.push(name)\nnil\nend");
     line!("def attributes\nfound = {{}}\n@__written.each {{ |name| found[name] = __stored(name) }}\nfound\nend");
-    // The runtime's own looks for the variable `@name`, which here is the app's. Of what a field was given, only
-    // `numericality:` keeps more than is stored.
-    line!("def read_attribute_before_type_cast(name)\ncase name.to_s");
+    // The runtime's own looks for the variable `@name`, which here is the app's.
+    line!("def read_attribute_before_type_cast(name)\nreturn @__given[name.to_s] if @__given.key?(name.to_s)\ncase name.to_s");
     for col in columns() {
-        let given = checked_as_given(model, col);
-        let read = if given { format!("{}_before_type_cast", col.name) } else { format!("{STORED}({:?})", col.name_in_database().as_str()) };
-        line!("{}{read}", arm(col));
+        line!("{}{STORED}({:?})", arm(col), col.name_in_database().as_str());
     }
     line!("else {STORED}(name.to_s)\nend\nend");
     // A new document's defaults are among its changes.
@@ -321,9 +313,14 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
     }
     // Built by `new`, as Mongoid's is: the model's own writers run again, and the defaults of the fields it has not. What no
     // field has comes after.
-    let declared = columns().map(|c| format!("{:?}", c.name_in_database().as_str())).collect::<Vec<_>>().join(", ");
+    let stored = |keep: &dyn Fn(&Column) -> bool| {
+        columns().filter(|c| keep(c)).map(|c| format!("{:?}", c.name_in_database().as_str())).collect::<Vec<_>>().join(", ")
+    };
+    let declared = stored(&|_| true);
+    // The other fields are given a decimal as the gem reads it, which their casts know.
+    let decimals = stored(&|c| c.primary_key || matches!(field_type(model, c), FieldType::BigDecimal | FieldType::ObjectId));
     for name in ["dup", "clone"] {
-        line!("def {name}\ngiven = {{}}\nrest = {{}}\n@__written.each do |name|\nnext if name == \"_id\"\nvalue = MongoidCast.copy({STORED}(name))");
+        line!("def {name}\ngiven = {{}}\nrest = {{}}\n@__written.each do |name|\nnext if name == \"_id\"\nvalue = MongoidCast.copy({STORED}(name))\nvalue = value.to_big_decimal if value.is_a?(BSON::Decimal128) && [{declared}].include?(name) && ![{decimals}].include?(name)");
         line!("[{declared}].include?(name) ? given[name] = value : rest[name] = value\nend\ncopy = {class}.new(given)");
         line!("rest.each {{ |name, value| copy.{KEEP}(name, value) }}\ncopy\nend");
     }

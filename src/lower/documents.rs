@@ -149,15 +149,18 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
             _ => None,
         });
         for (i, (span, attr)) in passwords.enumerate() {
-            let why = if has_field(app, model, &attr) {
-                // Its writer would store the password as it was given.
-                "a field has that name"
-            } else if i > 0 {
-                "a document has one"
-            } else {
-                continue;
+            let mut refuse = |of: &str, why: &str| {
+                out.push(Diagnostic::unsupported(span, None, "has_secure_password", format!("`{of}` of {name}: {why}")));
             };
-            out.push(Diagnostic::unsupported(span, None, "has_secure_password", format!("`{attr}` of {name}: {why}")));
+            // The field's writer would store the password as it was given, and the macro's checks would not see it.
+            let taken = ["", "_confirmation", "_challenge", "_salt"].map(|suffix| format!("{attr}{suffix}"));
+            let mut taken = taken.iter().filter(|of| has_field(app, model, &Symbol::from(of.as_str()))).peekable();
+            if taken.peek().is_none() && i > 0 {
+                refuse(attr.as_str(), "a document has one");
+            }
+            for of in taken {
+                refuse(of, "a field has that name");
+            }
         }
         for (span, assoc) in model.spanned_associations() {
             out.push(Diagnostic::unsupported(span, None, "Mongoid relation", format!("`{}` of {name}", assoc.name())));
