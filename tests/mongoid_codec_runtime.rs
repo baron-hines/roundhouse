@@ -238,8 +238,8 @@ const BARRELS: &str = r#"class Barrels
     slip.to_json(only: [:name])
   end
 
-  def self.json_of_all(slip)
-    [slip].to_json(only: [:name])
+  def self.json_of_a_list
+    [Slip.new(name: "c", n: 1)].to_json(only: [:name, :day])
   end
 
   def self.hash_but_id(slip)
@@ -264,7 +264,8 @@ const BARRELS: &str = r#"class Barrels
 end
 "#;
 
-/// Only CRuby has `as_json`: the compiler refuses it for Spinel.
+/// Only on CRuby: the compiler refuses `as_json` for Spinel, where a list of records whose class it can't tell drops
+/// the options of its `to_json`.
 const AS_JSON: &str = r#"class AsJson
   def self.but_id(slip)
     slip.as_json(except: [:id, :_id])
@@ -272,6 +273,10 @@ const AS_JSON: &str = r#"class AsJson
 
   def self.of(slip)
     slip.as_json(only: [:name, "at", :none])
+  end
+
+  def self.text_of_all(slip)
+    [slip].to_json(only: [:name])
   end
 end
 "#;
@@ -335,12 +340,14 @@ new_slip.id = 1
 old_slip = Slip.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "name" => "b", "n" => 5 })))
 [new_slip, old_slip].each do |slip|
   puts "to_json: " + sorted(JSON.parse(Barrels.json_but_id(slip)))
-  puts "to_json, only: " + Barrels.json_of_one(slip) + " " + Barrels.json_of_all(slip)
+  puts "to_json, only: " + Barrels.json_of_one(slip)
+  puts "as_json, a list: " + AsJson.text_of_all(slip)
   puts "as_json: " + sorted(AsJson.but_id(slip))
   puts "as_json, only: " + sorted(AsJson.of(slip))
   puts "serializable_hash: " + sorted(Barrels.hash_but_id(slip))
   puts "serializable_hash, only: " + sorted(Barrels.hash_of(slip))
 end
+puts "a list, only: " + Barrels.json_of_a_list
 a1 = Account.new(email: "a@b", password: "secret", password_confirmation: "secret")
 a1.id = 1
 puts "a password: " + [a1.valid?, a1.password_digest.nil?, a1["password_digest"] == a1.password_digest, Barrels.opens?(a1, "secret"), Barrels.opens?(a1, "other"), a1.attributes.keys].inspect
@@ -425,17 +432,20 @@ by a Symbol: BigDecimal 2.0 BigDecimal 2.0
 days put in later: {_id: objectId 64b7f0c2a1d3e4f5a6b7c8d9, w: int32 3, grade: string "A", tags: [int32 1, date 2026-01-02T00:00:00.000000Z, [date 2026-01-02T01:00:00.000000Z]], extra: {a: int32 1, d: {e: date 2026-01-03T00:00:00.000000Z}}, label: string "!", sealed: bool false}
 fields apart from variables: ["a note", "Ada", true, ["disk"]] {_id: objectId 64b7f0c2a1d3e4f5a6b7c8d9, _save_halted: [string "disk"], owner: string "Ada"}
 to_json: at: "2026-01-02T03:04:05.000Z", day: "2026-01-02", n: 1, name: "a", none: nil, ok: false, rate: 2.5, tags: ["x", nil]
-to_json, only: {"name":"a"} [{"name":"a"}]
+to_json, only: {"name":"a"}
+as_json, a list: [{"name":"a"}]
 as_json: at: "2026-01-02T03:04:05.000Z", day: "2026-01-02", n: 1, name: "a", none: nil, ok: false, rate: 2.5, tags: ["x", nil]
 as_json, only: at: "2026-01-02T03:04:05.000Z", name: "a", none: nil
 serializable_hash: at: Time 2026-01-02T03:04:05.000000Z, day: Date 2026-01-02, n: 1, name: "a", none: nil, ok: false, rate: 2.5, tags: ["x", nil]
 serializable_hash, only: day: Date 2026-01-02, n: 1, ok: false
 to_json: at: nil, day: nil, n: 5, name: "b", none: nil, ok: false, rate: nil, tags: nil
-to_json, only: {"name":"b"} [{"name":"b"}]
+to_json, only: {"name":"b"}
+as_json, a list: [{"name":"b"}]
 as_json: at: nil, day: nil, n: 5, name: "b", none: nil, ok: false, rate: nil, tags: nil
 as_json, only: at: nil, name: "b", none: nil
 serializable_hash: at: nil, day: nil, n: 5, name: "b", none: nil, ok: false, rate: nil, tags: nil
 serializable_hash, only: day: nil, n: 5, ok: false
+a list, only: [{"name":"c","day":null}]
 a password: [true, false, true, true, false, ["_id", "email", "password_digest"]]
 once loaded: [true, true, true, false, true]
 a blank one: [true, true]

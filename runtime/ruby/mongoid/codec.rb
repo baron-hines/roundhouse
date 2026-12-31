@@ -118,8 +118,7 @@ module MongoidCodec
   def self.sent(value)
     case value
     when DateTime then value.to_time.getutc
-    # By its day's number, as the gem: before 1582-10-15 a Date is Julian and a Time is not.
-    when Date then Time.at((value.jd - 2_440_588) * 86_400).utc
+    when Date then midnight(value)
     when Array then value.map { |element| sent(element) }
     when Hash
       document = ActiveSupport::HashWithIndifferentAccess.new
@@ -127,6 +126,11 @@ module MongoidCodec
       document
     else value
     end
+  end
+
+  # By the day's number, as the gem: before 1582-10-15 a Date is Julian and a Time is not.
+  def self.midnight(day)
+    Time.at((day.jd - 2_440_588) * 86_400).utc
   end
 
   def self.plain_document(value)

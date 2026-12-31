@@ -16,5 +16,6 @@ module MongoidCodec
   def self.plain: (untyped value) -> untyped
   def self.kept: (untyped value) -> untyped
   def self.sent: (untyped value) -> untyped
+  def self.midnight: (Date day) -> Time
   def self.plain_document: (Hash[String, untyped] value) -> ActiveSupport::HashWithIndifferentAccess
 end
