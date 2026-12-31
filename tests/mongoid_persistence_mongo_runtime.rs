@@ -91,14 +91,22 @@ fn run(test: &str, run: Run, main: &str) -> Option<String> {
     run(test, app(), &program(main), &[("MONGODB_URI", &uri), ("RAILS_ENV", "test")])
 }
 
+/// What one run of the app printed, for each test that reads it. A run that failed fails them all, and isn't made again.
+type Printed = OnceLock<Result<Option<String>, ()>>;
+
+fn once(printed: &'static Printed, run: impl FnOnce() -> Option<String> + std::panic::UnwindSafe) -> Option<&'static str> {
+    let printed = printed.get_or_init(|| std::panic::catch_unwind(run).map_err(drop));
+    printed.as_ref().unwrap_or_else(|_| panic!("the app didn't run: see the first failure")).as_deref()
+}
+
 fn on_ruby() -> Option<&'static str> {
-    static PRINTED: OnceLock<Option<String>> = OnceLock::new();
-    PRINTED.get_or_init(|| run("persistence_on_cruby", on_cruby_in, "boot")).as_deref()
+    static PRINTED: Printed = OnceLock::new();
+    once(&PRINTED, || run("persistence_on_cruby", on_cruby_in, "boot"))
 }
 
 fn on_spinel() -> Option<&'static str> {
-    static PRINTED: OnceLock<Option<String>> = OnceLock::new();
-    PRINTED.get_or_init(|| run("persistence_on_spinel", on_spin, "../boot")).as_deref()
+    static PRINTED: Printed = OnceLock::new();
+    once(&PRINTED, || run("persistence_on_spinel", on_spin, "../boot"))
 }
 
 /// The parts of a recording or of what the app printed, by name.

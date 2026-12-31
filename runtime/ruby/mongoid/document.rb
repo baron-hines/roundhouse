@@ -421,6 +421,12 @@ module ActiveRecord
       MongoidDocument.refuse("touching a document")
     end
 
+    # Mongoid's answers how many, not which.
+    def self.destroy_all
+      MongoidDocument.refuse("destroy_all")
+      _adapter_all
+    end
+
     # ActiveRecord's, of which Mongoid has none. Its `toggle` writes the database.
     def update_column(name, value)
       MongoidDocument.refuse("update_column")
@@ -477,6 +483,11 @@ module ActiveRecord
       return 0 if null_relation?
       _refuse_a_query
       key_model._adapter_count
+    end
+
+    def destroy_all
+      MongoidDocument.refuse("destroy_all")
+      load_records
     end
 
     def find_primary_key(id)

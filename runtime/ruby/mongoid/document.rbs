@@ -89,6 +89,7 @@ module ActiveRecord
     def _adapter_touch: () -> void
     def _adapter_delete: () -> void
     def _adapter_reload: () -> void
+    def self.destroy_all: () -> Array[Base]
     def update_column: (String | Symbol name, untyped value) -> bool
     def update_columns: (Hash[untyped, untyped] attributes) -> bool
     def update_attribute!: (String | Symbol name, untyped value) -> bool?
@@ -101,6 +102,7 @@ module ActiveRecord
     def _refuse_a_query: () -> nil
     def load_records: () -> Array[Base]
     def count: () ?{ (Base) -> bool } -> Integer
+    def destroy_all: () -> Array[Base]
     def find_primary_key: (untyped id) -> Base
   end
 end

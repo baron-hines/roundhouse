@@ -126,6 +126,7 @@ refused("offset") { Shipment.offset(1).to_a }
 refused("find_by") { Shipment.find_by(name: "Coal") }
 refused("delete_all") { Shipment.delete_all }
 refused("destroy_all") { Shipment.destroy_all }
+refused("destroy_all of a relation") { Shipment.all.destroy_all }
 refused("find with a Hash") { Shipment.find({ "$gt" => "" }) }
 refused("find with a list") { Shipment.find([kept.id]) }
 "#;
