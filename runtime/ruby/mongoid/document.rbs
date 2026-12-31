@@ -19,6 +19,7 @@ module Mongoid
 
     class Validations < ActiveRecord::RecordInvalid
       @text: String
+      @document: ActiveRecord::Base
       def initialize: (ActiveRecord::Base document) -> void
       def message: () -> String
       def document: () -> ActiveRecord::Base
