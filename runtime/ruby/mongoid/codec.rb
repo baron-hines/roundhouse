@@ -148,9 +148,10 @@ module MongoidCodec
 
   # What Mongoid asks of a value about to be assigned: there a decimal is its number, whatever its digits.
   def self.same_number?(held, given)
-    held = held.to_big_decimal if held.is_a?(BSON::Decimal128)
-    given = given.to_big_decimal if given.is_a?(BSON::Decimal128)
-    same?(held, given)
+    same?(
+      held.is_a?(BSON::Decimal128) ? BigDecimal(held.to_s) : held,
+      given.is_a?(BSON::Decimal128) ? BigDecimal(given.to_s) : given
+    )
   end
 
   # By the day's number, as the gem: before 1582-10-15 a Date is Julian and a Time is not.

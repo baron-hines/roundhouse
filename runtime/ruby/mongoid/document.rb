@@ -151,7 +151,11 @@ module ActiveRecord
       document
     end
 
-    # A document that was destroyed is no new one, as a row's record is none.
+    # One that was never saved stays new once it is destroyed.
+    def new_record?
+      !@persisted
+    end
+
     def persisted?
       @persisted && !@destroyed
     end
@@ -231,7 +235,7 @@ module ActiveRecord
       return false if _halted_by_abort { before_save }
       fill_timestamps(false)
       return false if _halted_by_abort { before_update }
-      _adapter_update
+      _adapter_update unless destroyed?
       __track_saved_changes(false)
       after_update
       after_save
@@ -395,7 +399,7 @@ module ActiveRecord
       unset = {}
       gone = __removed
       gone.each { |name| unset[name] = true }
-      changes_to_save.each_key { |name| set[name] = MongoidCodec.sent(__stored(name)) unless gone.include?(name) }
+      changed.each { |name| set[name] = MongoidCodec.sent(__stored(name)) unless gone.include?(name) }
       Mongoid::Store.update(self.class.table_name, id, set, unset)
       nil
     end

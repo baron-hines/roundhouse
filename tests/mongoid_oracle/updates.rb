@@ -19,7 +19,8 @@ class Sent
   def started(event)
     case event.command_name
     when "update" then event.command["updates"].each { |one| puts "  sends update " + shown(one["q"]) + " " + shown(one["u"]) }
-    when "delete" then event.command["deletes"].each { |one| puts "  sends delete " + shown(one["q"]) }
+    # Not the recording's own `delete_many`, which has no filter.
+    when "delete" then event.command["deletes"].each { |one| puts "  sends delete " + shown(one["q"]) unless one["q"].empty? }
     end
   end
 

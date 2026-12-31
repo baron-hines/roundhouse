@@ -61,6 +61,19 @@ resolution:
   sends update {_id: an id} {$set: {name: "c", updated_at: now}}
   true
 
+== update_attribute
+  false
+  new_record? false, persisted? true, destroyed? false, changed? true, errors ["Name can't be blank"]
+ without validating
+  sends update {_id: an id} {$set: {name: "", updated_at: now}}
+  true
+  new_record? false, persisted? true, destroyed? false, changed? false, errors []
+ the same value
+  true
+ a save that validates
+  false
+  new_record? false, persisted? true, destroyed? false, changed? false, errors ["Name can't be blank"]
+
 == save on a stored document
  nothing changed
   true
@@ -124,6 +137,20 @@ resolution:
   sends update {_id: an id} {$set: {tags: [1, 2], updated_at: now}}
   true
 
+== what the last save changed
+  sends update {_id: an id} {$set: {name: "b", wt: 2, updated_at: now}}
+  previous_changes of ["name", "wt", "updated_at"], changed []
+  ["a", "b"]
+  previous_changes of ["name", "wt", "updated_at"], changed ["name"]
+  true
+  previous_changes of [], changed []
+  sends update {_id: an id} {$set: {name: "d", updated_at: now}}
+  previous_changes of ["name", "updated_at"], changed []
+  previous_changes of [], changed []
+  sends update {_id: an id} {$set: {name: "e", updated_at: now}}
+  sends delete {_id: an id}
+  previous_changes of ["name", "updated_at"], changed []
+
 == lists and hashes
   new_record? false, persisted? true, destroyed? false, changed? true, errors []
  a list, in place
@@ -161,9 +188,10 @@ resolution:
   true
  by attributes
   true
-  crates: 5
+  crates: 6
     {_id: an id, name: "e", wt: 5, rate: 1.0, price: decimal 3.0, sealed: false, due: 2026-01-02T00:00:00.000Z, day: 2026-01-03T00:00:00.000Z, owner: ID, tags: [1], extra: {b: 1}, updated_at: now, created_at: 2026-01-02T00:00:00.000Z}
     {_id: an id, name: "c", wt: 1, rate: 1.5, price: decimal 1.0, sealed: true, due: 2026-01-02T03:04:05.000Z, day: 2026-01-02T00:00:00.000Z, owner: ID, tags: ["x", {deep: [1, 2]}], extra: {a: 1, b: [1]}, updated_at: now, created_at: now}
+    {_id: an id, name: "", wt: 1, rate: 1.5, price: decimal 1.0, sealed: true, due: 2026-01-02T03:04:05.000Z, day: 2026-01-02T00:00:00.000Z, owner: ID, tags: ["x", {deep: [1, 2]}], extra: {a: 1, b: [1]}, updated_at: now, created_at: now}
     {_id: an id, name: "g", wt: 9, rate: 4.5, price: decimal 1.0, sealed: true, due: 2026-01-02T03:04:05.000Z, day: 2026-01-02T00:00:00.000Z, owner: ID, tags: ["x", {deep: [1, 2]}], extra: {a: 1, b: [1]}, updated_at: now, created_at: now}
     {_id: an id, name: "b", due: 2026-01-02T03:00:00.123Z, tags: [1, 2], updated_at: now, created_at: now}
     {_id: an id, name: "c", wt: 2, rate: 1.5, price: decimal 1.0, sealed: true, due: 2026-01-02T03:04:05.000Z, day: 2026-01-02T00:00:00.000Z, owner: ID, tags: [1.0, 2, 3], extra: {a: 1, b: [1, 2], c: nil}, updated_at: now, created_at: now}
@@ -217,9 +245,10 @@ resolution:
   true
  of a new document
   true
-  crates: 8
+  crates: 9
     {_id: an id, name: "e", wt: 5, rate: 1.0, price: decimal 3.0, sealed: false, due: 2026-01-02T00:00:00.000Z, day: 2026-01-03T00:00:00.000Z, owner: ID, tags: [1], extra: {b: 1}, updated_at: now, created_at: 2026-01-02T00:00:00.000Z}
     {_id: an id, name: "c", wt: 1, rate: 1.5, price: decimal 1.0, sealed: true, due: 2026-01-02T03:04:05.000Z, day: 2026-01-02T00:00:00.000Z, owner: ID, tags: ["x", {deep: [1, 2]}], extra: {a: 1, b: [1]}, updated_at: now, created_at: now}
+    {_id: an id, name: "", wt: 1, rate: 1.5, price: decimal 1.0, sealed: true, due: 2026-01-02T03:04:05.000Z, day: 2026-01-02T00:00:00.000Z, owner: ID, tags: ["x", {deep: [1, 2]}], extra: {a: 1, b: [1]}, updated_at: now, created_at: now}
     {_id: an id, name: "g", wt: 9, rate: 4.5, price: decimal 1.0, sealed: true, due: 2026-01-02T03:04:05.000Z, day: 2026-01-02T00:00:00.000Z, owner: ID, tags: ["x", {deep: [1, 2]}], extra: {a: 1, b: [1]}, updated_at: now, created_at: now}
     {_id: an id, name: "b", due: 2026-01-02T03:00:00.123Z, tags: [1, 2], updated_at: now, created_at: now}
     {_id: an id, name: "c", wt: 2, rate: 1.5, price: decimal 1.0, sealed: true, due: 2026-01-02T03:04:05.000Z, day: 2026-01-02T00:00:00.000Z, owner: ID, tags: [1.0, 2, 3], extra: {a: 1, b: [1, 2], c: nil}, updated_at: now, created_at: now}
@@ -521,7 +550,6 @@ resolution:
   sends update {_id: an id} {$unset: {wt: true}, $set: {updated_at: now}}
   nil false
   new_record? false, persisted? true, destroyed? false, changed? false, errors ["Name can't be blank"]
-  sends delete {}
   new_record? false, persisted? true, destroyed? false, changed? true, errors []
   "old" "A"
  a default it lacks
@@ -564,9 +592,10 @@ resolution:
  destroy
   sends delete {_id: an id}
   true
-  crates: 8
+  crates: 9
     {_id: an id, name: "e", wt: 5, rate: 1.0, price: decimal 3.0, sealed: false, due: 2026-01-02T00:00:00.000Z, day: 2026-01-03T00:00:00.000Z, owner: ID, tags: [1], extra: {b: 1}, updated_at: now, created_at: 2026-01-02T00:00:00.000Z}
     {_id: an id, name: "c", wt: 1, rate: 1.5, price: decimal 1.0, sealed: true, due: 2026-01-02T03:04:05.000Z, day: 2026-01-02T00:00:00.000Z, owner: ID, tags: ["x", {deep: [1, 2]}], extra: {a: 1, b: [1]}, updated_at: now, created_at: now}
+    {_id: an id, name: "", wt: 1, rate: 1.5, price: decimal 1.0, sealed: true, due: 2026-01-02T03:04:05.000Z, day: 2026-01-02T00:00:00.000Z, owner: ID, tags: ["x", {deep: [1, 2]}], extra: {a: 1, b: [1]}, updated_at: now, created_at: now}
     {_id: an id, name: "g", wt: 9, rate: 4.5, price: decimal 1.0, sealed: true, due: 2026-01-02T03:04:05.000Z, day: 2026-01-02T00:00:00.000Z, owner: ID, tags: ["x", {deep: [1, 2]}], extra: {a: 1, b: [1]}, updated_at: now, created_at: now}
     {_id: an id, name: "b", due: 2026-01-02T03:00:00.123Z, tags: [1, 2], updated_at: now, created_at: now}
     {_id: an id, name: "c", wt: 2, rate: 1.5, price: decimal 1.0, sealed: true, due: 2026-01-02T03:04:05.000Z, day: 2026-01-02T00:00:00.000Z, owner: ID, tags: [1.0, 2, 3], extra: {a: 1, b: [1, 2], c: nil}, updated_at: now, created_at: now}

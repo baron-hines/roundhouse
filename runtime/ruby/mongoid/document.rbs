@@ -54,6 +54,7 @@ module ActiveRecord
     def save!: (?validate: bool, ?context: Symbol?) -> bool
     def save_after_validation: () -> bool
     def save_after_validation!: () -> bool
+    def new_record?: () -> bool
     def persisted?: () -> bool
     def destroy: () -> bool
     def destroy!: () -> bool
