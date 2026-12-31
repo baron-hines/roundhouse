@@ -48,8 +48,8 @@ TYPES.each do |name, type|
   INPUTS.each do |input|
     # Its text is an address.
     next if name == "String" && input.start_with?("BSON::Timestamp")
-    # Read as a day of this month, a second of this day or a day of this year.
-    next if %w[Time DateTime Date].include?(name) && ['"12"', '" 12 "', '"12.5"', '"1_000"'].include?(input)
+    # Read as a day of this month, or a second of this day.
+    next if %w[Time DateTime Date].include?(name) && ['"12"', '" 12 "', '"12.5"'].include?(input)
     bytes = BSON::Document.new("_id" => BSON::ObjectId.new, "v" => eval(input)).to_bson
     read = begin
       shown(model.instantiate(BSON::Document.from_bson(bytes)).v)

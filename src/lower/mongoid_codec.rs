@@ -18,7 +18,7 @@ use std::fmt::Write;
 
 use crate::dialect::{FieldType, MethodDef, Model};
 use crate::ident::{ClassId, Symbol};
-use crate::lower::document_accessors::{field_type, parse, APPLY_FIXED_DEFAULTS, APPLY_LATE_DEFAULTS, STORED, WRITTEN};
+use crate::lower::document_accessors::{field_type, parse, APPLY_FIXED_DEFAULTS, APPLY_LATE_DEFAULTS, KEEP, STORED, WRITTEN};
 use crate::lower::model_to_library::fn_sig;
 use crate::lower::model_to_library::schema::model_declares_after_initialize;
 use crate::schema::{Column, Table};
@@ -30,8 +30,9 @@ const LOAD: &str = "__load_bson_document";
 
 /// Whether a document has a generated method or instance variable of this name, which the app then can't give it.
 pub(crate) fn is_generated(name: &str) -> bool {
-    matches!(name, ENCODE | DECODE | LOAD | APPLY_FIXED_DEFAULTS | APPLY_LATE_DEFAULTS | STORED | WRITTEN | "__kept")
+    matches!(name, ENCODE | DECODE | LOAD | APPLY_FIXED_DEFAULTS | APPLY_LATE_DEFAULTS | STORED | WRITTEN | KEEP | "__kept")
         || name.starts_with("__default_")
+        || name.starts_with("__given_")
 }
 
 /// The statements that put the stored `value` in the field `col`.

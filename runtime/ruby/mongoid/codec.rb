@@ -79,7 +79,7 @@ module MongoidCodec
     plain_document(value)
   end
 
-  # A stored value as the gem reads it, and Mongoid with it.
+  # A stored value as the gem reads it, and Mongoid with it. A document is readable by Symbol too, as one assigned is.
   def self.plain(value)
     case value
     when BSON::Decimal128 then value.to_big_decimal
@@ -90,7 +90,7 @@ module MongoidCodec
   end
 
   def self.plain_document(value)
-    copy = {}
+    copy = ActiveSupport::HashWithIndifferentAccess.new
     value.each { |key, element| copy[key] = plain(element) }
     copy
   end

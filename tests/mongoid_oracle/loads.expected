@@ -198,6 +198,7 @@ BSON::Timestamp.new(5, 1) -> nil
 nil -> nil
 "" -> nil
 "abc" -> nil
+"1_000" -> nil
 "0x1f" -> nil
 "1e3" -> nil
 "true" -> nil
@@ -233,6 +234,7 @@ BSON::Timestamp.new(5, 1) -> ActiveSupport::TimeWithZone 1970-01-01T00:00:05.000
 nil -> nil
 "" -> nil
 "abc" -> nil
+"1_000" -> nil
 "0x1f" -> nil
 "1e3" -> nil
 "true" -> nil
@@ -268,6 +270,7 @@ BSON::Timestamp.new(5, 1) -> DateTime 1970-01-01T00:00:05.000000+00:00
 nil -> nil
 "" -> nil
 "abc" -> nil
+"1_000" -> nil
 "0x1f" -> nil
 "1e3" -> nil
 "true" -> nil

@@ -134,7 +134,10 @@ puts "as it came: " + hex(b)
 b["legacy"]["x"].push(2)
 puts "changed in place: " + hex(b)
 c = b.dup
-puts "a copy: " + [c.new_record?, c.id == b.id, c.weight, c.attributes["w"]].inspect + " " + shown(c["legacy"])
+puts "a copy: " + [c.new_record?, c.id == b.id, c.weight, c.attributes["w"], c.code].inspect + " " + shown(c["legacy"])
+puts "its order: " + c.attributes.keys.inspect
+c["legacy"]["x"].push(3)
+puts "by a path: " + [b["legacy.x.2"], b["legacy.x"], b["legacy.y"], b.has_attribute?("legacy")].inspect
 b.weight = "8"
 b.code = nil
 puts "assigned: " + hex(b)
@@ -142,7 +145,7 @@ d = Barrel.__from_bson_document(BSON.decode(BSON.encode({ "_id" => BSON::ObjectI
 puts "nil is no default's: " + hex(d)
 e = Barrel.__from_bson_document(BSON.decode(BSON.encode({ "code" => "x", "extra" => { "a" => { "b" => 1 } } })))
 puts "without an id: " + [e.id.is_a?(BSON::ObjectId), e.attributes.key?("_id"), e.persisted?].inspect
-puts "by either key: " + [e.extra["a"]["b"], e[:extra]["a"]].inspect
+puts "by either key: " + [e.extra["a"]["b"], e.extra[:a]].inspect
 odd = { "_id" => "sku-1", "t" => BSON::Timestamp.new(5, 1), "bin" => BSON::Binary.new("ab"), "w" => 2**40, "label" => "", "sealed" => true, "grade" => "", "tags" => [[], {}] }
 f = Barrel.__from_bson_document(BSON.decode(BSON.encode(odd)))
 puts "an id of another type: " + f.id.inspect + " " + (hex(f) == BSON.encode(odd).unpack1("H*")).to_s
@@ -157,16 +160,21 @@ cost = BSON::Decimal128.new("1.50")
 end
 k = Barrel.__from_bson_document(BSON::Document.new({ "_id" => 1, "tags" => [cost, [cost]], "extra" => { "a" => [cost] } }))
 puts "in a list and a document: " + shown(k.tags) + " " + shown(k.extra)
+l = Barrel.__from_bson_document(BSON::Document.new({ "_id" => 1, "price" => BigDecimal("1.50") }))
+puts "a BigDecimal on either runtime: " + shown(l.price) + " " + hex(l)
 "#;
 
 /// Mongoid 9.1.1 prints the same for this program, with `instantiate` and `as_document` for the two methods, down to
-/// `times`. The gem never reads a Decimal128, so what follows is this codec's own.
+/// `times`. The gem never reads a Decimal128 and spinel-mongo no
+/// BigDecimal, so what follows is this codec's own.
 const LOADED_PRINTS: &str = r#"read: ["low", 7, 7, 7, "A", "low!", false, ["new"]]
 of no field: {"x" => [1, nil]} BigDecimal 3.5 nil
 state: [true, false, "64b7f0c2a1d3e4f5a6b7c8d9", "low true;"]
 as it came: {_id: objectId 64b7f0c2a1d3e4f5a6b7c8d9, legacy: {x: [int32 1, null]}, code: string "low", w: string "7", price: decimal 2.5, old: decimal 3.5, grade: string "A", tags: [string "new"], label: string "low!", sealed: bool false}
 changed in place: {_id: objectId 64b7f0c2a1d3e4f5a6b7c8d9, legacy: {x: [int32 1, null, int32 2]}, code: string "low", w: string "7", price: decimal 2.5, old: decimal 3.5, grade: string "A", tags: [string "new"], label: string "low!", sealed: bool false}
-a copy: [true, false, 7, 7] {"x" => [1, nil, 2]}
+a copy: [true, false, 7, 7, "LOW"] {"x" => [1, nil, 2]}
+its order: ["_id", "w", "grade", "tags", "code", "price", "label", "sealed", "legacy", "old"]
+by a path: [2, [1, nil, 2], nil, true]
 assigned: {_id: objectId 64b7f0c2a1d3e4f5a6b7c8d9, legacy: {x: [int32 1, null, int32 2]}, code: string "", w: int32 8, price: decimal 2.5, old: decimal 3.5, grade: string "A", tags: [string "new"], label: string "low!", sealed: bool false}
 nil is no default's: {_id: objectId 64b7f0c2a1d3e4f5a6b7c8d9, w: null, grade: null, tags: null, sealed: null, label: null}
 without an id: [true, true, true]
@@ -177,6 +185,7 @@ a Decimal128 on either runtime: BigDecimal 1.5 BigDecimal 1.5 {_id: decimal 1.50
 a Decimal128 on either runtime: [BigDecimal 1.5, [BigDecimal 1.5]] BigDecimal 1.5 {_id: [decimal 1.5, [decimal 1.5]], old: decimal 1.50, w: int32 3, grade: string "A", tags: [string "new"], label: string "!", sealed: bool false}
 a Decimal128 on either runtime: {"a" => {"b" => BigDecimal 1.5}} BigDecimal 1.5 {_id: {a: {b: decimal 1.5}}, old: decimal 1.50, w: int32 3, grade: string "A", tags: [string "new"], label: string "!", sealed: bool false}
 in a list and a document: [BigDecimal 1.5, [BigDecimal 1.5]] {"a" => [BigDecimal 1.5]}
+a BigDecimal on either runtime: BigDecimal 1.5 {_id: int32 1, price: decimal 1.5, w: int32 3, grade: string "A", tags: [string "new"], label: string "!", sealed: bool false}
 "#;
 
 #[test]
@@ -344,9 +353,9 @@ fn compare(printed: &str, spinel: bool) {
         }
         for (input, recorded) in section(BYTES, ty) {
             let [stored, loaded, read] = recorded.splitn(3, " | ").collect::<Vec<_>>()[..] else { panic!("{recorded}") };
-            // The gem reads a Decimal128 as a BigDecimal and writes that with a digit after the point. spinel-mongo
-            // keeps the Decimal128, and writes a list's BigDecimal as Mongoid did at first.
-            let loaded = if spinel && !(ty != "BigDecimal" && input.contains("Decimal128")) { stored } else { loaded };
+            // Read as a BigDecimal, a decimal is written with a digit after the point. The gem reads every one so, and
+            // spinel-mongo only those this codec makes of a list's and a document's.
+            let loaded = if spinel && ty == "BigDecimal" { stored } else { loaded };
             let all = |stored: &str, loaded: &str, read: &str| format!("{}\n           {}\n           {read}", bytes(stored), bytes(loaded));
             check(format!("bytes of {ty} {input}"), all(stored, loaded, read), &|line| match line.splitn(3, " | ").collect::<Vec<_>>()[..] {
                 [stored, loaded, read] => all(stored, loaded, read),
@@ -393,10 +402,6 @@ fn loaded(ty: &str, input: &str, read: &str, spinel: bool) -> String {
     }
     if read.starts_with("raises") {
         return read.into();
-    }
-    // Text its runtime can't read, which might be a time to Mongoid.
-    if spinel && ["Time", "DateTime", "Date"].contains(&ty) && ["\"0x1f\"", "\"1e3\"", "\"0\"", "\"64b7f0c2a1d3e4f5a6b7c8d9\""].contains(&input) {
-        return "raises ArgumentError".into();
     }
     // Spinel has no Integer past 64 bits.
     if spinel && ty == "Integer" && ["1.0e+20", "BSON::Decimal128.new(\"1E+40\")"].contains(&input) {

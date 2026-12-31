@@ -9,7 +9,7 @@ module MongoidCodec
   def self.time: (untyped value) -> Time?
   def self.date: (untyped value) -> Time?
   def self.list: (untyped value, String field) -> Array[untyped]?
-  def self.document: (untyped value, String field) -> Hash[String, untyped]?
+  def self.document: (untyped value, String field) -> ActiveSupport::HashWithIndifferentAccess?
   def self.plain: (untyped value) -> untyped
-  def self.plain_document: (Hash[String, untyped] value) -> Hash[String, untyped]
+  def self.plain_document: (Hash[String, untyped] value) -> ActiveSupport::HashWithIndifferentAccess
 end
