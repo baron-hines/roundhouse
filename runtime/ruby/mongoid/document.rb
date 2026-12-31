@@ -56,6 +56,7 @@ module Mongoid
     class Validations < ActiveRecord::RecordInvalid
       def initialize(document)
         super(document)
+        @document = document
         @text = MongoidDocument.message(
           "Validation of " + document.class.name.to_s + " failed.",
           "The following errors were found: " + document.errors.join(", "),
@@ -68,7 +69,7 @@ module Mongoid
       end
 
       def document
-        record
+        @document
       end
     end
 
@@ -202,21 +203,21 @@ module ActiveRecord
   class Relation
     # Whether nothing narrows it, orders it or changes what it answers.
     def _every_document?
-      conditions = @wheres.length + @joins.length + @groups.length + @havings.length + @ctes.length
-      others = @orders.length + @includes.length + @references.length
-      return false unless conditions == 0 && others == 0
-      @limit.nil? && @offset.nil? && @select_sql.nil? && @from.nil? && !@distinct && !@readonly && @lock_clause == ""
+      return false unless where_clauses.empty? && having_clauses.empty? && reference_names.empty?
+      narrowed = 0
+      structural_values.each { |part| narrowed += 1 unless part[1] == "" || (part[2] == "" && part[1] == "false") }
+      narrowed == 0
     end
 
     def _refuse_a_query
-      MongoidDocument.refuse("a query of " + @model.name.to_s + " other than for all of its documents") unless _every_document?
+      MongoidDocument.refuse("a query of " + key_model.name.to_s + " other than for all of its documents") unless _every_document?
       nil
     end
 
     def load_records
-      return [] if @null
+      return [] if null_relation?
       _refuse_a_query
-      @model._adapter_all
+      key_model._adapter_all
     end
 
     def count
@@ -225,14 +226,14 @@ module ActiveRecord
         loaded_records.each { |x| n += 1 if yield x }
         return n
       end
-      return 0 if @null
+      return 0 if null_relation?
       _refuse_a_query
-      @model._adapter_count
+      key_model._adapter_count
     end
 
     def find_primary_key(id)
       _refuse_a_query
-      @model.find(id)
+      key_model.find(id)
     end
   end
 end
