@@ -253,6 +253,13 @@ const BARRELS: &str = r#"class Barrels
     names.map { |name| record.read_attribute_before_type_cast(name) }
   end
 
+  def self.weighed
+    barrel = Barrel.new(code: "x")
+    barrel["w"] = "abc"
+    [barrel.valid?, barrel.errors.to_a, barrel["w"], barrel.has_attribute?("w"), barrel.has_attribute?("weight"),
+     barrel.read_attribute_before_type_cast("w"), barrel.read_attribute_before_type_cast("weight")]
+  end
+
   def self.unlocks?(vault, pin)
     vault.authenticate_pin(pin) ? true : false
   end
@@ -413,6 +420,7 @@ w2 = Member.new(password_digest: 5)
 w2[:password_digest] = 6
 w3 = Slip.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "name" => 5 })))
 puts "as given: " + [Barrels.given(w1, ["name", :n, "none", :nope]), Barrels.given(w2, ["pwd", :password_digest]), Barrels.given(w3, ["name"])].inspect
+puts "given by its stored name: " + Barrels.weighed.inspect
 ["1.50", "-0", "1E+3"].each do |digits|
   held = BSON::Decimal128.new(digits)
   w4 = Slip.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "name" => held, "n" => held, "rate" => held, "ok" => held }))).dup
@@ -508,6 +516,7 @@ an accessor by a field's second name: ["l", "m", "l", "l", true] {_id: int32 1, 
 an accessor by its stored name: ["l", "m", "m", "m", true] {_id: int32 1, al: string "m"}
 a password named by a String: [["_id", "pin_digest"], true, false]
 as given: [[5, "7", nil, nil], [5, 6], [5]]
+given by its stored name: [false, ["Weight is not a number"], nil, true, false, "abc", nil]
 a copy of decimals: {_id: int32 1, name: string "1.5", n: int32 1, rate: double 1.5, ok: null}
 a copy of decimals: {_id: int32 1, name: string "-0.0", n: int32 0, rate: double -0.0, ok: null}
 a copy of decimals: {_id: int32 1, name: string "1000.0", n: int32 1000, rate: double 1000.0, ok: null}
