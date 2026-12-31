@@ -40,7 +40,7 @@ const RUNTIME: [(&str, &str); 4] = [
 fn the_store_on_cruby() {
     let Some(db) = TestDb::new("the_store_on_cruby") else { return };
     let dir = program("mongoid-store-cruby");
-    // The gem logs every command to stdout unless told otherwise.
+    // The gem logs to stdout unless told otherwise.
     let script = "require 'mongo'; Mongo::Logger.logger.level = Logger::WARN; load ARGV.shift";
     let mut ruby = Command::new("ruby");
     ruby.args(["-e", script, "contract.rb"]).envs(db.env()).current_dir(&dir);
@@ -320,7 +320,7 @@ Mongoid::Store.count(NAME, {})
 begin
   Mongoid::Store.configure("nonsense://127.0.0.1")
   puts "a bad URI passed"
-rescue Mongo::Error::InvalidURI
+rescue RuntimeError
   puts "a bad URI is refused, and the store still counts " + Mongoid::Store.count(NAME, {}).to_s
 end
 Mongoid::Store.configure(uri + "?appName=" + second.sub(" ", "%20"))
@@ -475,7 +475,7 @@ puts shown(Mongoid::Store.distinct(NAME, "n", { "kind" => "tank" }))
 "##;
 
 const EXPECTED: &str = r##"
-Mongoid::Store: not configured (call Mongoid::Store.configure first)
+Mongoid::Store: not configured (config/mongoid.yml has no client for this environment, or Mongoid::Store.configure was not called)
 the test's database: true
 a bad URI is refused, and the store still counts 0
 connected as the first: false, as the second: true

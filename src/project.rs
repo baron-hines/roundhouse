@@ -720,6 +720,10 @@ fn widen_unknown_attribute_record(app: &App, files: &mut [(String, String)]) -> 
 }
 
 fn widen_key_contract(app: &App, files: &mut [(String, String)]) -> Result<(), String> {
+    // An ObjectId is neither: no document reaches the contract of a row's key.
+    if crate::lower::documents::is_document_app(app) {
+        return Ok(());
+    }
     let string_key = |col: &crate::schema::Column| {
         !matches!(
             col.col_type,
@@ -2561,7 +2565,7 @@ fn settle_clock_columns(files: &mut Vec<(String, String)>, app: &App) -> Result<
 fn inject_mongoid_codec_require(files: &mut [(String, String)], app: &App) -> Result<(), String> {
     const ANCHOR: &str = "require_relative \"runtime/json_column\"\n";
     const REQUIRE: &str = "require_relative \"runtime/mongoid/codec\"\n";
-    if app.models.iter().all(|m| m.storage.is_relational()) {
+    if !crate::lower::documents::is_document_app(app) {
         return Ok(());
     }
     let (_, boot) = files.iter_mut().rfind(|(path, _)| path == "boot.rb").ok_or("boot.rb missing for the mongoid/codec require")?;
@@ -5382,6 +5386,9 @@ fn target_files_inner(
     for d in crate::lower::relation_residue::default_scope_gaps_for_target(app, target) {
         emit::diagnostics::push(d);
     }
+    for d in crate::lower::documents::configuration_gaps_for_target(app, target) {
+        emit::diagnostics::push(d);
+    }
     for d in crate::lower::route_guards::route_default_gaps_for_target(app, target) {
         emit::diagnostics::push(d);
     }
@@ -5583,8 +5590,10 @@ fn target_files_inner(
                 spinel_files_with_source_markers(app, fixture, param_binds && !postgresql).and_then(|(mut files, _)| {
                     spinel_relation_model_handle(&mut files)?;
                     widen_spinel_hash_config_arrays(&mut files);
-                    // Before spin_shape, which writes spin.toml from the Db it finds.
-                    if postgresql {
+                    // Before spin_shape, which writes spin.toml from the Db and the driver it finds.
+                    if is_mongoid_tree(target, app) {
+                        apply_mongoid_tree(&mut files, app, RequireTarget::Spinel)?;
+                    } else if postgresql {
                         apply_postgresql_tree(&mut files, app, RequireTarget::Spinel)?;
                     }
                     // Not in spinel_files, which the ruby family's tree is built from too: CRuby loads the installed gem. Last, so the generated files that name the gem are there to require it.
@@ -5696,9 +5705,10 @@ fn target_files_inner(
         };
         let files = ensure_storage_keep(files, target);
         let files = ensure_static_assets(files, target, app);
-        ensure_e2e(files, target)
+        // Its specs drive the blog's pages, over rows that sqlite3 seeds.
+        if is_mongoid_tree(target, app) { files } else { ensure_e2e(files, target) }
     };
-    Ok(with_sidekiq_readme(ensure_readme(files, target), target, app))
+    Ok(with_sidekiq_readme(with_mongoid_readme(ensure_readme(files, target), target, app)?, target, app))
 }
 
 /// Targets whose archives ship the Playwright e2e suite under `e2e/`
@@ -7801,7 +7811,9 @@ fn ruby_family_runtime_files(
     // content replaces the spinel-tree file that `apply_pay_demand`
     // already annotated in `spinel_files`.
     apply_pay_demand(&mut files, app)?;
-    if flavor == RubyFlavor::CRuby && crate::emit::shared::schema_sql::Dialect::current() == crate::emit::shared::schema_sql::Dialect::Postgres {
+    if flavor == RubyFlavor::CRuby && is_mongoid_tree(BuildTarget::Ruby, app) {
+        apply_mongoid_tree(&mut files, app, RequireTarget::RubyFamily)?;
+    } else if flavor == RubyFlavor::CRuby && crate::emit::shared::schema_sql::Dialect::current() == crate::emit::shared::schema_sql::Dialect::Postgres {
         apply_postgresql_tree(&mut files, app, RequireTarget::RubyFamily)?;
     }
     apply_conditional_declarations(&mut files, app);
@@ -8863,6 +8875,328 @@ at_exit { Db.exec(\"DROP SCHEMA IF EXISTS \" + TEST_SCHEMA + \" CASCADE\") }\n";
     };
     helper.1 = helper.1.replace(TEST_SQLITE, &test_postgresql);
     Ok(())
+}
+
+/// spin.toml's line for the driver. `.github/workflows/mongoid.yml` tests with the same one.
+const SPINEL_MONGO: &str = "mongo = { git = \"https://github.com/baron-hines/spinel-mongo\", ref = \"v0.3.1\" }";
+
+/// The tree of an app whose models are Mongoid's (`lower::documents::is_document_app`): its documents are in MongoDB,
+/// behind `Mongoid::Store`, on the mongo gem in the Ruby tree and on spinel-mongo in the Spinel one, which `spin_shape`
+/// lists for the `require "mongo"` it finds in runtime/mongo_driver.rb.
+///
+/// The SQL databases, their drivers and the tests of them stay behind. runtime/db.rb is runtime/ruby/mongoid/db.rb,
+/// whose hooks do nothing, as the servers, jobs and cable all call `Db`; `ActiveRecord.adapter` is the `MongoAdapter`
+/// that answers SQL with an error. `boot.rb` configures the store from config/mongoid.yml ([`mongoid_config`]), and each
+/// server gives a worker it forks a client of its own.
+fn apply_mongoid_tree(files: &mut Vec<(String, String)>, app: &App, target: RequireTarget) -> Result<(), String> {
+    const SQL_ONLY: [&str; 14] = [
+        "Gemfile.lock",
+        "runtime/db.rb",
+        "runtime/db_cruby.rb",
+        "runtime/db_jruby.rb",
+        "runtime/db_pg.rb",
+        "runtime/pg_driver.rb",
+        "runtime/pg_driver_cruby.rb",
+        "runtime/pg_errors.rb",
+        "runtime/sqlite_adapter.rb",
+        "runtime/sqlite3_database.rb",
+        "db/seed.sql",
+        "test/statement_cache_cases.rb",
+        "test/temporal_bind_test.rb",
+        "test/cruby/temporal_bind_test.rb",
+    ];
+    files.retain(|(path, _)| !SQL_ONLY.contains(&path.as_str()));
+    for (from, to) in [
+        ("runtime/ruby/mongoid/db.rb", "runtime/db.rb"),
+        ("runtime/ruby/mongoid/db.rbs", "sig/runtime/db.rbs"),
+        ("runtime/ruby/mongoid/adapter.rb", "runtime/mongoid/adapter.rb"),
+        ("runtime/ruby/mongoid/adapter.rbs", "sig/runtime/mongoid/adapter.rbs"),
+    ] {
+        files.push((to.to_string(), crate::runtime_files::read_to_string(from)?));
+    }
+    if target == RequireTarget::Spinel {
+        files.push(("runtime/mongoid/spinel_uri.rb".to_string(), crate::runtime_files::read_to_string("runtime/ruby/mongoid/spinel_uri.rb")?));
+        files.push(("sig/runtime/mongoid/spinel_uri.rbs".to_string(), crate::runtime_files::read_to_string("runtime/ruby/mongoid/spinel_uri.rbs")?));
+    }
+    let config = mongoid_config(app, target);
+    let checks: String = ["host", "database"]
+        .iter()
+        .filter(|name| config.contains(&format!("def self.{name}(")))
+        .map(|name| format!("  def self.{name}: (String text) -> String\n"))
+        .collect();
+    files.push(("config/mongoid.rb".to_string(), config));
+    files.push((
+        "sig/config/mongoid.rbs".to_string(),
+        format!("module MongoidConfig\n  def self.uri: (String env) -> String?\n  def self.configure: (String env) -> nil\n{checks}end\n"),
+    ));
+
+    // Each cut runs from the first text to the second, which stays.
+    let mut cut = |path: &str, from: &str, to: &str, with: &str| -> Result<(), String> {
+        let (_, text) = files.iter_mut().find(|(p, _)| p == path).ok_or_else(|| format!("Mongoid tree: {path} not found"))?;
+        let gone = || format!("Mongoid tree: {path} no longer matches `{}` to `{}`", from.trim(), to.trim());
+        let start = text.find(from).ok_or_else(gone)?;
+        let end = start + from.len() + text[start + from.len()..].find(to).ok_or_else(gone)?;
+        text.replace_range(start..end, with);
+        Ok(())
+    };
+    cut("boot.rb", "require_relative \"runtime/sqlite_adapter\"\n", "", "require_relative \"runtime/mongoid/adapter\"\n")?;
+    // Before the models, whose class bodies may ask for the store, and after the runtime that knows `Rails.env`.
+    const MODELS: &str = "require_relative \"app/models\"\n";
+    cut("boot.rb", MODELS, "", &format!("require_relative \"config/mongoid\"\nMongoidConfig.configure(Rails.env.to_s)\n{MODELS}"))?;
+    cut(
+        "main.rb",
+        "  # First-time setup. Idempotent:",
+        "  # Open the database for serving",
+        "  # The documents are in MongoDB, and boot.rb has configured Mongoid::Store\n\
+         \x20 # (apply_mongoid_tree). What asks this adapter for SQL is told that there\n\
+         \x20 # is none.\n\
+         \x20 def self.connect_default_adapter!\n\
+         \x20   ActiveRecord.adapter = MongoAdapter if ActiveRecord.adapter.nil?\n\
+         \x20   nil\n\
+         \x20 end\n\n",
+    )?;
+    cut(
+        "main.rb",
+        "  # Open the database for serving",
+        if target == RequireTarget::Spinel { "  # True for request paths" } else { "end\n\n# Auto-run only" },
+        &format!(
+            "  # MongoDB has no schema to load or migrate before it serves.\n\
+             \x20 def self.configure_default_adapter!\n\
+             \x20   Main.connect_default_adapter!\n\
+             \x20 end\n{}",
+            if target == RequireTarget::Spinel { "\n" } else { "" }
+        ),
+    )?;
+    cut(
+        "test/test_helper.rb",
+        "# ONE database, SHARED",
+        "module SchemaSetup",
+        "# The models are Mongoid's (apply_mongoid_tree): there is no SQL database to\n\
+         # set up.\n\
+         ActiveRecord.adapter = MongoAdapter\n\n",
+    )?;
+    cut(
+        "Gemfile",
+        "# SQLite backend.",
+        "gem \"minitest\"\n",
+        "# MongoDB, which the app's models are kept in (runtime/mongo_driver.rb). The\n\
+         # driver and not the mongoid gem, whose part this tree has compiled in.\n\
+         gem \"mongo\", \"2.26.0\"\n",
+    )?;
+    cut("Makefile", "# Populate storage/development.sqlite3", "# spinel AOT-compiles the app", "")?;
+    cut("Makefile", " build seed test ", "lint", " build test ")?;
+    match target {
+        RequireTarget::Spinel => {
+            cut("main.rb", "if command == \"db:migrate\" || command == \"db:prepare\"\n", "    binding_arg = \"\"\n", "if command == \"db:migrate\" || command == \"db:prepare\" || command == \"db:seed\"\n\
+                 \x20     Main.connect_default_adapter!\n\
+                 \x20     if command == \"db:seed\"\n\
+                 \x20       Rails.application.load_seed\n\
+                 \x20     else\n\
+                 \x20       puts command + \": nothing to do, MongoDB has no schema\"\n\
+                 \x20     end\n\
+                 \x20     exit(0)\n\
+                 \x20   end\n")?;
+            cut("main.rb", " db:migrate | db:prepare\"\n", "", " db:seed\"\n")?;
+            cut(
+                "main.rb",
+                "        puts \"  SQLite file:",
+                "        exit(0)\n",
+                "        puts \"  MongoDB: config/mongoid.yml's default client for RAILS_ENV\"\n\
+                 \x20       puts \"  db:seed runs db/seeds.rb; db:migrate and db:prepare have nothing to do\"\n",
+            )?;
+            cut("main.rb", "    Db.close_before_fork\n", "", "    # A connection is one process's.\n    Mongoid::Store.close\n")?;
+            cut("main.rb", "    Db.reopen_after_fork\n", "", "    MongoidConfig.configure(Rails.env.to_s)\n")?;
+        }
+        RequireTarget::RubyFamily => {
+            cut(
+                "config/puma.rb",
+                "# Re-open the SQLite connection per forked worker.",
+                "# Clustered, Solid Queue's recurring tasks",
+                "# A connection to MongoDB is one process's: the master closes what loading\n\
+                 # the app opened, and each worker opens its own.\n\
+                 if ENV.fetch(\"WEB_CONCURRENCY\", \"0\").to_i > 0\n\
+                 \x20 before_fork { Mongoid::Store.close if defined?(Mongoid::Store) }\n\
+                 end\n\n",
+            )?;
+            cut(
+                "config/puma.rb",
+                "  if defined?(Main) && Main.respond_to?(:default_db_path)\n",
+                "  if recurring_lock",
+                "  MongoidConfig.configure(Rails.env.to_s) if defined?(MongoidConfig)\n",
+            )?;
+            cut("falcon.rb", " Each child still opens its\n", "#\n# ROUNDHOUSE_PRELOAD=0", " Each child opens its\n# own connections to MongoDB.\n")?;
+            cut("falcon.rb", "CHECKPOINTER = ENV[\"ROUNDHOUSE_CHECKPOINTER\"] != \"0\"\n", "", "CHECKPOINTER = false # a SQLite file's\n")?;
+            cut("falcon.rb", "        app, = PRELOAD ? APP", "", "        MongoidConfig.configure(Rails.env.to_s) if PRELOAD\n        app, = PRELOAD ? APP")?;
+            cut("falcon.rb", "  APP, = Rack::Builder.parse_file(File.join(ROOT, \"config.ru\"))\n", "", "  APP, = Rack::Builder.parse_file(File.join(ROOT, \"config.ru\"))\n  Mongoid::Store.close\n")?;
+            cut("Rakefile", "  # Default to the seeded SQLite file", "  env = {\n", "")?;
+            cut("Rakefile", "    \"BLOG_DB\" => ENV.fetch(\"BLOG_DB\", \"storage/development.sqlite3\"),\n", "", "")?;
+            cut(
+                "Rakefile",
+                "# Rails' db:migrate / db:prepare against the database the server opens\n",
+                "# Single-shot CGI smoke",
+                "# Rails' task names. MongoDB has no schema, so all there is to run is the seeds.\n\
+                 namespace :db do\n\
+                 \x20 desc \"Run db/seeds.rb\"\n\
+                 \x20 task :seed do\n\
+                 \x20   sh \"bundle exec ruby -r ./main -e 'Main.connect_default_adapter!; Rails.application.load_seed'\"\n\
+                 \x20 end\n\n\
+                 \x20 desc \"Nothing to do: MongoDB has no schema\"\n\
+                 \x20 task :migrate\n\n\
+                 \x20 desc \"Nothing to do: MongoDB has no schema\"\n\
+                 \x20 task :prepare\n\
+                 end\n\n",
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// `config/mongoid.rb`, config/mongoid.yml's default client for each environment as `ingest::mongoid_yml` reads it. An
+/// environment variable stays one, read when `boot.rb` calls `configure`. An environment without a client has none
+/// here, as it has none in Mongoid, and the store says so when it is first asked for something.
+fn mongoid_config(app: &App, target: RequireTarget) -> String {
+    use crate::app::{MongoidServer, RedisSetting};
+    // What has a meaning of its own in a URI, in a database's name: `%` first, which the others are written with.
+    const IN_A_URI: [(&str, &str); 6] = [("%", "%25"), ("?", "%3F"), ("#", "%23"), ("/", "%2F"), (":", "%3A"), ("@", "%40")];
+    use crate::emit::ruby::expr::ruby_str_literal;
+    let value = |parts: &[RedisSetting]| {
+        let ruby = parts.iter().map(|part| match part {
+            RedisSetting::Literal(text) => ruby_str_literal(text),
+            RedisSetting::Env(name) => format!("ENV[{}].to_s", ruby_str_literal(name)),
+            RedisSetting::EnvFetch { name, default: None } => format!("ENV.fetch({})", ruby_str_literal(name)),
+            RedisSetting::EnvFetch { name, default: Some(default) } => format!("ENV.fetch({}, {})", ruby_str_literal(name), ruby_str_literal(default)),
+        });
+        ruby.collect::<Vec<_>>().join(" + ")
+    };
+    // Text the reader has checked, or a value that has a variable in it and is checked when the app boots.
+    let written = |parts: &[RedisSetting]| match parts {
+        [RedisSetting::Literal(text)] => Some(text.clone()),
+        _ => None,
+    };
+    let (mut any_host, mut any_database) = (false, false);
+    let mut arms = String::new();
+    for client in app.mongoid.iter().flat_map(|config| &config.clients) {
+        let mut parts = Vec::new();
+        match &client.server {
+            MongoidServer::Uri(uri) => parts.push(value(uri)),
+            MongoidServer::Hosts { hosts, database, max_pool_size } => {
+                for (i, host) in hosts.iter().enumerate() {
+                    parts.push(ruby_str_literal(if i == 0 { "mongodb://" } else { "," }));
+                    any_host |= written(host).is_none();
+                    parts.push(written(host).map_or_else(|| format!("host({})", value(host)), |host| ruby_str_literal(&host)));
+                }
+                parts.push(ruby_str_literal("/"));
+                any_database |= written(database).is_none();
+                parts.push(written(database).map_or_else(
+                    || format!("database({})", value(database)),
+                    |name| ruby_str_literal(&IN_A_URI.iter().fold(name, |name, (text, escaped)| name.replace(text, escaped))),
+                ));
+                // Spinel's driver has one connection, whatever the size (`ingest::mongoid_yml::spinel_gaps`).
+                let pool = max_pool_size.filter(|_| target == RequireTarget::RubyFamily);
+                parts.extend(pool.map(|n| ruby_str_literal(&format!("?maxPoolSize={n}"))));
+            }
+        }
+        arms.push_str(&format!("    when {} then {}\n", ruby_str_literal(&client.env), parts.join(" + ")));
+    }
+    let uri = if arms.is_empty() { "    nil\n".to_string() } else { format!("    case env\n{arms}    end\n") };
+    let logger = match target {
+        // spinel-mongo logs nothing.
+        RequireTarget::Spinel => "",
+        RequireTarget::RubyFamily => {
+            "\n# Its warnings, which it writes to stdout. An initializer may set another.\n\
+             Mongo::Logger.logger = ::Logger.new($stderr, level: ::Logger::WARN)\n"
+        }
+    };
+    let mut checks = String::new();
+    if any_host {
+        checks.push_str(
+            "\n  # A host with a variable in it, as a URI can hold one.\n\
+             \x20 def self.host(text)\n\
+             \x20   if text.empty? || text.end_with?(\":\") || [\"/\", \"@\", \"?\", \"#\", \",\", \"%\"].any? { |c| text.include?(c) }\n\
+             \x20     raise \"config/mongoid.yml: `clients.default.hosts` has a host that is not a name or an address, with or without a port\"\n\
+             \x20   end\n\
+             \x20   text\n\
+             \x20 end\n",
+        );
+    }
+    if any_database {
+        let escapes: String = IN_A_URI.iter().map(|(text, escaped)| format!(".gsub(\"{text}\", \"{escaped}\")")).collect();
+        checks.push_str(&format!(
+            "\n  # A database's name with a variable in it, as a URI holds it.\n\
+             \x20 def self.database(text)\n\
+             \x20   raise \"config/mongoid.yml: `clients.default.database` is empty: is its environment variable set?\" if text.strip.empty?\n\
+             \x20   text{escapes}\n\
+             \x20 end\n"
+        ));
+    }
+    let (require, check) = match target {
+        RequireTarget::Spinel => ("require_relative \"../runtime/mongoid/spinel_uri\"\n", "    MongoidSpinelUri.check(uri)\n"),
+        RequireTarget::RubyFamily => ("", ""),
+    };
+    format!(
+        "# frozen_string_literal: true\n\
+         # config/mongoid.yml's default client for each environment, read when this\n\
+         # tree was made; the variables it names are read when the app boots.\n\
+         require_relative \"../runtime/mongoid/store\"\n\
+         {require}{logger}\n\
+         module MongoidConfig\n\
+         \x20 # nil for an environment config/mongoid.yml has no client for.\n\
+         \x20 def self.uri(env)\n\
+         {uri}\
+         \x20 end\n\
+         \n\
+         \x20 def self.configure(env)\n\
+         \x20   uri = MongoidConfig.uri(env)\n\
+         \x20   return nil if uri.nil?\n\
+         {check}\
+         \x20   Mongoid::Store.configure(uri)\n\
+         \x20   nil\n\
+         \x20 end\n\
+         {checks}\
+         end\n"
+    )
+}
+
+/// The README of [`apply_mongoid_tree`]'s tree: no SQLite to install or seed, and no browser suite (`ensure_e2e`).
+fn with_mongoid_readme(mut files: Vec<(String, String)>, target: BuildTarget, app: &App) -> Result<Vec<(String, String)>, String> {
+    if !is_mongoid_tree(target, app) {
+        return Ok(files);
+    }
+    let (sqlite, mongodb) = match target {
+        BuildTarget::Spinel => ("- A C toolchain + SQLite headers (`libsqlite3-dev`) — the binary links `-lsqlite3`\n", "- A C toolchain\n"),
+        _ => ("- SQLite (system library)\n", ""),
+    };
+    let seed = match target {
+        BuildTarget::Spinel => "./build/bin/blog db:seed",
+        _ => "bundle exec rake db:seed",
+    };
+    let seeds = if files.iter().any(|(p, _)| p == "db/seeds.rb") {
+        format!("Run the app's `db/seeds.rb`:\n```sh\n{seed}\n```\n\n")
+    } else {
+        String::new()
+    };
+    let (_, readme) = files.iter_mut().find(|(p, _)| p == "README.md").ok_or("Mongoid tree: README.md not found")?;
+    let gone = |what: &str| format!("Mongoid tree: the README no longer has {what}");
+    if !readme.contains(sqlite) {
+        return Err(gone("its SQLite line"));
+    }
+    *readme = readme.replacen(sqlite, &format!("{mongodb}- A MongoDB server\n"), 1);
+    let setup = readme.find("## Setup\n").ok_or_else(|| gone("a Setup section"))?;
+    let run = readme.find("## Run\n").ok_or_else(|| gone("a Run section"))?;
+    readme.replace_range(
+        setup..run,
+        &format!("## Setup\nThe app connects to the default client that `config/mongoid.yml` has for `RAILS_ENV` (`development` when unset). MongoDB has no schema to load.\n\n{seeds}"),
+    );
+    let e2e = readme.find("## End-to-end\n").ok_or_else(|| gone("an End-to-end section"))?;
+    let regenerate = readme.find("## Regenerate\n").ok_or_else(|| gone("a Regenerate section"))?;
+    readme.replace_range(e2e..regenerate, "");
+    *readme = readme.replacen("- Node.js 24+ — for the End-to-end suite\n", "", 1);
+    Ok(files)
+}
+
+/// Whether `target`'s tree of `app` is [`apply_mongoid_tree`]'s. The JRuby tree is still a SQL one.
+fn is_mongoid_tree(target: BuildTarget, app: &App) -> bool {
+    matches!(target, BuildTarget::Spinel | BuildTarget::Ruby) && crate::lower::documents::is_document_app(app)
 }
 
 /// Run the app's `after_initialize` callbacks (the generated
@@ -14842,8 +15176,9 @@ fn spinel_files(app: &App, fixture: &Path, param_binds: bool, cruby: bool) -> Re
     files.retain(|(p, _)| p != "runtime/active_record_encryption.rbs");
     inject_active_record_encryption_require(&mut files, app)?;
 
-    // `Mongoid::Store` and the driver under it, only for an app with a Mongoid model.
-    if app.models.iter().any(|m| !m.storage.is_relational()) {
+    // `Mongoid::Store` and the driver under it, only for an app whose data is in MongoDB: `apply_mongoid_tree` configures
+    // them, a model or not.
+    if crate::lower::documents::is_document_app(app) {
         for (from, to) in [
             ("runtime/spinel/mongo_driver.rbs", "sig/runtime/mongo_driver.rbs"),
             ("runtime/ruby/mongoid/cast.rb", "runtime/mongoid/cast.rb"),
@@ -14861,7 +15196,7 @@ fn spinel_files(app: &App, fixture: &Path, param_binds: bool, cruby: bool) -> Re
     inject_mongoid_codec_require(&mut files, app)?;
 
     // `store :col, coder: JSON`'s indifferent Hash and codec, only for an app that declares one, or whose documents hold one.
-    if app.models.iter().any(|m| !m.storage.is_relational() || !crate::lower::serialize::json_store_columns(m).is_empty()) {
+    if crate::lower::documents::is_document_app(app) || app.models.iter().any(|m| !crate::lower::serialize::json_store_columns(m).is_empty()) {
         let rbs = crate::runtime_files::read_to_string("runtime/spinel/json_store.rbs")
             .map_err(|e| format!("read runtime/spinel/json_store.rbs: {e}"))?;
         files.push(("sig/runtime/json_store.rbs".to_string(), rbs));
@@ -19132,6 +19467,19 @@ fn spin_shape(files: Vec<(String, String)>) -> Result<Vec<(String, String)>, Str
              pg = { git = \"https://github.com/roundhouse-rb/spinel-pg\", ref = \"v0.2.0\" }\n",
         );
     }
+    let needs_mongo = files.iter().any(|(p, c)| p == "runtime/mongo_driver.rb" && c.lines().any(|l| l == "require \"mongo\""));
+    if needs_mongo {
+        if !manifest.lines().any(|l| l.trim() == "[dependencies]") {
+            manifest.push_str("\n[dependencies]\n");
+        }
+        manifest.push_str(
+            "# MongoDB, which the app's Mongoid models are kept in: spinel-mongo,\n\
+             # the mongo gem's API in pure Ruby over sp_net, under\n\
+             # runtime/mongo_driver.rb. Git form, as the index has no mongo.\n",
+        );
+        manifest.push_str(SPINEL_MONGO);
+        manifest.push('\n');
+    }
     let extension_packages: Vec<String> = files
         .iter()
         .filter_map(|(p, _)| p.strip_prefix(&format!("{EXTENSION_GEM_DIR}/"))?.strip_suffix("/spin.toml").filter(|n| !n.contains('/')).map(str::to_string))
@@ -19504,10 +19852,16 @@ fn vpath_rel(from_dir: &str, to: &str) -> String {
 /// three got `INSERT INTO articles`, which created a stray table and
 /// left the real ones empty — so their Setup step appeared to succeed
 /// against an empty database.
+///
+/// Not for an app whose models are Mongoid's: its seeds run as Ruby
+/// (`Seeds.run`), and it has no schema.
 fn ensure_seed_sql(
     files: Vec<(String, String)>,
     app: &App,
 ) -> Result<Vec<(String, String)>, String> {
+    if crate::lower::documents::is_document_app(app) {
+        return Ok(files);
+    }
     let Some(content) = emit::shared::seed_sql::render_seed_sql(app)
         .or_else(|| emit::shared::seed_sql::render_schema_only_sql(app))
     else {
@@ -23957,6 +24311,8 @@ mod tests {
     /// The document runtime ships with a Mongoid model, and no other tree has any of it.
     #[test]
     fn only_a_mongoid_app_ships_the_document_runtime() {
+        // The adapter comes with `apply_mongoid_tree`, which the Ruby tree has here and the Spinel one gets later.
+        const ADAPTER: [&str; 2] = ["runtime/mongoid/adapter.rb", "sig/runtime/mongoid/adapter.rbs"];
         const SHIPPED: [&str; 8] = [
             "runtime/mongo_driver.rb",
             "runtime/mongoid/cast.rb",
@@ -23971,14 +24327,58 @@ mod tests {
             let fixture = Path::new(fixture);
             let app = crate::ingest::ingest_app(fixture).expect("ingest the fixture");
             let trees = [
-                spinel_base_files(&app, fixture).expect("spinel tree"),
-                ruby_runtime_files(&app, fixture, BuildTarget::Ruby.param_binds_enabled(None)).expect("ruby tree"),
+                (spinel_base_files(&app, fixture).expect("spinel tree"), &[][..]),
+                (ruby_runtime_files(&app, fixture, BuildTarget::Ruby.param_binds_enabled(None)).expect("ruby tree"), &ADAPTER[..]),
             ];
-            for tree in trees {
+            for (tree, adapter) in trees {
                 let mut found: Vec<&str> = tree.iter().map(|(p, _)| p.as_str()).filter(|p| p.contains("runtime/mongo")).collect();
                 found.sort();
+                let mut expected = expected.to_vec();
+                if !expected.is_empty() {
+                    expected.extend(adapter);
+                }
+                expected.sort();
                 assert_eq!(found, expected, "{}", fixture.display());
             }
+        }
+    }
+
+    /// `apply_mongoid_tree` and `spin_shape`: the driver is named where each tree lists its packages, with no SQL runtime,
+    /// seed or browser suite, and a key stays the one the runtime declares.
+    #[test]
+    fn a_mongoid_app_has_mongodbs_tree() {
+        let fixture = Path::new("fixtures/tiny-mongoid");
+        let app = crate::ingest::ingest_app(fixture).expect("ingest the fixture");
+        for (target, list, driver, sigs) in [
+            (BuildTarget::Ruby, "Gemfile", "gem \"mongo\", \"2.26.0\"", "sig/runtime"),
+            (BuildTarget::Spinel, "spin.toml", SPINEL_MONGO, "runtime"),
+        ] {
+            let files = target_files(&app, fixture, target).expect("the tree");
+            let text = |path: &str| files.iter().find(|(p, _)| p == path).map(|(_, c)| c.as_str()).unwrap_or_else(|| panic!("{target:?}: no {path}"));
+            assert_eq!(text(list).lines().filter(|l| *l == driver).count(), 1, "{target:?}: {}", text(list));
+            let sql: Vec<&str> = files
+                .iter()
+                .map(|(p, _)| p.as_str())
+                .filter(|p| p.contains("sqlite") || p.contains("runtime/pg_") || p.contains("runtime/db_") || *p == "db/seed.sql" || p.starts_with("e2e/"))
+                .collect();
+            assert!(sql.is_empty(), "{target:?}: {sql:?}");
+            assert_eq!(text("runtime/db.rb"), include_str!("../runtime/ruby/mongoid/db.rb"), "{target:?}");
+            let base = text(&format!("{sigs}/active_record/base.rbs"));
+            assert!(base.contains("    def id: () -> Integer\n"), "{target:?}: the key is widened to a String's");
+        }
+    }
+
+    /// A key that isn't an Integer still widens the contract of a SQL app, and MongoDB's packages are in no tree of one.
+    #[test]
+    fn a_sql_app_has_nothing_of_the_mongoid_tree() {
+        let fixture = Path::new("fixtures/tiny-blog");
+        let app = crate::ingest::ingest_app(fixture).expect("ingest the fixture");
+        for (target, list) in [(BuildTarget::Ruby, "Gemfile"), (BuildTarget::Spinel, "spin.toml")] {
+            let files = target_files(&app, fixture, target).expect("the tree");
+            let (_, text) = files.iter().find(|(p, _)| p == list).expect(list);
+            assert!(!text.contains("mongo"), "{target:?}: {text}");
+            assert!(files.iter().any(|(p, _)| p == "db/seed.sql"), "{target:?}");
+            assert!(!files.iter().any(|(p, _)| p == "config/mongoid.rb"), "{target:?}");
         }
     }
 

@@ -100,6 +100,7 @@ pub(crate) mod database_ownership;
 pub(crate) mod store_accessor;
 pub(crate) mod database_yml;
 mod storage_yml;
+pub(crate) mod mongoid_yml;
 pub mod sidekiq_yml;
 pub mod cable_yml;
 pub(crate) mod config_for;

@@ -1693,7 +1693,9 @@ fn every_runtime_method_body_concretely_typed() {
     // takes a list's and a document's elements, a Range's ends and a time's parts the same way. So do a `dup`'s copy, a
     // dotted read and what `numericality:` is given.
     // MEASURED 1934 with Mongoid's codec (mongoid/codec.rb), +66: a stored value is of any class, as an assigned one is.
-    const CEILING: usize = 1934;
+    // MEASURED 1944 with a Mongoid app's `Db` and adapter (mongoid/db.rb, mongoid/adapter.rb), +10: what a thread holds
+    // (`Thread.current[...]`) is of any class, and so is a row's value.
+    const CEILING: usize = 1944;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"

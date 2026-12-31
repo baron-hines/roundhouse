@@ -379,7 +379,7 @@ fn is_non_structural_erb(code: &str) -> bool {
     })
 }
 
-fn control_tag(text: &str) -> Option<usize> {
+pub(super) fn control_tag(text: &str) -> Option<usize> {
     let mut from = 0;
     while let Some(i) = text[from..].find("<%").map(|i| i + from) {
         match text.as_bytes().get(i + 2) {
@@ -429,7 +429,7 @@ fn erb_as_values(text: &str) -> String {
 
 /// Where `key:` starts a line (unindented when `top_level`), at or after
 /// byte `from`.
-fn key_offset(text: &str, key: &str, from: usize, top_level: bool) -> Option<usize> {
+pub(super) fn key_offset(text: &str, key: &str, from: usize, top_level: bool) -> Option<usize> {
     let mut offset = 0;
     for line in text.split_inclusive('\n') {
         let indent = line.len() - line.trim_start().len();

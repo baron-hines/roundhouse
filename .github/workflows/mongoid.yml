@@ -23,11 +23,11 @@ jobs:
     if: github.repository != 'roundhouse-rb/roundhouse'
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    # The two that compile a whole app with Spinel take the longest, so each has a job. `rest` is every other test.
+    # The four that compile a whole app with Spinel take the longest, so each has a job. `rest` is every other test.
     strategy:
       fail-fast: false
       matrix:
-        part: [casts, codec, rest]
+        part: [casts, codec, tree, bare-tree, rest]
     services:
       mongodb:
         image: mongo:8.0.34
@@ -55,8 +55,6 @@ jobs:
       # bson first: mongo takes any 5.x, and would pick the newest.
       - run: gem install --no-document bson -v 5.2.1
       - run: gem install --no-document mongo -v 2.26.0
-      # An emitted app's boot.rb opens its SQL database too.
-      - run: gem install --no-document sqlite3 -v 2.10.0
       - name: Read the pinned Spinel revision
         id: spinel
         run: echo "revision=$(cat .github/spinel-revision)" >> "$GITHUB_OUTPUT"
@@ -84,12 +82,24 @@ jobs:
         with:
           key: ${{ matrix.part }}
       - run: spinel --version
+      # The emitted spin.toml asks for jemalloc.
+      - if: endsWith(matrix.part, 'tree')
+        run: scripts/ci-apt-install libjemalloc-dev
+      # The emitted test_helper.rb reads HTML with it.
+      - if: matrix.part == 'tree'
+        run: gem install --no-document nokogiri -v 1.20.0
       - name: Test the casts
         if: matrix.part == 'casts'
         run: cargo test --locked --test mongoid_cast_runtime
       - name: Test the codec
         if: matrix.part == 'codec'
         run: cargo test --locked --test mongoid_codec_runtime
+      - name: Test the trees
+        if: matrix.part == 'tree'
+        run: cargo test --locked --test mongoid_tree -- --skip the_spinel_tree_of_an_app_with_no_document
+      - name: Test the Spinel tree of an app with no document
+        if: matrix.part == 'bare-tree'
+        run: cargo test --locked --test mongoid_tree the_spinel_tree_of_an_app_with_no_document
       - name: Test the rest
         if: matrix.part == 'rest'
         run: |
@@ -97,10 +107,10 @@ jobs:
           for file in tests/mongoid_*.rs tests/*_mongo_runtime.rs; do
             name="$(basename "$file" .rs)"
             case "$tests " in *" $name "*) continue ;; esac
-            case "$name" in mongoid_cast_runtime | mongoid_codec_runtime) continue ;; esac
+            case "$name" in mongoid_cast_runtime | mongoid_codec_runtime | mongoid_tree) continue ;; esac
             tests="$tests --test $name"
           done
           echo "$tests"
           # shellcheck disable=SC2086
           cargo test --locked --no-fail-fast $tests
-          cargo test --locked --lib -- only_a_mongoid_app_ships_the_document_runtime
+          cargo test --locked --lib -- mongoid

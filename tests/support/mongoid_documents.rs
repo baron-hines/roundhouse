@@ -109,8 +109,8 @@ rescue StandardError => e
 end
 "##;
 
-/// The tiny-mongoid fixture with the models above.
-pub fn documents_app() -> emit_and_run::Overlay {
+/// The tiny-mongoid fixture as it is.
+pub fn tiny_mongoid() -> emit_and_run::Overlay {
     fn add(mut app: emit_and_run::Overlay, root: &Path, dir: &Path) -> emit_and_run::Overlay {
         let mut paths: Vec<PathBuf> = std::fs::read_dir(dir).expect("read the fixture").map(|e| e.unwrap().path()).collect();
         paths.sort();
@@ -125,7 +125,12 @@ pub fn documents_app() -> emit_and_run::Overlay {
         app
     }
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/tiny-mongoid");
-    let mut app = add(emit_and_run::empty_app(), &fixture, &fixture);
+    add(emit_and_run::empty_app(), &fixture, &fixture)
+}
+
+/// It with the models above.
+pub fn documents_app() -> emit_and_run::Overlay {
+    let mut app = tiny_mongoid();
     for (ty, model) in TYPES {
         let source = format!("class {model}\n  include Mongoid::Document\n  field :v, type: {ty}\nend\n");
         app = app.write(&format!("app/models/{}.rb", model.replace("Cast", "_cast").to_lowercase()), &source);
@@ -133,24 +138,35 @@ pub fn documents_app() -> emit_and_run::Overlay {
     app.write("app/models/wagon.rb", WAGON)
 }
 
-/// The app's errors are the ones every document model has.
-fn unsaved_only(errors: &[String]) {
+/// The app's errors are the ones every document model has; an app with no model has none.
+pub fn unsaved_only(errors: &[String]) {
     let other: Vec<&String> = errors.iter().filter(|e| !e.contains("not saved or loaded yet")).collect();
     assert!(other.is_empty(), "{other:#?}");
-    assert!(!errors.is_empty(), "nothing says that a document isn't saved");
 }
 
 /// What `program` prints in the ruby tree `app` emits; none where this Ruby lacks a gem.
 pub fn on_cruby(test: &str, app: emit_and_run::Overlay, program: &str) -> Option<String> {
-    let gem = Command::new("ruby").args(["-e", "require 'mongo'; require 'sqlite3'"]).output();
-    if !gem.is_ok_and(|out| out.status.success()) {
-        missing(test, "this Ruby can't require the mongo and sqlite3 gems");
+    on_cruby_in(test, app, program, &[("RAILS_ENV", "test")])
+}
+
+/// Whether this Ruby has the driver.
+pub fn mongo_gem(test: &str) -> bool {
+    let gem = Command::new("ruby").args(["-e", "require 'mongo'"]).output();
+    let found = gem.is_ok_and(|out| out.status.success());
+    if !found {
+        missing(test, "this Ruby can't require the mongo gem");
+    }
+    found
+}
+
+pub fn on_cruby_in(test: &str, app: emit_and_run::Overlay, program: &str, env: &[(&str, &str)]) -> Option<String> {
+    if !mongo_gem(test) {
         return None;
     }
     let (tree, errors) = app.emit(BuildTarget::Ruby);
     unsaved_only(&errors);
     std::fs::write(tree.join("contract.rb"), program).expect("write contract.rb");
-    let ran = Command::new("ruby").arg("contract.rb").env("TZ", "UTC").env("BLOG_DB", ":memory:").env("RAILS_ENV", "test").current_dir(&*tree).output();
+    let ran = Command::new("ruby").arg("contract.rb").env("TZ", "UTC").envs(env.iter().copied()).current_dir(&*tree).output();
     Some(printed("ruby contract.rb", &ran.expect("ruby")))
 }
 
@@ -185,6 +201,21 @@ pub fn on_spinel(test: &str, app: emit_and_run::Overlay, program: &str) -> Optio
     printed("spinel contract.rb", &compiled);
     let ran = Command::new(tree.join("contract")).env("TZ", "UTC").env("RAILS_ENV", "test").current_dir(&*tree).output();
     Some(printed("./contract", &ran.expect("run the compiled program")))
+}
+
+/// What `program` prints as an executable that `spin` builds in the Spinel tree of `app`, from its own bin/ and with the
+/// packages the tree's spin.toml lists.
+pub fn on_spin(test: &str, app: emit_and_run::Overlay, program: &str, env: &[(&str, &str)]) -> Option<String> {
+    if !Command::new("spin").arg("--help").output().is_ok_and(|out| out.status.success()) {
+        missing(test, "spin can't be run");
+        return None;
+    }
+    let (tree, errors) = app.emit(BuildTarget::Spinel);
+    unsaved_only(&errors);
+    std::fs::write(tree.join("bin/contract.rb"), program).expect("write bin/contract.rb");
+    printed("spin build contract", &Command::new("spin").args(["build", "contract"]).current_dir(&*tree).output().expect("spin"));
+    let ran = Command::new(tree.join("build/bin/contract")).env("TZ", "UTC").envs(env.iter().copied()).current_dir(&*tree).output();
+    Some(printed("build/bin/contract", &ran.expect("run the built program")))
 }
 
 pub struct Cast {
@@ -287,7 +318,7 @@ fn printed(what: &str, out: &Output) -> String {
 }
 
 /// A checkout of spinel-mongo at SPINEL_MONGO_REF, beside the emitted tree.
-fn spinel_mongo(test: &str, tree: &Path) -> Option<PathBuf> {
+pub fn spinel_mongo(test: &str, tree: &Path) -> Option<PathBuf> {
     let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
     let (Some(repo), Some(version)) = (var("SPINEL_MONGO_REPO"), var("SPINEL_MONGO_REF")) else {
         missing(test, "SPINEL_MONGO_REPO and SPINEL_MONGO_REF don't name the driver");

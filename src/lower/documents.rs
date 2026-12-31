@@ -35,6 +35,13 @@ const UNCOVERED: &[(&str, &[&str])] = &[
 /// The query methods whose String argument is SQL.
 const SQL_FRAGMENTS: &[&str] = &["where", "having", "joins", "from", "order", "reorder", "group"];
 
+/// Whether the app keeps its data in MongoDB, and no table: it has a document, or Mongoid's configuration and no model
+/// yet. An ActiveRecord model beside a document does not change it, as [`diagnostics`] refuses that model.
+pub(crate) fn is_document_app(app: &App) -> bool {
+    app.models.iter().any(|m| !m.storage.is_relational())
+        || app.mongoid.is_some() && app.schema.tables.is_empty() && !app.models.iter().any(|m| is_record(app, m))
+}
+
 /// The methods the runtime gives every document, without a final `=`, `?` or `!`. A field of the same name would take
 /// their place: `error_details` is where a validation puts what it finds. `tests/mongoid_codec_runtime.rs` compares them
 /// with the emitted trees'.
@@ -83,11 +90,27 @@ const RUNTIME_METHODS: &[&str] = &[
     "validation_context", "values_at", "will_save_change_to_attribute", "with_lock", "write_attribute",
 ];
 
+/// What config/mongoid.yml asks for that the Spinel tree's driver would not do (`ingest::mongoid_yml::spinel_gaps`). The
+/// Ruby tree's is the driver the file was written for.
+pub(crate) fn configuration_gaps_for_target(app: &App, target: crate::build_target::BuildTarget) -> Vec<Diagnostic> {
+    let config = app.mongoid.as_ref().filter(|_| target == crate::build_target::BuildTarget::Spinel && is_document_app(app));
+    let gaps = config.map(crate::ingest::mongoid_yml::spinel_gaps).unwrap_or_default();
+    gaps.into_iter()
+        .map(|(span, warning, detail)| {
+            let mut diagnostic = Diagnostic::unsupported(span, Some(crate::ident::Symbol::from(target.as_str())), "Mongoid configuration", detail);
+            if warning {
+                diagnostic.severity = crate::diagnostic::Severity::Warning;
+            }
+            diagnostic
+        })
+        .collect()
+}
+
 pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
-    let documents: Vec<&Model> = app.models.iter().filter(|m| !m.storage.is_relational()).collect();
-    if documents.is_empty() {
+    if !is_document_app(app) {
         return Vec::new();
     }
+    let documents: Vec<&Model> = app.models.iter().filter(|m| !m.storage.is_relational()).collect();
     let is_document = |id: &ClassId| documents.iter().any(|m| &m.name == id);
     let mut out = Vec::new();
     let includes = IncludeGraph::new(&app.library_classes);
@@ -169,6 +192,13 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
     for model in app.models.iter().filter(|m| is_record(app, m)) {
         let detail = format!("{} is an ActiveRecord model in an app whose models are Mongoid's: one app has one kind", model.name.0);
         out.push(Diagnostic::unsupported(model.span, None, "ActiveRecord beside Mongoid", detail));
+    }
+    for refusal in app.mongoid.iter().flat_map(|config| &config.refusals) {
+        out.push(Diagnostic::unsupported(refusal.span, None, "Mongoid configuration", refusal.detail.clone()));
+    }
+    if app.cable_solid.is_some() {
+        let detail = "config/cable.yml's `solid_cable` keeps its messages in a SQL database";
+        out.push(Diagnostic::unsupported(Span::synthetic(), None, "solid_cable beside Mongoid", detail));
     }
     for class in app.library_classes.iter().filter(|c| c.parent.as_ref().is_some_and(is_document)) {
         let span = class.parent_span;

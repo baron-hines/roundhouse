@@ -257,11 +257,11 @@ fn parse_duration(raw: &str) -> Option<f64> {
     Some(amount * seconds)
 }
 
-fn marker(i: usize) -> String {
+pub(super) fn marker(i: usize) -> String {
     format!("__roundhouse_erb_{i}__")
 }
 
-fn erb_index(s: &str) -> Option<usize> {
+pub(super) fn erb_index(s: &str) -> Option<usize> {
     let start = s.find("__roundhouse_erb_")? + "__roundhouse_erb_".len();
     let end = s[start..].find("__")? + start;
     s[start..end].parse().ok()
@@ -312,7 +312,7 @@ fn env_setting(expr: &str) -> Option<RedisSetting> {
 
 /// Each `<%= ... %>` becomes a numbered marker and each other tag
 /// nothing; the output tags' Ruby, by marker number.
-fn mark_erb(text: &str) -> (String, Vec<String>) {
+pub(super) fn mark_erb(text: &str) -> (String, Vec<String>) {
     let mut out = String::with_capacity(text.len());
     let mut tags = Vec::new();
     let mut rest = text;

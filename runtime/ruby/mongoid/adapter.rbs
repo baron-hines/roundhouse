@@ -1,0 +1,20 @@
+# `ActiveRecord.adapter` for an app whose models are Mongoid's (adapter.rb).
+module MongoAdapter
+  def self.refuse: (String call) -> nil
+  def self.each_row: (String sql) { (Hash[String, untyped]) -> void } -> nil
+  def self.quote_column_name: (String | Symbol name) -> String
+  def self.execute_ddl: (String sql) -> nil
+  def self.changes: () -> Integer
+  def self.all: (String table) -> Array[Hash[String, untyped]]
+  def self.find: (String table, Integer id) -> Hash[String, untyped]?
+  def self.where: (String table, Hash[String, untyped] conditions) -> Array[Hash[String, untyped]]
+  def self.count: (String table) -> Integer
+  def self.exists?: (String table, Integer id) -> bool
+  def self.insert: (String table, Hash[String, untyped] attrs) -> Integer
+  def self.update: (String table, Integer id, Hash[String, untyped] attrs) -> nil
+  def self.delete: (String table, Integer id) -> nil
+  def self.delete_all: (String table) -> nil
+  def self.truncate: (String table) -> nil
+  def self.select_rows: (String sql) -> Array[Hash[String, untyped]]
+  def self.escape_value: (untyped value) -> String
+end

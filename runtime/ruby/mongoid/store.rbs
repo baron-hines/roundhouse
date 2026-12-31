@@ -2,6 +2,7 @@
 module Mongoid
   module Store
     def self.configure: (String uri) -> void
+    def self.close: () -> nil
     def self.collection: (String name) -> Mongo::Collection
     def self.insert: (String name, BSON::Document doc) -> void
     def self.find_one: (String name, Hash[String, untyped] filter) -> BSON::Document?

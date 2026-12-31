@@ -260,7 +260,8 @@ fn resolve_location(
         Some(sf) => {
             let (line, column) = sf.line_col(d.span.start);
             let path = relative_path(app_root, &sf.path);
-            let snippet = line_snippet(&sf.text, line);
+            // A line of config/mongoid.yml may hold a password.
+            let snippet = if path == "config/mongoid.yml" || path.ends_with("/config/mongoid.yml") { None } else { line_snippet(&sf.text, line) };
             (path, line, column, snippet)
         }
         None => ("<synthetic>".into(), 0, 0, None),
@@ -645,6 +646,22 @@ mod tests {
             "header must use Σ hotspot counts, got:\n{rendered}"
         );
         assert!(rendered.contains("1 analyze error(s)"), "{rendered}");
+    }
+
+    /// Its URI may hold a password, on the line a refusal is at.
+    #[test]
+    fn a_line_of_mongoid_yml_is_not_shown() {
+        for path in ["/app/config/mongoid.yml", "/app/engine/config/mongoid.yml"] {
+            let text = "production: { clients: { default: { uri: \"mongodb://admin:s3cret@db/app\" } } }\n".to_string();
+            let sources = vec![SourceFile { path: path.into(), text }];
+            let span = Span { file: FileId(1), start: 0, end: 10 };
+            let refusal = Diagnostic::unsupported(span, None, "Mongoid configuration", "`production` in config/mongoid.yml: ...");
+            let inv = build("/app", Path::new("/app"), &sources, &[], &[refusal], &[], None);
+            assert_eq!((inv.hotspots.len(), inv.hotspots[0].examples[0].line), (1, 1), "{path}");
+            for shown in [render_hotspots(&inv), serde_json::to_string(&inv).expect("serialize")] {
+                assert!(shown.contains("config/mongoid.yml") && !shown.contains("s3cret"), "{shown}");
+            }
+        }
     }
 
     #[test]
