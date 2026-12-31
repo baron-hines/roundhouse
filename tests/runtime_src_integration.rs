@@ -1692,8 +1692,8 @@ fn every_runtime_method_body_concretely_typed() {
     // MEASURED 1868 with Mongoid's casts (mongoid/cast.rb), +165: a cast is given a value of any class, asks which it is and
     // takes a list's and a document's elements, a Range's ends and a time's parts the same way. So do a `dup`'s copy, a
     // dotted read and what `numericality:` is given.
-    // MEASURED 1913 with Mongoid's codec (mongoid/codec.rb), +45: a stored value is of any class, as an assigned one is.
-    const CEILING: usize = 1913;
+    // MEASURED 1934 with Mongoid's codec (mongoid/codec.rb), +66: a stored value is of any class, as an assigned one is.
+    const CEILING: usize = 1934;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"

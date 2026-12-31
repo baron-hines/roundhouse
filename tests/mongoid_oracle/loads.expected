@@ -29,6 +29,7 @@ true -> "true"
 false -> "false"
 Time.utc(2026, 12, 30, 23, 20, 30, 500000) -> "2026-12-30 23:20:30 UTC"
 BSON::Decimal128.new("1") -> "1.0"
+BSON::Decimal128.new("1.00") -> "1.0"
 BSON::Decimal128.new("1.50") -> "1.5"
 BSON::Decimal128.new("1E+40") -> "10000000000000000000000000000000000000000.0"
 BSON::Decimal128.new("NaN") -> "NaN"
@@ -67,6 +68,7 @@ true -> nil
 false -> nil
 Time.utc(2026, 12, 30, 23, 20, 30, 500000) -> 1798672830
 BSON::Decimal128.new("1") -> 1
+BSON::Decimal128.new("1.00") -> 1
 BSON::Decimal128.new("1.50") -> 1
 BSON::Decimal128.new("1E+40") -> 10000000000000000000000000000000000000000
 BSON::Decimal128.new("NaN") -> raises FloatDomainError
@@ -106,6 +108,7 @@ true -> nil
 false -> nil
 Time.utc(2026, 12, 30, 23, 20, 30, 500000) -> 1798672830.5
 BSON::Decimal128.new("1") -> 1.0
+BSON::Decimal128.new("1.00") -> 1.0
 BSON::Decimal128.new("1.50") -> 1.5
 BSON::Decimal128.new("1E+40") -> 1.0e+40
 BSON::Decimal128.new("NaN") -> NaN
@@ -145,6 +148,7 @@ true -> nil
 false -> nil
 Time.utc(2026, 12, 30, 23, 20, 30, 500000) -> nil
 BSON::Decimal128.new("1") -> BigDecimal 1.0
+BSON::Decimal128.new("1.00") -> BigDecimal 1.0
 BSON::Decimal128.new("1.50") -> BigDecimal 1.5
 BSON::Decimal128.new("1E+40") -> BigDecimal 10000000000000000000000000000000000000000.0
 BSON::Decimal128.new("NaN") -> BigDecimal NaN
@@ -184,6 +188,7 @@ true -> true
 false -> false
 Time.utc(2026, 12, 30, 23, 20, 30, 500000) -> nil
 BSON::Decimal128.new("1") -> true
+BSON::Decimal128.new("1.00") -> true
 BSON::Decimal128.new("1.50") -> nil
 BSON::Decimal128.new("1E+40") -> nil
 BSON::Decimal128.new("NaN") -> nil
@@ -220,6 +225,7 @@ true -> nil
 false -> nil
 Time.utc(2026, 12, 30, 23, 20, 30, 500000) -> ActiveSupport::TimeWithZone 2026-12-30T23:20:30.500000Z
 BSON::Decimal128.new("1") -> nil
+BSON::Decimal128.new("1.00") -> nil
 BSON::Decimal128.new("1.50") -> nil
 BSON::Decimal128.new("1E+40") -> nil
 BSON::Decimal128.new("NaN") -> nil
@@ -256,6 +262,7 @@ true -> nil
 false -> nil
 Time.utc(2026, 12, 30, 23, 20, 30, 500000) -> DateTime 2026-12-30T23:20:30.500000+00:00
 BSON::Decimal128.new("1") -> nil
+BSON::Decimal128.new("1.00") -> nil
 BSON::Decimal128.new("1.50") -> nil
 BSON::Decimal128.new("1E+40") -> nil
 BSON::Decimal128.new("NaN") -> nil
@@ -292,6 +299,7 @@ true -> nil
 false -> nil
 Time.utc(2026, 12, 30, 23, 20, 30, 500000) -> Date 2026-12-30
 BSON::Decimal128.new("1") -> nil
+BSON::Decimal128.new("1.00") -> nil
 BSON::Decimal128.new("1.50") -> nil
 BSON::Decimal128.new("1E+40") -> nil
 BSON::Decimal128.new("NaN") -> nil
@@ -331,6 +339,7 @@ true -> true
 false -> false
 Time.utc(2026, 12, 30, 23, 20, 30, 500000) -> Time 2026-12-30T23:20:30.500000Z
 BSON::Decimal128.new("1") -> BigDecimal 1.0
+BSON::Decimal128.new("1.00") -> BigDecimal 1.0
 BSON::Decimal128.new("1.50") -> BigDecimal 1.5
 BSON::Decimal128.new("1E+40") -> BigDecimal 10000000000000000000000000000000000000000.0
 BSON::Decimal128.new("NaN") -> BigDecimal NaN
@@ -370,6 +379,7 @@ true -> true
 false -> false
 Time.utc(2026, 12, 30, 23, 20, 30, 500000) -> Time 2026-12-30T23:20:30.500000Z
 BSON::Decimal128.new("1") -> BigDecimal 1.0
+BSON::Decimal128.new("1.00") -> BigDecimal 1.0
 BSON::Decimal128.new("1.50") -> BigDecimal 1.5
 BSON::Decimal128.new("1E+40") -> BigDecimal 10000000000000000000000000000000000000000.0
 BSON::Decimal128.new("NaN") -> BigDecimal NaN
@@ -409,6 +419,7 @@ true -> true
 false -> false
 Time.utc(2026, 12, 30, 23, 20, 30, 500000) -> Time 2026-12-30T23:20:30.500000Z
 BSON::Decimal128.new("1") -> BigDecimal 1.0
+BSON::Decimal128.new("1.00") -> BigDecimal 1.0
 BSON::Decimal128.new("1.50") -> BigDecimal 1.5
 BSON::Decimal128.new("1E+40") -> BigDecimal 10000000000000000000000000000000000000000.0
 BSON::Decimal128.new("NaN") -> BigDecimal NaN

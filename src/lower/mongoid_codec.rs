@@ -10,9 +10,11 @@
 //! Coming in, each value goes to its field's ivar without the field's writer,
 //! as in Mongoid, then the fields the document lacks get their defaults.
 //! Two kinds of value no ivar can hold as stored: one under a name no field
-//! has, and one that is not of its field's type, which the field reads as
-//! Mongoid's reader does (`runtime/ruby/mongoid/codec.rb`). `@__kept` holds
-//! both as they came, and they are written so until the field is assigned.
+//! has, and one that is not of the class its field's ivar holds, which the
+//! field reads as Mongoid's reader does (`runtime/ruby/mongoid/codec.rb`). On
+//! CRuby that is every decimal in a `BigDecimal` field, since the gem reads a
+//! BigDecimal and the ivar holds a Decimal128. `@__kept` holds both kinds, and
+//! they are written as they came until the field is assigned.
 //!
 //! A record and a document share no Array or Hash, either way.
 
@@ -20,7 +22,7 @@ use std::fmt::Write;
 
 use crate::dialect::{FieldType, MethodDef, Model};
 use crate::ident::{ClassId, Symbol};
-use crate::lower::document_accessors::{field_type, parse, APPLY_FIXED_DEFAULTS, APPLY_LATE_DEFAULTS, KEEP, STORED, WRITTEN};
+use crate::lower::document_accessors::{field_type, ivar, parse, APPLY_FIXED_DEFAULTS, APPLY_LATE_DEFAULTS, KEEP, STORED, WRITTEN};
 use crate::lower::model_to_library::fn_sig;
 use crate::lower::model_to_library::schema::model_declares_after_initialize;
 use crate::schema::{Column, Table};
@@ -48,18 +50,18 @@ fn load(model: &Model, col: &Column) -> String {
         FieldType::Time | FieldType::DateTime => ("time", "value.is_a?(Time)"),
         FieldType::Date => ("date", "value.is_a?(Time)"),
         // An id's field holds whatever is there, and a list's or a document's nothing else.
-        FieldType::ObjectId => return format!("@{} = MongoidCodec.plain(value)\n@__kept[name] = value if value.is_a?(BSON::Decimal128)\n", col.name),
-        FieldType::Array => return format!("@{} = MongoidCodec.list(value, \"{}#{}\")\n", col.name, model.name.0, col.name),
-        FieldType::Hash => return format!("@{} = MongoidCodec.document(value, \"{}#{}\")\n", col.name, model.name.0, col.name),
+        FieldType::ObjectId => return format!("{} = MongoidCodec.plain(value)\n@__kept[name] = value if value.is_a?(BSON::Decimal128)\n", ivar(col)),
+        FieldType::Array => return format!("{} = MongoidCodec.list(value, \"{}#{}\")\n", ivar(col), model.name.0, col.name),
+        FieldType::Hash => return format!("{} = MongoidCodec.document(value, \"{}#{}\")\n", ivar(col), model.name.0, col.name),
     };
-    format!("@{} = MongoidCodec.{reader}(value)\n@__kept[name] = MongoidCast.copy(value) unless value.nil? || {own}\n", col.name)
+    format!("{} = MongoidCodec.{reader}(value)\n@__kept[name] = MongoidCodec.kept(value) unless value.nil? || {own}\n", ivar(col))
 }
 
 fn source(model: &Model, table: &Table) -> String {
     let mut src = String::from("class Document\n");
     macro_rules! line { ($($arg:tt)*) => { writeln!(src, $($arg)*).expect("write to a String") } }
 
-    line!("def {ENCODE}\ndoc = BSON::Document.new\n@__written.each {{ |name| doc[name] = MongoidCast.copy({STORED}(name)) }}\ndoc\nend");
+    line!("def {ENCODE}\ndoc = BSON::Document.new\n@__written.each {{ |name| doc[name] = MongoidCodec.sent({STORED}(name)) }}\ndoc\nend");
     // `HYDRATE_ATTRS`, as a row's: `new` then leaves the fields, their defaults and `after_initialize` alone.
     line!("def self.{DECODE}(doc)\nrecord = new(ActiveRecord::Base::HYDRATE_ATTRS)\nrecord.{LOAD}(doc)\nrecord\nend");
 
@@ -67,7 +69,7 @@ fn source(model: &Model, table: &Table) -> String {
     for col in &table.columns {
         line!("when {:?}\n{}", col.name_in_database().as_str(), load(model, col));
     }
-    line!("else @__kept[name] = MongoidCast.copy(value)\nend\n@__written.push(name)\nend");
+    line!("else @__kept[name] = MongoidCodec.kept(value)\nend\n@__written.push(name)\nend");
     line!("{APPLY_FIXED_DEFAULTS}\n{APPLY_LATE_DEFAULTS}\nmark_persisted!");
     if model_declares_after_initialize(model) {
         line!("after_initialize");

@@ -1,12 +1,13 @@
 //! A document model's constructor and accessors, on the ruby family: the
 //! casts are Mongoid's (`runtime/ruby/mongoid/cast.rb`), not ActiveModel's.
 //!
-//! Each field has an ivar of the column's name that holds what the document
-//! stores. `@__written` lists the stored names in the order they were first
-//! written, which is the order an insert writes them in, and tells a field
-//! assigned nil from one never assigned. `@__kept` has the stored values no
-//! ivar holds as they are (`lower::mongoid_codec`), each until its field is
-//! assigned. `attributes` and `__stored` read the three.
+//! Each field has an ivar that holds what the document stores, `@__field_code`
+//! for `code`: Mongoid has none for a field, so the app and the runtime may
+//! have an `@code` of their own. `@__written` lists the stored names in the
+//! order they were first written, which is the order an insert writes them
+//! in, and tells a field assigned nil from one never assigned. `@__kept` has
+//! the stored values no ivar holds as they are (`lower::mongoid_codec`), each
+//! until its field is assigned. `attributes` and `__stored` read the three.
 //!
 //! `new` follows Mongoid: the id and the fixed defaults first, then what it
 //! was given, in that order, then the defaults that are lambdas or `false`
@@ -36,6 +37,16 @@ pub(super) const STORED: &str = "__stored";
 pub(super) const WRITTEN: &str = "__written";
 /// Takes a stored value that no field has.
 pub(super) const KEEP: &str = "__keep";
+
+/// The variable that holds the field. The key's is the runtime's own `@id`.
+pub(super) fn ivar(col: &Column) -> String {
+    if col.primary_key { format!("@{}", col.name) } else { format!("@__field_{}", col.name) }
+}
+
+/// Whether a field has `<field>_raw`, its text for a view's JSON.
+pub(super) fn has_text_reader(ty: FieldType) -> bool {
+    matches!(ty, FieldType::Time | FieldType::DateTime | FieldType::Date)
+}
 
 pub(super) fn field_type(model: &Model, col: &Column) -> FieldType {
     if let Storage::Document { types } = &model.storage
@@ -104,16 +115,17 @@ fn default_method(col: &Column) -> String {
 /// The statements that store `value` in `col`. The cast comes first: a value it refuses leaves the field unwritten.
 fn write(model: &Model, col: &Column, value: &str) -> String {
     let given = if checked_as_given(model, col) { format!("@__given_{} = {value}\n", col.name) } else { String::new() };
-    format!("@{} = MongoidCast.{}({value})\n{given}{}\n", col.name, cast(field_type(model, col)), written(col))
+    format!("{} = MongoidCast.{}({value})\n{given}{}\n", ivar(col), cast(field_type(model, col)), written(col))
 }
 
 /// Those that store a default, which leaves the field unwritten where its cast is nil.
 fn write_default(model: &Model, col: &Column, value: &str) -> String {
     format!(
-        "default_{0} = MongoidCast.{1}({value})\nunless default_{0}.nil?\n@{0} = default_{0}\n{2}\nend\n",
+        "default_{0} = MongoidCast.{1}({value})\nunless default_{0}.nil?\n{3} = default_{0}\n{2}\nend\n",
         col.name,
         cast(field_type(model, col)),
-        written(col)
+        written(col),
+        ivar(col)
     )
 }
 
@@ -204,7 +216,7 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
 
     line!("def initialize(attrs = ActiveRecord::Base::EMPTY_ATTRS)\nsuper(attrs)");
     for col in columns() {
-        line!("@{} = nil", col.name);
+        line!("{} = nil", ivar(col));
         if checked_as_given(model, col) {
             line!("@__given_{} = nil", col.name);
         }
@@ -240,11 +252,12 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
 
     for col in columns() {
         let ty = field_type(model, col);
-        let ivar = format!("@{}", col.name);
+        let ivar = ivar(col);
         for name in names(col) {
             line!("def {name}\n{}\nend", read(ty, &ivar));
             line!("def {name}=(value)\n{}end", write(model, col, "value"));
-            line!("def {name}?\n!ActiveSupport.blank?({ivar})\nend");
+            // Of the value as stored: text in an Integer field is there, though the reader answers nil.
+            line!("def {name}?\n!ActiveSupport.blank?({STORED}({:?}))\nend", col.name_in_database().as_str());
         }
         if checked_as_given(model, col) {
             for name in given_names(col) {
@@ -253,15 +266,15 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
         }
         // The text a view's JSON is written from.
         match ty {
-            FieldType::Time | FieldType::DateTime => line!("def {}_raw\nMongoidCast.time_text({ivar})\nend", col.name),
+            _ if !has_text_reader(ty) => {}
             FieldType::Date => line!("def {}_raw\nMongoidCast.date_text({ivar})\nend", col.name),
-            _ => {}
+            _ => line!("def {}_raw\nMongoidCast.time_text({ivar})\nend", col.name),
         }
     }
 
     line!("def [](name)\ncase name.to_s");
     for col in columns() {
-        line!("{}{}", arm(col), read(field_type(model, col), &format!("@{}", col.name)));
+        line!("{}{}", arm(col), read(field_type(model, col), &ivar(col)));
     }
     // Not a copy of a list or a document, which the program may change in place.
     line!("else\nreturn MongoidCast.nested(attributes, name.to_s) if name.to_s.include?(\".\")\nkept = @__kept[name.to_s]\nkept.is_a?(BSON::Decimal128) ? kept.to_big_decimal : kept\nend\nend");
@@ -278,7 +291,7 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
 
     line!("def {STORED}(name)\nreturn @__kept[name] if @__kept.key?(name)\ncase name");
     for col in columns() {
-        line!("when {:?} then @{}", col.name_in_database().as_str(), col.name);
+        line!("when {:?} then {}", col.name_in_database().as_str(), ivar(col));
     }
     line!("else nil\nend\nend");
     line!("def {WRITTEN}\n@__written\nend");
