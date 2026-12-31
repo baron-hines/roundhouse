@@ -8,7 +8,7 @@ on:
   push:
     branches: [mongoid]
   pull_request:
-    branches: [mongoid, mongoid-ingest]
+    branches: [mongoid]
   workflow_dispatch:
 
 permissions:
