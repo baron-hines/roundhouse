@@ -12,6 +12,11 @@ module MongoDriver
     Mongo::Client.new(uri)
   end
 
+  def self.close(client)
+    client.close
+    nil
+  end
+
   def self.collection(client, name)
     client[name]
   end

@@ -22,6 +22,8 @@ module MongoDriver
   %a{abstract}
   def self.open: (String uri) -> Mongo::Client
   %a{abstract}
+  def self.close: (Mongo::Client client) -> void
+  %a{abstract}
   def self.collection: (Mongo::Client client, String name) -> Mongo::Collection
   %a{abstract}
   def self.insert: (Mongo::Collection collection, BSON::Document doc) -> void
