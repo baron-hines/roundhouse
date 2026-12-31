@@ -14858,8 +14858,8 @@ fn spinel_files(app: &App, fixture: &Path, param_binds: bool, cruby: bool) -> Re
     }
     inject_mongoid_cast_require(&mut files, app)?;
 
-    // `store :col, coder: JSON`'s indifferent Hash and codec, only for an app that declares one.
-    if app.models.iter().any(|m| !crate::lower::serialize::json_store_columns(m).is_empty()) {
+    // `store :col, coder: JSON`'s indifferent Hash and codec, only for an app that declares one, or whose documents hold one.
+    if app.models.iter().any(|m| !m.storage.is_relational() || !crate::lower::serialize::json_store_columns(m).is_empty()) {
         let rbs = crate::runtime_files::read_to_string("runtime/spinel/json_store.rbs")
             .map_err(|e| format!("read runtime/spinel/json_store.rbs: {e}"))?;
         files.push(("sig/runtime/json_store.rbs".to_string(), rbs));

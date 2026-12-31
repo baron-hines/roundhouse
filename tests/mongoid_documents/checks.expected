@@ -1,0 +1,276 @@
+== validations
+all given: valid
+none given: ["Name can't be blank", "Due can't be blank", "At can't be blank", "Day can't be blank", "Amount can't be blank", "Tons can't be blank", "Rate can't be blank", "Sealed can't be blank", "Tags can't be blank", "Extra can't be blank", "Ref can't be blank"]
+all blank: ["Name can't be blank", "Due can't be blank", "At can't be blank", "Day can't be blank", "Amount can't be blank", "Tons can't be blank", "Rate can't be blank", "Sealed can't be blank", "Tags can't be blank", "Extra can't be blank", "Ref can't be blank"]
+unreadable: ["Due can't be blank", "Tons can't be blank"]
+zero: valid
+a decimal: valid
+a decimal, too small: ["Amount must be greater than or equal to 2.5"]
+a BigDecimal: valid
+a BigDecimal, too small: ["Amount must be greater than or equal to 2.5"] ["Amount must be greater than or equal to 2.5"]
+no decimal: ["Amount is not a number"]
+no decimal, given nil: ["Amount is not a number"]
+tons "abc": ["Tons is not a number"]
+tons "12abc": ["Tons is not a number"]
+tons "": ["Tons is not a number"]
+tons " 12 ": ["Tons must be an integer"]
+tons "12": valid
+tons "12.7": ["Tons must be an integer"]
+tons "1e3": ["Tons must be an integer"]
+tons "0x1f": ["Tons is not a number"]
+tons 1: ["Tons must be greater than 2"]
+tons 5: valid
+tons 5.5: ["Tons must be an integer"]
+tons true: ["Tons is not a number"]
+tons []: ["Tons is not a number"]
+tons nil: valid
+rate "abc": ["Rate is not a number"]
+rate "": valid
+rate "11": ["Rate must be less than 10"]
+rate "9.5": valid
+rate 10: ["Rate must be less than 10"]
+rate nil: valid
+name "abc": ["Name is not a number"]
+name "1.5": valid
+name 3: valid
+a time is a number: valid
+a copy is checked: valid ["Amount must be greater than or equal to 2.5", "Limit must be less than 10"]
+a default is checked: ["Limit must be less than 10"]
+assigned again: valid
+and by assign_attributes: ["Tons is not a number"]
+and by []=: ["Tons is not a number"]
+sheet: valid
+sheet {name: "a"}: ["Name is too short (minimum is 2 characters)"]
+sheet {name: "abcde"}: ["Name is too long (maximum is 4 characters)"]
+sheet {name: "AB"}: ["Name is invalid"]
+sheet {name: nil}: ["Name is too short (minimum is 2 characters)", "Name is invalid"]
+sheet {name_confirmation: "abd"}: ["Name confirmation doesn't match Name"]
+sheet {state: "shut"}: ["State is reserved"]
+sheet {state: "x"}: ["State is not included in the list"]
+sheet {state: nil}: valid
+sheet {level: "2"}: valid
+sheet {level: 3}: ["Level is not included in the list"]
+sheet {price: "2.5"}: valid
+sheet {price: 1}: ["Price must be greater than 2"]
+sheet {agreed: false}: ["Agreed must be accepted"]
+sheet {agreed: nil}: valid
+sheet {agreed: "1"}: valid
+sheet {tags: []}: ["Tags is too short (minimum is 1 character)"]
+sheet {tags: [1]}: valid
+sheet {extra: {a: 1, b: 2}}: ["Extra is too long (maximum is 1 character)"]
+sheet {extra: {}}: valid
+sheet {closed: "2026-01-02"}: ["Closed must be blank"]
+sheet {closed: ""}: valid
+== decimals
+100: decimal 1E+2 [decimal 1E+2] {a: decimal 1E+2}
+1.0: decimal 1 [decimal 1] {a: decimal 1}
+0: decimal 0 [decimal 0] {a: decimal 0}
+-0: decimal -0 [decimal -0] {a: decimal -0}
+1e30: decimal 1E+30 [decimal 1E+30] {a: decimal 1E+30}
+2.50: decimal 2.5 [decimal 2.5] {a: decimal 2.5}
+120.0: decimal 1.2E+2 [decimal 1.2E+2] {a: decimal 1.2E+2}
+0.1: decimal 0.1 [decimal 0.1] {a: decimal 0.1}
+1e-7: decimal 1E-7 [decimal 1E-7] {a: decimal 1E-7}
+-12.5: decimal -12.5 [decimal -12.5] {a: decimal -12.5}
+NaN: decimal NaN [decimal NaN] {a: decimal NaN}
+Infinity: decimal Infinity [decimal Infinity] {a: decimal Infinity}
+-Infinity: decimal -Infinity [decimal -Infinity] {a: decimal -Infinity}
+of text: decimal 100 decimal 1.0
+read: BigDecimal 100.0
+== dup and clone
+copy: {_id: objectId <id>, fixed: int32 8, name: string "a..", list: [string "x", [int32 1, int32 1, int32 2], {k: string "v"}], extra: {a: {b: [string "y", string "own", string "own"]}}, text: int32 4, soon: date 2026-01-02T01:04:05.000000Z, label: string "a.!"}
+new: [false, true, false]
+copy: {_id: objectId <id>, fixed: int32 8, name: string "a..", list: [string "x!", [int32 1, int32 1, int32 2], {k: string "v!"}], extra: {a: {b: [string "y", string "own", string "own"]}}, text: int32 4, soon: date 2026-01-02T01:04:05.000000Z, label: string "a.!"}
+new: [false, true, false]
+original: {_id: objectId <id>, fixed: int32 8, name: string "a.", list: [string "x!!", [int32 1, int32 1], {k: string "v!!"}], extra: {a: {b: [string "y", string "own"]}}, text: int32 4, soon: date 2026-01-02T01:04:05.000000Z, label: string "a.!"}
+a String is shared: true
+a String is shared: true
+a String is shared: true
+nil kept: true
+times kept: {_id: objectId <id>, created_at: date 2020-01-01T00:00:00.000000Z, due: date 2021-01-01T00:00:00.000000Z}
+== a Hash by Symbol
+read: [{"b" => [{"c" => 1}]}, {"b" => [{"c" => 1}]}, [{"c" => 1}], 1, nil, nil]
+asked: [true, true, true, false]
+dug: [1, nil, true, 0]
+not there: raises KeyError
+assigned: ["a", "k", "z", "m"] 6 1
+deleted: 6 ["a", "k", "m"]
+equal: [true, 1]
+in a list: [1, 1]
+in place: {a: int32 1, b: int32 2} 2
+in the app: [{"b" => 1}, {"b" => 1}, true, 1, 0, 1]
+attributes: [1, true, false]
+== defaults
+{_id: objectId <id>, fixed: int32 7, text: int32 4, soon: date 2026-01-02T01:04:05.000000Z, label: string "!"}
+given: {_id: objectId <id>, fixed: int32 7, blank: double 1.5, wrong: int32 2, text: int32 4, soon: date 2026-01-02T01:04:05.000000Z, label: string "!"}
+utc: date 2026-01-02T01:04:05.000000Z
+== casts
+Array 0: [int32 1, int32 2]
+Array 1: []
+Array 2: null
+Array 3: null
+Array 4: null
+Array 5: [{min: int32 1, max: int32 3}]
+Array 6: [{min: int32 1, max: int32 3, exclude_end: bool true}]
+Array 7: [{min: int32 1}]
+Array 8: [[int32 1, date 2026-01-02T00:00:00.000000Z]]
+Array 9: [Rational (1/2)]
+Array 10: [symbol :sym]
+Array 11: [date 2026-01-02T00:00:00.000000Z, date 2026-01-02T01:00:00.000000Z, date 2026-01-02T01:00:00.000000Z, [date 2026-01-02T01:00:00.000000Z]]
+Array 12: [{min: date 2026-01-02T00:00:00.000000Z, max: date 2026-01-03T00:00:00.000000Z}]
+Array 13: [decimal 1, {a: decimal 2}]
+Hash: {r: {min: int32 1, max: int32 3}, s: [int32 1], t: date 2026-01-02T01:00:00.000000Z, d: date 2026-01-02T00:00:00.000000Z, n: {u: date 2026-01-02T01:00:00.000000Z}, 5: int32 6}
+numbers 0: 3 3.5 BigDecimal 3.5
+numbers 1: -3 -3.5 BigDecimal -3.5
+numbers 2: 0 0.0 BigDecimal Infinity
+numbers 3: 0 0.0 BigDecimal -Infinity
+numbers 4: raises FloatDomainError -Infinity BigDecimal -Infinity
+numbers 5: nil nil nil
+times 0: date 2026-12-29T23:00:00.000000Z date 2026-12-29T23:00:00.000000Z date 2026-12-30T00:00:00.000000Z
+times 1: date 2026-12-29T23:00:00.000000Z date 2026-12-29T23:00:00.000000Z date 2026-12-29T00:00:00.000000Z
+times 2: date 2026-12-30T02:00:30.000000Z date 2026-12-30T02:00:30.000000Z date 2026-12-30T00:00:00.000000Z
+times 3: date 1970-01-01T00:00:01.500000Z date 1970-01-01T00:00:01.500000Z date 1970-01-01T00:00:00.000000Z
+times 4: date 2026-12-30T00:00:00.000000Z date 2026-12-30T00:00:00.000000Z date 2026-12-30T00:00:00.000000Z
+times 5: null null null
+times 6: null null null
+times 7: null null null
+times 8: null null null
+times 9: null null null
+parts 0: null null null
+parts 1: date 2026-01-01T00:00:00.000000Z date 2026-01-01T00:00:00.000000Z date 2026-01-01T00:00:00.000000Z
+parts 2: date 2026-12-01T00:00:00.000000Z date 2026-12-01T00:00:00.000000Z date 2026-12-01T00:00:00.000000Z
+parts 3: null null null
+parts 4: null null null
+parts 5: date 2026-12-05T00:00:00.000000Z date 2026-12-05T00:00:00.000000Z date 2026-12-05T00:00:00.000000Z
+parts 6: date 2026-01-01T00:00:00.000000Z date 2026-01-01T00:00:00.000000Z date 2026-01-01T00:00:00.000000Z
+parts 7: null null null
+parts 8: null null null
+parts 9: date 2026-01-02T03:04:05.600000Z date 2026-01-02T03:04:05.600000Z date 2026-01-02T00:00:00.000000Z
+parts 10: date 2026-01-03T00:00:00.000000Z date 2026-01-03T00:00:00.000000Z date 2026-01-03T00:00:00.000000Z
+parts 11: date 2026-03-02T00:00:00.000000Z date 2026-03-02T00:00:00.000000Z date 2026-03-02T00:00:00.000000Z
+parts 12: null null null
+parts 13: raises TypeError raises TypeError raises TypeError
+parts 14: raises TypeError raises TypeError raises TypeError
+== text of a time
+UTC "Monday": null null null
+UTC "1e400": null null null
+UTC "2026": null null null
+UTC "5": null null null
+UTC "1.50": null null null
+UTC "2026-12": null null null
+UTC "2026-12-30 25:00": null null null
+UTC "abc": null null null
+UTC "2026-13-01": null null null
+UTC "12/30/2026": null null null
+UTC "": null null null
+UTC " ": null null null
+UTC "today": null null null
+UTC "1e3": null null null
+UTC "60": null null null
+UTC "2026-W53": null null null
+UTC "2026-12-30": date 2026-12-30T00:00:00.000000Z date 2026-12-30T00:00:00.000000Z date 2026-12-30T00:00:00.000000Z
+UTC "2026-12-30 10:20": date 2026-12-30T10:20:00.000000Z date 2026-12-30T10:20:00.000000Z date 2026-12-30T00:00:00.000000Z
+UTC "2026-12-30 10:20 PM": date 2026-12-30T22:20:00.000000Z date 2026-12-30T22:20:00.000000Z date 2026-12-30T00:00:00.000000Z
+UTC "2026-12-30 10:20:30.25 pm": date 2026-12-30T22:20:30.250000Z date 2026-12-30T22:20:30.250000Z date 2026-12-30T00:00:00.000000Z
+UTC "2026-12-30 12:00 AM": date 2026-12-30T00:00:00.000000Z date 2026-12-30T00:00:00.000000Z date 2026-12-30T00:00:00.000000Z
+UTC "20261230T102030": date 2026-12-30T10:20:30.000000Z date 2026-12-30T10:20:30.000000Z date 2026-12-30T00:00:00.000000Z
+UTC "2026-02-30": date 2026-03-02T00:00:00.000000Z date 2026-03-02T00:00:00.000000Z date 2026-03-02T00:00:00.000000Z
+UTC "30.12.2026": date 2026-12-30T00:00:00.000000Z date 2026-12-30T00:00:00.000000Z date 2026-12-30T00:00:00.000000Z
+UTC "30/12/2026 10:20": date 2026-12-30T10:20:00.000000Z date 2026-12-30T10:20:00.000000Z date 2026-12-30T00:00:00.000000Z
+UTC "30 Dec 2026": date 2026-12-30T00:00:00.000000Z date 2026-12-30T00:00:00.000000Z date 2026-12-30T00:00:00.000000Z
+UTC "Dec 30 2026 10:20": date 2026-12-30T10:20:00.000000Z date 2026-12-30T10:20:00.000000Z date 2026-12-30T00:00:00.000000Z
+UTC "Wed, 30 Dec 2026 10:20:30 +0200": date 2026-12-30T08:20:30.000000Z date 2026-12-30T08:20:30.000000Z date 2026-12-30T00:00:00.000000Z
+UTC "2026-12-30 10:20 EST": date 2026-12-30T15:20:00.000000Z date 2026-12-30T15:20:00.000000Z date 2026-12-30T00:00:00.000000Z
+UTC "2026-12-30 10:20 pm PST": date 2026-12-31T06:20:00.000000Z date 2026-12-31T06:20:00.000000Z date 2026-12-30T00:00:00.000000Z
+UTC "2026-12-30T10:20:30+02:00": date 2026-12-30T08:20:30.000000Z date 2026-12-30T08:20:30.000000Z date 2026-12-30T00:00:00.000000Z
+UTC "2026-12-30T10:20:30.5Z": date 2026-12-30T10:20:30.500000Z date 2026-12-30T10:20:30.500000Z date 2026-12-30T00:00:00.000000Z
+UTC "2026-12-30 10:20 UTC": date 2026-12-30T10:20:00.000000Z date 2026-12-30T10:20:00.000000Z date 2026-12-30T00:00:00.000000Z
+UTC "2026-03-08 02:30": date 2026-03-08T02:30:00.000000Z date 2026-03-08T02:30:00.000000Z date 2026-03-08T00:00:00.000000Z
+UTC "2026-07-30 23:30": date 2026-07-30T23:30:00.000000Z date 2026-07-30T23:30:00.000000Z date 2026-07-30T00:00:00.000000Z
+UTC "2026-12-30T22:20:30Z": date 2026-12-30T22:20:30.000000Z date 2026-12-30T22:20:30.000000Z date 2026-12-30T00:00:00.000000Z
+UTC "2026-12-30T01:20:30+09:00": date 2026-12-29T16:20:30.000000Z date 2026-12-29T16:20:30.000000Z date 2026-12-30T00:00:00.000000Z
+America/Chicago "Monday": null null null
+America/Chicago "1e400": null null null
+America/Chicago "2026": null null null
+America/Chicago "5": null null null
+America/Chicago "1.50": null null null
+America/Chicago "2026-12": null null null
+America/Chicago "2026-12-30 25:00": null null null
+America/Chicago "abc": null null null
+America/Chicago "2026-13-01": null null null
+America/Chicago "12/30/2026": null null null
+America/Chicago "": null null null
+America/Chicago " ": null null null
+America/Chicago "today": null null null
+America/Chicago "1e3": null null null
+America/Chicago "60": null null null
+America/Chicago "2026-W53": null null null
+America/Chicago "2026-12-30": date 2026-12-30T06:00:00.000000Z date 2026-12-30T06:00:00.000000Z date 2026-12-30T00:00:00.000000Z
+America/Chicago "2026-12-30 10:20": date 2026-12-30T16:20:00.000000Z date 2026-12-30T16:20:00.000000Z date 2026-12-30T00:00:00.000000Z
+America/Chicago "2026-12-30 10:20 PM": date 2026-12-31T04:20:00.000000Z date 2026-12-31T04:20:00.000000Z date 2026-12-30T00:00:00.000000Z
+America/Chicago "2026-12-30 10:20:30.25 pm": date 2026-12-31T04:20:30.250000Z date 2026-12-31T04:20:30.250000Z date 2026-12-30T00:00:00.000000Z
+America/Chicago "2026-12-30 12:00 AM": date 2026-12-30T06:00:00.000000Z date 2026-12-30T06:00:00.000000Z date 2026-12-30T00:00:00.000000Z
+America/Chicago "20261230T102030": date 2026-12-30T16:20:30.000000Z date 2026-12-30T16:20:30.000000Z date 2026-12-30T00:00:00.000000Z
+America/Chicago "2026-02-30": date 2026-03-02T06:00:00.000000Z date 2026-03-02T06:00:00.000000Z date 2026-03-02T00:00:00.000000Z
+America/Chicago "30.12.2026": date 2026-12-30T06:00:00.000000Z date 2026-12-30T06:00:00.000000Z date 2026-12-30T00:00:00.000000Z
+America/Chicago "30/12/2026 10:20": date 2026-12-30T16:20:00.000000Z date 2026-12-30T16:20:00.000000Z date 2026-12-30T00:00:00.000000Z
+America/Chicago "30 Dec 2026": date 2026-12-30T06:00:00.000000Z date 2026-12-30T06:00:00.000000Z date 2026-12-30T00:00:00.000000Z
+America/Chicago "Dec 30 2026 10:20": date 2026-12-30T16:20:00.000000Z date 2026-12-30T16:20:00.000000Z date 2026-12-30T00:00:00.000000Z
+America/Chicago "Wed, 30 Dec 2026 10:20:30 +0200": date 2026-12-30T08:20:30.000000Z date 2026-12-30T08:20:30.000000Z date 2026-12-30T00:00:00.000000Z
+America/Chicago "2026-12-30 10:20 EST": date 2026-12-30T15:20:00.000000Z date 2026-12-30T15:20:00.000000Z date 2026-12-30T00:00:00.000000Z
+America/Chicago "2026-12-30 10:20 pm PST": date 2026-12-31T06:20:00.000000Z date 2026-12-31T06:20:00.000000Z date 2026-12-30T00:00:00.000000Z
+America/Chicago "2026-12-30T10:20:30+02:00": date 2026-12-30T08:20:30.000000Z date 2026-12-30T08:20:30.000000Z date 2026-12-30T00:00:00.000000Z
+America/Chicago "2026-12-30T10:20:30.5Z": date 2026-12-30T10:20:30.500000Z date 2026-12-30T10:20:30.500000Z date 2026-12-30T00:00:00.000000Z
+America/Chicago "2026-12-30 10:20 UTC": date 2026-12-30T10:20:00.000000Z date 2026-12-30T10:20:00.000000Z date 2026-12-30T00:00:00.000000Z
+America/Chicago "2026-03-08 02:30": date 2026-03-08T08:30:00.000000Z date 2026-03-08T08:30:00.000000Z date 2026-03-08T00:00:00.000000Z
+America/Chicago "2026-07-30 23:30": date 2026-07-31T04:30:00.000000Z date 2026-07-31T04:30:00.000000Z date 2026-07-30T00:00:00.000000Z
+America/Chicago "2026-12-30T22:20:30Z": date 2026-12-30T22:20:30.000000Z date 2026-12-30T22:20:30.000000Z date 2026-12-30T00:00:00.000000Z
+America/Chicago "2026-12-30T01:20:30+09:00": date 2026-12-29T16:20:30.000000Z date 2026-12-29T16:20:30.000000Z date 2026-12-30T00:00:00.000000Z
+Asia/Tokyo "Monday": null null null
+Asia/Tokyo "1e400": null null null
+Asia/Tokyo "2026": null null null
+Asia/Tokyo "5": null null null
+Asia/Tokyo "1.50": null null null
+Asia/Tokyo "2026-12": null null null
+Asia/Tokyo "2026-12-30 25:00": null null null
+Asia/Tokyo "abc": null null null
+Asia/Tokyo "2026-13-01": null null null
+Asia/Tokyo "12/30/2026": null null null
+Asia/Tokyo "": null null null
+Asia/Tokyo " ": null null null
+Asia/Tokyo "today": null null null
+Asia/Tokyo "1e3": null null null
+Asia/Tokyo "60": null null null
+Asia/Tokyo "2026-W53": null null null
+Asia/Tokyo "2026-12-30": date 2026-12-29T15:00:00.000000Z date 2026-12-29T15:00:00.000000Z date 2026-12-30T00:00:00.000000Z
+Asia/Tokyo "2026-12-30 10:20": date 2026-12-30T01:20:00.000000Z date 2026-12-30T01:20:00.000000Z date 2026-12-30T00:00:00.000000Z
+Asia/Tokyo "2026-12-30 10:20 PM": date 2026-12-30T13:20:00.000000Z date 2026-12-30T13:20:00.000000Z date 2026-12-30T00:00:00.000000Z
+Asia/Tokyo "2026-12-30 10:20:30.25 pm": date 2026-12-30T13:20:30.250000Z date 2026-12-30T13:20:30.250000Z date 2026-12-30T00:00:00.000000Z
+Asia/Tokyo "2026-12-30 12:00 AM": date 2026-12-29T15:00:00.000000Z date 2026-12-29T15:00:00.000000Z date 2026-12-30T00:00:00.000000Z
+Asia/Tokyo "20261230T102030": date 2026-12-30T01:20:30.000000Z date 2026-12-30T01:20:30.000000Z date 2026-12-30T00:00:00.000000Z
+Asia/Tokyo "2026-02-30": date 2026-03-01T15:00:00.000000Z date 2026-03-01T15:00:00.000000Z date 2026-03-02T00:00:00.000000Z
+Asia/Tokyo "30.12.2026": date 2026-12-29T15:00:00.000000Z date 2026-12-29T15:00:00.000000Z date 2026-12-30T00:00:00.000000Z
+Asia/Tokyo "30/12/2026 10:20": date 2026-12-30T01:20:00.000000Z date 2026-12-30T01:20:00.000000Z date 2026-12-30T00:00:00.000000Z
+Asia/Tokyo "30 Dec 2026": date 2026-12-29T15:00:00.000000Z date 2026-12-29T15:00:00.000000Z date 2026-12-30T00:00:00.000000Z
+Asia/Tokyo "Dec 30 2026 10:20": date 2026-12-30T01:20:00.000000Z date 2026-12-30T01:20:00.000000Z date 2026-12-30T00:00:00.000000Z
+Asia/Tokyo "Wed, 30 Dec 2026 10:20:30 +0200": date 2026-12-30T08:20:30.000000Z date 2026-12-30T08:20:30.000000Z date 2026-12-30T00:00:00.000000Z
+Asia/Tokyo "2026-12-30 10:20 EST": date 2026-12-30T15:20:00.000000Z date 2026-12-30T15:20:00.000000Z date 2026-12-30T00:00:00.000000Z
+Asia/Tokyo "2026-12-30 10:20 pm PST": date 2026-12-31T06:20:00.000000Z date 2026-12-31T06:20:00.000000Z date 2026-12-30T00:00:00.000000Z
+Asia/Tokyo "2026-12-30T10:20:30+02:00": date 2026-12-30T08:20:30.000000Z date 2026-12-30T08:20:30.000000Z date 2026-12-30T00:00:00.000000Z
+Asia/Tokyo "2026-12-30T10:20:30.5Z": date 2026-12-30T10:20:30.500000Z date 2026-12-30T10:20:30.500000Z date 2026-12-30T00:00:00.000000Z
+Asia/Tokyo "2026-12-30 10:20 UTC": date 2026-12-30T10:20:00.000000Z date 2026-12-30T10:20:00.000000Z date 2026-12-30T00:00:00.000000Z
+Asia/Tokyo "2026-03-08 02:30": date 2026-03-07T17:30:00.000000Z date 2026-03-07T17:30:00.000000Z date 2026-03-08T00:00:00.000000Z
+Asia/Tokyo "2026-07-30 23:30": date 2026-07-30T14:30:00.000000Z date 2026-07-30T14:30:00.000000Z date 2026-07-30T00:00:00.000000Z
+Asia/Tokyo "2026-12-30T22:20:30Z": date 2026-12-30T22:20:30.000000Z date 2026-12-30T22:20:30.000000Z date 2026-12-30T00:00:00.000000Z
+Asia/Tokyo "2026-12-30T01:20:30+09:00": date 2026-12-29T16:20:30.000000Z date 2026-12-29T16:20:30.000000Z date 2026-12-30T00:00:00.000000Z
+== names
+has: [true, false, true, false, false, false, false] true
+has nil: true
+names: ["_id", "code", "w", "tags", "extra", "label", "note", "fragile", "price"] ["_id", "created_at", "updated_at", "name", "due", "at", "day", "amount", "tons", "rt", "sealed", "tags", "extra", "ref"]
+dotted: [{"b" => [{"c" => 5}]}, 5, nil, nil, nil, nil, nil, nil, nil]
+assigned nothing: Q true
+a first write by the alias: {_id: objectId <id>, rt: double 2.5} 2.5
+a Hash assigned: {_id: objectId <id>, rt: double 2.5, extra: {a: int32 1}, tons: int32 2, tags: [string "b"]}
+read by name: 1.0 1.0 DateTime 2026-12-30T10:20:30.000000+00:00 Time 2026-12-30T00:00:00.000000Z Date 2026-12-30 BigDecimal 1.5 ObjectId 64b7f0c2a1d3e4f5a6b7c8d9 true {"a" => 1} ["b"]
+timestamps: date 2026-01-02T03:04:05.000000Z Time 2026-01-02T03:04:05.000000Z date 2026-01-02T03:04:05.000000Z
+asked: [false, true, true, true, true, true, true, true, true, true, true, true] [false, false, false, false, true, true, true, false, false, false, false, false]

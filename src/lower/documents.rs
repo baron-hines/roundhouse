@@ -9,7 +9,7 @@
 
 use crate::app::App;
 use crate::diagnostic::{Diagnostic, DiagnosticKind};
-use crate::dialect::{MethodReceiver, Model, ModelBodyItem};
+use crate::dialect::{MethodReceiver, Model, ModelBodyItem, ValidationRule};
 use crate::expr::{Expr, ExprNode, Literal};
 use crate::ident::{ClassId, Symbol};
 use crate::span::Span;
@@ -53,6 +53,18 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
                 && construct.as_str().starts_with("Mongoid ")
             {
                 out.push(Diagnostic::unsupported(expr.span, target.clone(), construct.clone(), detail.clone()));
+            }
+        }
+        for (span, validation) in model.spanned_validations() {
+            let attr = &validation.attribute;
+            for rule in &validation.rules {
+                let why = match rule {
+                    ValidationRule::Uniqueness { .. } => "`uniqueness:` asks the database",
+                    // Mongoid looks among the fields only, and finds no number there.
+                    ValidationRule::Numericality { .. } if !has_field(app, model, attr) => "`numericality:` of what is no field",
+                    _ => continue,
+                };
+                out.push(Diagnostic::unsupported(span, None, "Mongoid validation", format!("`{attr}` of {name}: {why}")));
             }
         }
         for (span, assoc) in model.spanned_associations() {
@@ -138,8 +150,12 @@ fn declares(app: &App, (model, side): On<'_>, name: &Symbol) -> bool {
     if side != Some(MethodReceiver::Instance) && model.scopes().any(|s| &s.name == name) {
         return true;
     }
-    let field = || app.schema.tables.get(&model.table.0).is_some_and(|t| t.columns.iter().any(|c| &c.name == name));
-    side != Some(MethodReceiver::Class) && (field() || super::model_to_library::validations::own_ivar_accessor(model, name))
+    side != Some(MethodReceiver::Class) && (has_field(app, model, name) || super::model_to_library::validations::own_ivar_accessor(model, name))
+}
+
+/// By its own name or the one it is stored under.
+fn has_field(app: &App, model: &Model, name: &Symbol) -> bool {
+    app.schema.tables.get(&model.table.0).is_some_and(|t| t.columns.iter().any(|c| &c.name == name || c.name_in_database() == name))
 }
 
 fn construct(method: &str, args: &[Expr]) -> Option<&'static str> {
