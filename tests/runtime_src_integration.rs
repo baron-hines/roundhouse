@@ -1695,11 +1695,11 @@ fn every_runtime_method_body_concretely_typed() {
     // MEASURED 1934 with Mongoid's codec (mongoid/codec.rb), +66: a stored value is of any class, as an assigned one is.
     // MEASURED 1944 with a Mongoid app's `Db` and adapter (mongoid/db.rb, mongoid/adapter.rb), +10: what a thread holds
     // (`Thread.current[...]`) is of any class, and so is a row's value.
-    // MEASURED 1954 with saving and finding a document (mongoid/document.rb), +10: an id is given as any class, as its text or
-    // itself.
-    // MEASURED 1990 with updating a document (mongoid/codec.rb, mongoid/document.rb), +36: what a field held is compared with
+    // MEASURED 1955 with saving and finding a document (mongoid/document.rb), +11: an id is given as any class, as its text or
+    // itself, and each error class hands its message to `super`.
+    // MEASURED 1993 with updating a document (mongoid/codec.rb, mongoid/document.rb), +38: what a field held is compared with
     // what it holds, each of any class, a list's and a document's elements too.
-    const CEILING: usize = 1990;
+    const CEILING: usize = 1993;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"

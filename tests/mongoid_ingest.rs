@@ -474,6 +474,45 @@ fn a_documents_default_scope_is_not_written_as_sql() {
     assert!(scopes.is_empty(), "{scopes:?}");
 }
 
+/// Every read would return the documents it hides.
+#[test]
+fn a_documents_default_scope_is_refused() {
+    let model = |line: &str| format!("class Shipment\n  include Mongoid::Document\n  field :gone, type: Mongoid::Boolean\n{line}\nend\n");
+    let scoped = |line: &str| refused(&[("app/models/shipment.rb", &model(line))]);
+    assert_eq!(scoped(""), [""; 0]);
+    for line in [
+        "  default_scope -> { where(gone: false) }",
+        "  default_scope lambda { where(gone: false) }",
+        "  default_scope { where(gone: false) }",
+        "  default_scope do\n    where(gone: false)\n  end",
+        "  self.default_scope -> { where(gone: false) }",
+        "  default_scope -> { order(gone: 1) }",
+        "  default_scope { order(:gone) }",
+    ] {
+        assert_eq!(scoped(line).iter().filter(|found| *found == "default_scope").count(), 1, "{line}: {:?}", scoped(line));
+    }
+    for concern in [
+        "module Hidden\n  extend ActiveSupport::Concern\n  included do\n    default_scope -> { where(gone: false) }\n  end\nend\n",
+        "module Hidden\n  def self.included(base)\n    base.default_scope -> { where(gone: false) }\n  end\nend\n",
+    ] {
+        let found = refused(&[("app/models/shipment.rb", &model("  include Hidden")), ("app/models/concerns/hidden.rb", concern)]);
+        assert!(found.iter().any(|f| f == "default_scope"), "{concern}: {found:?}");
+    }
+    let truck = ("app/models/truck.rb", "class Truck < Shipment\nend\n");
+    let found = refused(&[("app/models/shipment.rb", &model("  default_scope -> { where(gone: false) }")), truck]);
+    assert!(found.iter().any(|f| f == "default_scope") && found.iter().any(|f| f == "Mongoid inheritance"), "{found:?}");
+}
+
+/// No target's Relation runs a document's scope.
+#[test]
+fn a_documents_scope_is_not_said_to_run() {
+    let model = "class Shipment\n  include Mongoid::Document\n  field :name, type: String\n  default_scope -> { where(name: \"x\") }\nend\n";
+    let [gemfile, config, routes, base] = APP;
+    let printed = transpiled("scope_said", "ruby", &[gemfile, config, routes, base, ("app/models/shipment.rb", model)]).1;
+    assert!(printed.contains("refuses any other query"), "{printed}");
+    assert!(!printed.contains("executes on the runtime Relation"), "{printed}");
+}
+
 /// The batch that preloads an association lists the owners' keys: `escape_int_list` would read an ObjectId as a number.
 #[test]
 fn a_documents_keys_are_listed_as_text() {

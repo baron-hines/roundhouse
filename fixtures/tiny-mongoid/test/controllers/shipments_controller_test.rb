@@ -78,4 +78,9 @@ class ShipmentsControllerTest < ActionDispatch::IntegrationTest
 
     assert_redirected_to shipments_url
   end
+
+  test "should not find a missing shipment" do
+    get shipment_url("0123456789abcdef01234567")
+    assert_response :not_found
+  end
 end

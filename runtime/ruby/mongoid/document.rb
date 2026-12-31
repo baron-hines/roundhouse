@@ -161,6 +161,21 @@ module ActiveRecord
       @persisted && !@destroyed
     end
 
+    def self.in_batches(of: 1000, order: nil)
+      MongoidDocument.refuse("in_batches")
+      all
+    end
+
+    def self.find_each(order: :asc)
+      MongoidDocument.refuse("find_each")
+      all
+    end
+
+    def self.find_in_batches(batch_size: 1000, order: :asc)
+      MongoidDocument.refuse("find_in_batches")
+      all
+    end
+
     def save(validate: true, context: nil)
       return save_after_validation unless validate
       _refuse_unwritable
@@ -224,6 +239,8 @@ module ActiveRecord
       return false if _halted_by_abort { before_save }
       fill_timestamps(true)
       return false if _halted_by_abort { before_create }
+      # The gem would make one up that the document never hears of.
+      raise "Mongoid: a document without an id is not saved (" + self.class.name.to_s + ")" if id.nil?
       Mongoid::Store.insert(self.class.table_name, __to_bson_document)
       @persisted = true
       __track_saved_changes(true)
@@ -466,6 +483,21 @@ module ActiveRecord
     def _refuse_a_query
       MongoidDocument.refuse("a query of " + key_model.name.to_s + " other than for all of its documents") unless _every_document?
       nil
+    end
+
+    def in_batches(of: 1000, order: :asc)
+      MongoidDocument.refuse("in_batches")
+      self
+    end
+
+    def find_each(order: :asc)
+      MongoidDocument.refuse("find_each")
+      self
+    end
+
+    def find_in_batches(batch_size: 1000, order: :asc)
+      MongoidDocument.refuse("find_in_batches")
+      self
     end
 
     def load_records

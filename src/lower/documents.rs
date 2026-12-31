@@ -33,6 +33,8 @@ const UNCOVERED: &[(&str, &[&str])] = &[
     ("has_json", &["has_json"]),
     // Mongoid drops what a stored document's are assigned, where ActiveRecord raises.
     ("attr_readonly", &["attr_readonly"]),
+    // Every read would return the documents it hides.
+    ("default_scope", &["default_scope"]),
 ];
 
 /// The query methods whose String argument is SQL.
