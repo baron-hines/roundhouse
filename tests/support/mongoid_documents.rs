@@ -95,7 +95,7 @@ def stored(value, key = "")
   when true, false then "bool " + value.to_s
   when nil then "null"
   # BSON has milliseconds.
-  when Time then "date " + value.getutc.strftime("%Y-%m-%dT%H:%M:%S.%3N") + "000Z"
+  when Time then "date " + value.strftime("%Y-%m-%dT%H:%M:%S.%3N") + (value.utc? ? "000Z" : " not in UTC")
   when BSON::ObjectId then "objectId " + (key == "_id" && value.to_s != HEX ? "<id>" : value.to_s)
   when Symbol then "symbol " + value.inspect
   else value.class.to_s + " " + value.inspect
@@ -150,7 +150,7 @@ pub fn on_cruby(test: &str, app: emit_and_run::Overlay, program: &str) -> Option
     let (tree, errors) = app.emit(BuildTarget::Ruby);
     unsaved_only(&errors);
     std::fs::write(tree.join("contract.rb"), program).expect("write contract.rb");
-    let ran = Command::new("ruby").arg("contract.rb").env("BLOG_DB", ":memory:").env("RAILS_ENV", "test").current_dir(&*tree).output();
+    let ran = Command::new("ruby").arg("contract.rb").env("TZ", "UTC").env("BLOG_DB", ":memory:").env("RAILS_ENV", "test").current_dir(&*tree).output();
     Some(printed("ruby contract.rb", &ran.expect("ruby")))
 }
 
@@ -173,7 +173,7 @@ pub fn on_spinel(test: &str, app: emit_and_run::Overlay, program: &str) -> Optio
         .output()
         .expect("spawn spinel");
     printed("spinel contract.rb", &compiled);
-    let ran = Command::new(tree.join("contract")).env("RAILS_ENV", "test").current_dir(&*tree).output();
+    let ran = Command::new(tree.join("contract")).env("TZ", "UTC").env("RAILS_ENV", "test").current_dir(&*tree).output();
     Some(printed("./contract", &ran.expect("run the compiled program")))
 }
 

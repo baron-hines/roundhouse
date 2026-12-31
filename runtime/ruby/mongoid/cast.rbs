@@ -13,6 +13,7 @@ module MongoidCast
   def self.integer: (untyped value) -> Integer?
   def self.float: (untyped value) -> Float?
   def self.decimal: (untyped value) -> BSON::Decimal128?
+  def self.decimal_text: (BigDecimal value) -> String
   def self.decimal_value: (BSON::Decimal128? stored) -> BigDecimal?
   def self.boolean: (untyped value) -> bool?
   def self.time: (untyped value) -> Time?
@@ -20,22 +21,36 @@ module MongoidCast
   def self.datetime_value: (Time? stored) -> DateTime?
   def self.date: (untyped value) -> Time?
   def self.date_value: (Time? stored) -> Date?
+  def self.number: (untyped given) -> untyped
   def self.time_text: (Time? stored) -> String?
   def self.date_text: (Time? stored) -> String?
   # An id, or what was given in place of one.
   def self.object_id_of: (untyped value) -> untyped
   def self.list: (untyped value) -> Array[untyped]?
-  def self.document: (untyped value) -> Hash[String, untyped]?
+  def self.document: (untyped value) -> ActiveSupport::HashWithIndifferentAccess?
   def self.element: (untyped value) -> untyped
-  def self.zone_time: (String text) -> Time?
+  def self.copy: (untyped value) -> untyped
+  def self.nested: (untyped attributes, String path) -> untyped
   def self.host_time: (String text) -> Time?
-  def self.day_first: (String text) -> String
+  def self.zone_time: (String text) -> Time?
+  def self.unzoned_time: (String text) -> Time
   def self.parts_time: (Array[untyped] parts) -> Time?
+  def self.part_number: (untyped part, bool month) -> Integer?
 end
 
-# As runtime/spinel/active_support_time_parsing.rbs types it, repeated because
-# cast.rb's bodies are typed from the signatures under runtime/ruby.
-module ActiveSupport
+# What cast.rb calls that no signature under runtime/ruby types.
+class Time
   %a{abstract}
-  def self.parse_time: (String str) -> Time
+  def self.parse: (String str, ?Time now) -> Time
+end
+
+module ActiveSupport
+  class HashWithIndifferentAccess
+    %a{abstract}
+    def []: (untyped key) -> untyped
+    def dig: (untyped key, *untyped rest) -> untyped
+  end
+
+  %a{abstract}
+  def self.now: () -> Time
 end

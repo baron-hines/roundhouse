@@ -18,7 +18,8 @@
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
-use crate::dialect::{AccessorKind, FieldType, MethodDef, MethodReceiver, Model, Storage};
+use crate::analyze::indifferent;
+use crate::dialect::{AccessorKind, FieldType, MethodDef, MethodReceiver, Model, Storage, ValidationRule};
 use crate::ident::{ClassId, Symbol};
 use crate::lower::model_to_library::fn_sig;
 use crate::lower::model_to_library::schema::model_declares_after_initialize;
@@ -27,12 +28,14 @@ use crate::ty::{FnTy, Param, ParamKind, Ty};
 
 /// The column methods that read a row's text or write SQL's, which no document has. The runtime's
 /// `Base` answers for the ones it calls.
-const ROW_METHODS: &[&str] = &["fill_timestamps", "_clear_for_dup", "_settle_held_columns", "attributes_before_type_cast"];
+const ROW_METHODS: &[&str] = &["fill_timestamps", "_clear_for_dup", "_clear_key_for_dup", "_settle_held_columns", "attributes_before_type_cast"];
 
 pub(super) const APPLY_FIXED_DEFAULTS: &str = "__apply_fixed_defaults";
 pub(super) const APPLY_LATE_DEFAULTS: &str = "__apply_late_defaults";
 pub(super) const STORED: &str = "__stored";
 pub(super) const WRITTEN: &str = "__written";
+/// Takes a stored value that no field has.
+pub(super) const KEEP: &str = "__keep";
 
 pub(super) fn field_type(model: &Model, col: &Column) -> FieldType {
     if let Storage::Document { types } = &model.storage
@@ -83,7 +86,7 @@ fn reader_ty(ty: FieldType) -> Ty {
         FieldType::Time => Ty::Time,
         FieldType::DateTime => class("DateTime"),
         FieldType::Array => Ty::Array { elem: Ty::Untyped.into() },
-        FieldType::Hash => Ty::Hash { key: Ty::Str.into(), value: Ty::Untyped.into() },
+        FieldType::Hash => indifferent::of(Ty::Untyped),
         FieldType::ObjectId => return Ty::Untyped,
     };
     nilable(value)
@@ -100,11 +103,49 @@ fn default_method(col: &Column) -> String {
 
 /// The statements that store `value` in `col`. The cast comes first: a value it refuses leaves the field unwritten.
 fn write(model: &Model, col: &Column, value: &str) -> String {
-    let (name, stored) = (&col.name, col.name_in_database().as_str());
+    let given = if checked_as_given(model, col) { format!("@__given_{} = {value}\n", col.name) } else { String::new() };
+    format!("@{} = MongoidCast.{}({value})\n{given}{}\n", col.name, cast(field_type(model, col)), written(col))
+}
+
+/// Those that store a default, which leaves the field unwritten where its cast is nil.
+fn write_default(model: &Model, col: &Column, value: &str) -> String {
     format!(
-        "@{name} = MongoidCast.{}({value})\n@__kept.delete({stored:?})\n@__written.push({stored:?}) unless @__written.include?({stored:?})\n",
+        "default_{0} = MongoidCast.{1}({value})\nunless default_{0}.nil?\n@{0} = default_{0}\n{2}\nend\n",
+        col.name,
         cast(field_type(model, col)),
+        written(col)
     )
+}
+
+fn written(col: &Column) -> String {
+    let stored = col.name_in_database();
+    format!("@__kept.delete({0:?})\n@__written.push({0:?}) unless @__written.include?({0:?})", stored.as_str())
+}
+
+/// Whether the model checks the field's value as it was given (`numericality:`), which is kept for that.
+fn checked_as_given(model: &Model, col: &Column) -> bool {
+    model.validations().any(|v| {
+        given_names(col).iter().any(|name| *name == v.attribute.as_str())
+            && v.rules.iter().any(|rule| matches!(rule, ValidationRule::Numericality { .. }))
+    })
+}
+
+/// The field's own name and the one it is stored under.
+fn given_names(col: &Column) -> BTreeSet<&str> {
+    BTreeSet::from([col.name.as_str(), col.name_in_database().as_str()])
+}
+
+/// Mongoid's `attribute_names`: the stored names, the timestamps before the declared fields.
+fn attribute_names(table: &Table) -> Vec<String> {
+    let rank = |col: &Column| match col.name.as_str() {
+        _ if col.primary_key => 0,
+        "created_at" => 1,
+        "updated_at" => 2,
+        _ => 3,
+    };
+    let mut columns: Vec<&Column> = table.columns.iter().collect();
+    columns.sort_by_key(|col| rank(col));
+    columns.iter().map(|col| format!("{:?}", col.name_in_database().as_str())).collect()
 }
 
 /// `Column::default`, as Ruby.
@@ -152,6 +193,7 @@ fn arm(col: &Column) -> String {
 
 fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
     let columns = || table.columns.iter();
+    let class = &model.name.0;
     let mut src = String::from("class Document\n");
     macro_rules! line { ($($arg:tt)*) => { writeln!(src, $($arg)*).expect("write to a String") } }
 
@@ -163,6 +205,9 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
     line!("def initialize(attrs = ActiveRecord::Base::EMPTY_ATTRS)\nsuper(attrs)");
     for col in columns() {
         line!("@{} = nil", col.name);
+        if checked_as_given(model, col) {
+            line!("@__given_{} = nil", col.name);
+        }
     }
     line!("@__written = []\n@__kept = {{}}");
     // Not for a stored document, which `mongoid_codec` reads into the record.
@@ -178,21 +223,15 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
     for col in fixed {
         let text = col.default.as_deref().unwrap_or_default();
         line!("unless @__written.include?({:?})", col.name_in_database().as_str());
-        line!("{}end", write(model, col, &literal(field_type(model, col), text)));
+        line!("{}end", write_default(model, col, &literal(field_type(model, col), text)));
     }
     line!("nil\nend");
     line!("def {APPLY_LATE_DEFAULTS}");
     for col in &late {
         let stored = col.name_in_database();
         line!("unless @__written.include?({:?})", stored.as_str());
-        match &col.default {
-            Some(text) => line!("{}", write(model, col, text)),
-            // A default of nil leaves the field unwritten.
-            None => {
-                line!("default = {}\nunless default.nil?\n{}end", default_method(col), write(model, col, "default"));
-            }
-        }
-        line!("end");
+        let default = col.default.clone().unwrap_or_else(|| default_method(col));
+        line!("{}end", write_default(model, col, &default));
     }
     line!("nil\nend");
     for col in late.iter().filter(|c| c.default.is_none()) {
@@ -207,6 +246,11 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
             line!("def {name}=(value)\n{}end", write(model, col, "value"));
             line!("def {name}?\n!ActiveSupport.blank?({ivar})\nend");
         }
+        if checked_as_given(model, col) {
+            for name in given_names(col) {
+                line!("def {name}_before_type_cast\n@__given_{0}.nil? ? {STORED}({1:?}) : @__given_{0}\nend", col.name, col.name_in_database().as_str());
+            }
+        }
         // The text a view's JSON is written from.
         match ty {
             FieldType::Time | FieldType::DateTime => line!("def {}_raw\nMongoidCast.time_text({ivar})\nend", col.name),
@@ -220,11 +264,15 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
         line!("{}{}", arm(col), read(field_type(model, col), &format!("@{}", col.name)));
     }
     // Not a copy of a list or a document, which the program may change in place.
-    line!("else\nkept = @__kept[name.to_s]\nkept.is_a?(BSON::Decimal128) ? kept.to_big_decimal : kept\nend\nend");
+    line!("else\nreturn MongoidCast.nested(attributes, name.to_s) if name.to_s.include?(\".\")\nkept = @__kept[name.to_s]\nkept.is_a?(BSON::Decimal128) ? kept.to_big_decimal : kept\nend\nend");
 
     line!("def []=(name, value)\ncase name.to_s");
     for col in columns() {
-        line!("{}{}", arm(col), write(model, col, "value"));
+        // Mongoid keeps what a field was given under the name used, and reads it by the stored one.
+        let alias = checked_as_given(model, col) && col.stored_name.is_some();
+        let given = if alias { format!("given_before = @__given_{}\n", col.name) } else { String::new() };
+        let kept = if alias { format!("@__given_{0} = given_before if name.to_s == {0:?}\n", col.name.as_str()) } else { String::new() };
+        line!("{}{given}{}{kept}", arm(col), write(model, col, "value"));
     }
     line!("else _unknown_mass_attribute(name.to_s)\nend\nvalue\nend");
 
@@ -234,11 +282,20 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
     }
     line!("else nil\nend\nend");
     line!("def {WRITTEN}\n@__written\nend");
-    // A copy is a new document, so its fields hold the cast of what was stored: only the names no field has are kept.
-    let declared = columns().map(|c| format!("{:?}", c.name_in_database().as_str())).collect::<Vec<_>>().join(", ");
-    line!("def _clear_key_for_dup\n@id = BSON::ObjectId.new\n@__written = @__written.dup");
-    line!("@__kept = @__kept.reject {{ |name, _value| [{declared}].include?(name) }}\nnil\nend");
+    line!("def {KEEP}(name, value)\n@__kept[name] = value\n@__written.push(name)\nnil\nend");
     line!("def attributes\nfound = {{}}\n@__written.each {{ |name| found[name] = __stored(name) }}\nfound\nend");
+    line!("def has_attribute?(name)\n@__written.include?(name.to_s)\nend");
+    for name in ["attribute_names", "self.attribute_names"] {
+        line!("def {name}\n[{}]\nend", attribute_names(table).join(", "));
+    }
+    // Built by `new`, as Mongoid's is: the model's own writers run again, and the defaults of the fields it has not. What no
+    // field has comes after.
+    let declared = columns().map(|c| format!("{:?}", c.name_in_database().as_str())).collect::<Vec<_>>().join(", ");
+    for name in ["dup", "clone"] {
+        line!("def {name}\ngiven = {{}}\nrest = {{}}\n@__written.each do |name|\nnext if name == \"_id\"\nvalue = MongoidCast.copy({STORED}(name))");
+        line!("[{declared}].include?(name) ? given[name] = value : rest[name] = value\nend\ncopy = {class}.new(given)");
+        line!("rest.each {{ |name, value| copy.{KEEP}(name, value) }}\ncopy\nend");
+    }
 
     // By its writer, which may be the model's own.
     line!("def _assign_mass_attribute(name, value)\ncase name");
@@ -252,15 +309,14 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
     }
     line!("else _assign_undeclared_attribute(name, value)\nend\nnil\nend");
     line!(
-        "def _unknown_mass_attribute(name)\nraise Mongoid::Errors::UnknownAttribute.new(\"unknown attribute '#{{name}}' for {}\")\nend",
-        model.name.0
+        "def _unknown_mass_attribute(name)\nraise Mongoid::Errors::UnknownAttribute.new(\"unknown attribute '#{{name}}' for {class}\")\nend"
     );
     // In the order given: the runtime's own puts a Hash value last, as Rails does.
     line!(
-        "def _assign_attributes_hash(attributes)\nattributes.each {{ |name, value| _assign_mass_attribute(name.to_s, value) }}\nnil\nend"
+        "def _assign_attributes_hash(attributes)\nattributes.each {{ |name, value| _assign_mass_attribute(name.to_s, value) }} unless attributes.nil?\nnil\nend"
     );
     line!("def update(attrs)\n_assign_attributes_hash(attrs)\nsave\nend");
-    line!("def update!(attrs)\n_assign_attributes_hash(attrs)\nsave!\nself\nend");
+    line!("def update!(attrs)\n_assign_attributes_hash(attrs)\nsave!\nend");
     src.push_str("end\n");
     src
 }
@@ -293,12 +349,15 @@ fn signature(model: &Model, table: &Table, name: &str) -> Ty {
         STORED => fn_sig(vec![(sym("name"), Ty::Str)], Ty::Untyped),
         WRITTEN => fn_sig(vec![], Ty::Array { elem: Ty::Str.into() }),
         "attributes" => fn_sig(vec![], Ty::Hash { key: Ty::Str.into(), value: Ty::Untyped.into() }),
-        "_clear_key_for_dup" | APPLY_FIXED_DEFAULTS | APPLY_LATE_DEFAULTS => fn_sig(vec![], Ty::Nil),
+        APPLY_FIXED_DEFAULTS | APPLY_LATE_DEFAULTS => fn_sig(vec![], Ty::Nil),
+        KEEP => fn_sig(vec![(sym("name"), Ty::Str), (sym("value"), Ty::Untyped)], Ty::Nil),
+        "has_attribute?" => fn_sig(vec![(sym("name"), name_or_symbol())], Ty::Bool),
+        "attribute_names" => fn_sig(vec![], Ty::Array { elem: Ty::Str.into() }),
+        "dup" | "clone" => fn_sig(vec![], Ty::Class { id: model.name.clone(), args: vec![].into() }),
         "_assign_mass_attribute" => fn_sig(vec![(sym("name"), Ty::Str), (sym("value"), Ty::Untyped)], Ty::Nil),
         "_unknown_mass_attribute" => fn_sig(vec![(sym("name"), Ty::Str)], Ty::Nil),
         "_assign_attributes_hash" => fn_sig(vec![(sym("attributes"), Ty::Untyped)], Ty::Nil),
-        "update" => fn_sig(vec![(sym("attrs"), attrs())], Ty::Bool),
-        "update!" => fn_sig(vec![(sym("attrs"), attrs())], Ty::Class { id: model.name.clone(), args: vec![].into() }),
+        "update" | "update!" => fn_sig(vec![(sym("attrs"), attrs())], Ty::Bool),
         _ if name.ends_with("_raw") => fn_sig(vec![], nilable(Ty::Str)),
         // A lambda default's.
         _ => fn_sig(vec![], Ty::Untyped),
@@ -351,10 +410,8 @@ pub(crate) fn replace(methods: &mut Vec<MethodDef>, model: &Model, table: &Table
     };
     methods.retain(|m| {
         let name = m.name.as_str();
-        m.receiver == MethodReceiver::Class
-            || !(ROW_METHODS.contains(&name)
-                || raw_writer(name)
-                || written.iter().any(|w| w.name == m.name))
+        let row = m.receiver == MethodReceiver::Instance && (ROW_METHODS.contains(&name) || raw_writer(name));
+        !row && !written.iter().any(|w| w.name == m.name && w.receiver == m.receiver)
     });
     methods.extend(written);
 }

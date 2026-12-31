@@ -11,6 +11,11 @@
 //! - `writes.expected`, its first section: the fields of a new document, in
 //!   the order an insert writes them.
 //!
+//! `tests/mongoid_documents/` holds more questions, put to both the same way:
+//! `checks.expected` is what `checks.rb` printed for the same models with
+//! Mongoid 9.1.1 and mongo 2.26.0, on a host in UTC. Record it again rather
+//! than edit it.
+//!
 //!   SPINEL_MONGO_REPO=https://github.com/baron-hines/spinel-mongo SPINEL_MONGO_REF=v0.3.0 \
 //!   cargo test --test mongoid_cast_runtime
 //!
@@ -29,6 +34,10 @@ use mongoid_documents::{casts, documents_app, literal, on_cruby, on_spinel, reco
 
 /// What `stored` prints for an Integer that BSON has no type for.
 const PAST_INT64: &str = " | (past int64)";
+
+const MODELS: &str = include_str!("mongoid_documents/models.rb");
+const CHECKS: &str = include_str!("mongoid_documents/checks.rb");
+const CHECKED: &str = include_str!("mongoid_documents/checks.expected");
 
 /// What the recordings have no line for: a field's other names, its writer called by the model's own, and the
 /// defaults that are not plain.
@@ -60,6 +69,22 @@ const CRATES: &str = r#"class Crates
     crate.weight = crate.weight.to_i + 1
     crate.w = crate.w.to_i + 1
     crate.weight
+  end
+end
+
+class Parcels
+  def self.predicates(parcel)
+    [parcel.name?, parcel.due?, parcel.at?, parcel.day?, parcel.amount?, parcel.tons?, parcel.rate?, parcel.sealed?, parcel.tags?, parcel.extra?, parcel.ref?, parcel.created_at?]
+  end
+
+  def self.extras(parcel)
+    parcel.extra[:added] = 1
+    [parcel.extra[:a], parcel.extra["a"], parcel.extra.key?(:a), parcel.extra.dig(:a, :b), parcel.extra.fetch(:none, 0), parcel.extra["added"]]
+  end
+
+  # What a view's JSON is written from.
+  def self.texts(parcel)
+    [parcel.due_raw, parcel.at_raw, parcel.day_raw]
   end
 end
 "#;
@@ -115,10 +140,15 @@ end
 sent = { "shipment" => { "name" => "coal", "weight_tons" => "12", "hazardous" => "0", "rate" => "" } }
 s = Shipment.from_params(ShipmentParams.from_raw(sent))
 puts "form: " + stored(s.attributes) + " " + s.valid?.to_s
+sent = { "shipment" => { "name" => "ore", "cargo" => "iron", "hazardous" => "1", "rate" => "2" } }
+attempt { s.update_from_shipment_params(ShipmentParams.from_raw(sent)) }
+puts "form, again: " + stored(s.attributes)
+puts "texts: " + Parcels.texts(Parcel.new(due: "2026-12-30T10:20:30.123456+02:00", at: "2026-01-02 03:04:05", day: "2026-12-30")).inspect
+puts "no texts: " + Parcels.texts(Parcel.new).inspect
 "#;
 
-/// Mongoid 9.1.1 prints the same for this program, but for two lines: it keeps the `nope` that no field is
-/// declared for, where a document here has nowhere to, and `form` is this compiler's own.
+/// Mongoid 9.1.1 prints the same for this program, but for these lines: it keeps the `nope` that no field is
+/// declared for, where a document here has nowhere to, and `form` and `texts` are this compiler's own.
 const ACCESSED: &str = r#"new: {_id: objectId <id>, w: int32 3, tags: [string "new", string "it's"], extra: {k: [int32 1, null]}, code: string "X", label: string "X!", fragile: bool false} h
 ids: [true, false, true]
 id given: ["64b7f0c2a1d3e4f5a6b7c8d9", "64b7f0c2a1d3e4f5a6b7c8d9"]
@@ -154,6 +184,9 @@ in a zone: Time 2026-12-30T01:00:00.000000-06:00 date 2026-12-30T07:00:00.000000
 in a zone: Time 2026-12-29T20:00:30.000000-06:00 date 2026-12-30T02:00:30.000000Z DateTime 2026-12-29T20:00:30.000000-06:00 Date 2026-12-29
 in a zone: Time 2026-12-29T21:00:00.000000-06:00 date 2026-12-30T03:00:00.000000Z DateTime 2026-12-29T21:00:00.000000-06:00 Date 2026-12-30
 form: {_id: objectId <id>, name: string "coal", weight_tons: int32 12, hazardous: bool false, rate: null} false
+form, again: {_id: objectId <id>, name: string "ore", weight_tons: int32 12, hazardous: bool true, rate: double 2.0, cargo: string "iron"}
+texts: ["2026-12-30 08:20:30.123456", "2026-01-02 03:04:05.000000", "2026-12-30"]
+no texts: [nil, nil, nil]
 "#;
 
 #[test]
@@ -187,9 +220,26 @@ fn a_block_given_to_new_is_refused() {
     assert!(errors.iter().any(|e| e.contains("a block given to `new` of a document")), "{errors:?}");
 }
 
+/// Those that can't answer as Mongoid's do yet.
+#[test]
+fn some_validations_are_refused_by_name() {
+    let model = "class Berth\n  include Mongoid::Document\n  field :code, type: String\n  attr_accessor :size\n  \
+                 validates :code, uniqueness: true\n  validates :size, numericality: true\nend\n";
+    let errors = app().write("app/models/berth.rb", model).check_errors();
+    for expected in ["`code` of Berth: `uniqueness:` asks the database", "`size` of Berth: `numericality:` of what is no field"] {
+        assert!(errors.iter().any(|e| e.contains("Mongoid validation") && e.contains(expected)), "{expected}: {errors:#?}");
+    }
+}
+
 /// The tiny-mongoid fixture with the models above.
 fn app() -> emit_and_run::Overlay {
-    documents_app().write("app/models/crate.rb", CRATE).write("app/services/crates.rb", CRATES)
+    let mut app = documents_app();
+    for source in MODELS.split_inclusive("\nend\n") {
+        let source = source.trim_start();
+        let name = source.trim_start_matches("class ").lines().next().unwrap().to_lowercase();
+        app = app.write(&format!("app/models/{name}.rb"), source);
+    }
+    app.write("app/models/crate.rb", CRATE).write("app/services/crates.rb", CRATES)
 }
 
 /// Each step without what the save writes last, the timestamps.
@@ -213,7 +263,7 @@ fn program(spinel: bool) -> String {
     for (_, step) in STEPS {
         out += &format!("puts attempt {{ stored(({step}).attributes) }}\n");
     }
-    out + ACCESSORS
+    out + ACCESSORS + CHECKS
 }
 
 /// The program's output, against the recordings line by line.
@@ -238,6 +288,9 @@ fn compare(printed: &str, spinel: bool) {
     }
     for (i, line) in ACCESSED.lines().enumerate() {
         check(format!("accessors, line {}", i + 1), line);
+    }
+    for (i, line) in CHECKED.lines().enumerate() {
+        check(format!("checks.expected:{}", i + 1), line);
     }
     let rest: Vec<&str> = lines.collect();
     assert!(wrong.is_empty() && rest.is_empty(), "{} differ:\n{}\nmore: {rest:?}", wrong.len(), wrong.join("\n"));
