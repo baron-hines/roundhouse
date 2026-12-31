@@ -34,6 +34,9 @@ const UNMODELED: &[&str] = &[
     "left_outer_joins", "maximum", "minimum", "preload", "references", "reselect", "reverse_order", "rewhere", "select", "sole", "unscope",
 ];
 
+/// Writes to every document a criteria matches. On the class itself they are `lower::documents`' to speak for.
+const WRITES: &[&str] = &["delete", "delete_all", "destroy", "destroy_all", "update", "update_all"];
+
 /// Written by the rewrite as another method, so one still here was on something ingest did not know was a criteria.
 const REWRITTEN: &[&str] = &["order_by", "skip", "find_by", "gt", "gte", "lt", "lte", "ne", "in", "nin"];
 
@@ -67,7 +70,9 @@ fn queries(app: &App, expr: &Expr, own: Option<On<'_>>, documents: &[&Model], ou
 }
 
 fn refusal(recv: Option<&Expr>, method: &str, args: &[Expr], block: bool) -> Option<String> {
-    if UNMODELED.contains(&method) {
+    // On the class itself, or `self` of its own methods.
+    let on_class = recv.is_none_or(|recv| matches!(&*recv.node, ExprNode::Const { .. } | ExprNode::SelfRef));
+    if UNMODELED.contains(&method) || !on_class && WRITES.contains(&method) {
         return Some("it is not modeled".to_string());
     }
     let call = match canonical(method, args) {
@@ -80,8 +85,6 @@ fn refusal(recv: Option<&Expr>, method: &str, args: &[Expr], block: bool) -> Opt
     if REWRITTEN.contains(&method) || call.distinct {
         return Some("what it is called on is not known to be a query where the source is read".to_string());
     }
-    // On the class itself, or `self` of its own methods.
-    let on_class = recv.is_none_or(|recv| matches!(&*recv.node, ExprNode::Const { .. } | ExprNode::SelfRef));
     if method == "all" || on_class && matches!(method, "find" | "count") {
         return None;
     }

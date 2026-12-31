@@ -328,6 +328,7 @@ fn anything_else_in_a_criteria_chain_is_refused_by_name() {
         ("Shipment.any_of({ name: \"x\" }, { name: \"y\" })", "`any_of` of Shipment: it is not modeled"),
         ("Shipment.where(name: \"x\").or(name: \"y\")", "`or` of Shipment: it is not modeled"),
         ("Shipment.where(name: \"x\").sum(:rate)", "`sum` of Shipment: it is not modeled"),
+        ("Shipment.where(name: \"x\").delete_all", "`delete_all` of Shipment: it is not modeled"),
         ("Shipment.asc(:name)", "`asc` of Shipment: it is not modeled"),
         ("Shipment.joins(:port)", "`joins` of Shipment: it is not modeled"),
         ("Shipment.where(:name.exists => true)", "`where` of Shipment: the operator `exists` is not modeled"),

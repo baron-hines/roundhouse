@@ -47,7 +47,9 @@ pub(super) fn normalize(app: &mut App) {
         let declared = documents.entry(model.name.clone()).or_default();
         for item in &model.body {
             match item {
-                ModelBodyItem::Scope { scope, .. } => drop(declared.scopes.insert(scope.name.clone())),
+                ModelBodyItem::Scope { scope, .. } => {
+                    declared.scopes.insert(scope.name.clone());
+                }
                 ModelBodyItem::Method { method, .. } if method.receiver == MethodReceiver::Class => {
                     declared.methods.insert(method.name.clone());
                 }
@@ -97,9 +99,9 @@ impl<'a> Body<'a> {
                     _ => return,
                 };
                 match self.criteria(value) {
-                    Some(document) => drop(self.locals.insert(name, document)),
-                    None => drop(self.locals.remove(&name)),
-                }
+                    Some(document) => self.locals.insert(name, document),
+                    None => self.locals.remove(&name),
+                };
             }
             ExprNode::Send { recv, method, args, block: None, .. } => {
                 let known = match recv {
