@@ -30,6 +30,8 @@ mod mongo_probe;
 #[path = "support/mongoid_documents.rs"]
 mod mongoid_documents;
 
+use roundhouse::project::BuildTarget;
+
 use mongoid_documents::{casts, documents_app, literal, on_cruby, on_spinel, recorded_steps, HELPERS, STEPS, TOO_BIG, TYPES, WRITES};
 
 const CENSUS: &str = include_str!("mongoid_oracle/census.txt");
@@ -126,12 +128,29 @@ const BARREL: &str = r#"class Barrel
 end
 "#;
 
+/// Fields by the names of variables the runtime (`@_save_halted`) and the model have.
+const LOCKER: &str = r#"class Locker
+  include Mongoid::Document
+  field :_save_halted, type: Array
+  field :owner, type: String
+  validates :owner, presence: true
+
+  def note
+    @owner ||= "a note"
+  end
+end
+"#;
+
 /// The app's own code, which the compiler types and rewrites.
 const BARRELS: &str = r#"class Barrels
   def self.filtered(barrel)
     some = barrel.extra.select { |key, value| key == "a" || value.nil? }
     rest = barrel.extra.reject { |key, value| value == 1 }
     [some, rest, some["a"], rest["c"]["d"], barrel.extra]
+  end
+
+  def self.there(barrel, moment, day)
+    [barrel.w?, barrel.weight?, barrel.sealed?, barrel.price?, moment.v?, day.v?, barrel.label?, barrel.grade?, barrel.extra?]
   end
 
   # Mongoid's answers a plain Hash here, so this is Roundhouse's own.
@@ -176,6 +195,24 @@ puts "times: " + shown(g.v) + " " + shown(h.v) + " " + shown(i.v)
   m = Barrel.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "w" => stored_weight })))
   puts "checked as stored: " + [m.weight, m.valid?, m.errors.to_a].inspect
 end
+o = Barrel.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "w" => "abc", "sealed" => "f", "price" => "x", "code" => 5, "label" => "", "grade" => nil })))
+p1 = MomentCast.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "v" => 5 })))
+p2 = DayCast.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "v" => 5 })))
+puts "there as stored: " + Barrels.there(o, p1, p2).inspect
+o.code = "x"
+puts "a writer of the model's: " + o.code + " " + hex(o)
+lots = { "x" => [BSON::Decimal128.new("1.50"), { "y" => BSON::Decimal128.new("2") }] }
+q = Barrel.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "legacy" => lots, "w" => lots })))
+puts "decimals of no field: " + shown(q["legacy"]) + " " + shown(q["legacy.x.0"]) + " " + shown(q.attributes["w"]) + " " + hex(q)
+puts "by a Symbol: " + shown(q["legacy"][:x][1][:y]) + " " + shown(q.dup["legacy"][:x][1][:y])
+r = Barrel.new(tags: [1], extra: { a: 1 })
+r.id = HEX
+r.tags.push(Date.new(2026, 1, 2), [DateTime.new(2026, 1, 2, 3, 0, 0, "+02:00")])
+r.extra["d"] = { "e" => Date.new(2026, 1, 3) }
+puts "days put in later: " + hex(r)
+s = Locker.new(_save_halted: ["disk"], owner: "Ada")
+s.id = HEX
+puts "fields apart from variables: " + [s.note, s.owner, s.valid?, s._save_halted].inspect + " " + hex(s)
 source = BSON::Document.new({ "_id" => 1, "w" => [[1]], "tags" => [[1]], "extra" => { "a" => [1] }, "legacy" => { "x" => [1] } })
 n = Barrel.__from_bson_document(source)
 sent = n.__to_bson_document
@@ -199,7 +236,7 @@ puts "a BigDecimal on either runtime: " + shown(l.price) + " " + hex(l)
 "#;
 
 /// Mongoid 9.1.1 prints the same for this program, with `instantiate` and `as_document` for the two methods, down to
-/// `checked as stored`. What follows is this codec's own: the gem never reads a
+/// `fields apart from variables`. What follows is this codec's own: the gem never reads a
 /// Decimal128, nor spinel-mongo a BigDecimal.
 const LOADED_PRINTS: &str = r#"read: ["low", 7, 7, 7, "A", "low!", false, ["new"]]
 of no field: {"x" => [1, nil]} BigDecimal 3.5 nil
@@ -218,6 +255,12 @@ an id of another type: "sku-1" true
 times: Time 2026-12-30T03:00:00.000000Z Time 2026-12-30T00:00:00.000000Z Date 2026-12-30
 checked as stored: [7, true, []]
 checked as stored: [nil, false, ["Weight is not a number"]]
+there as stored: [true, true, true, true, true, true, false, false, false]
+a writer of the model's: X {_id: int32 1, w: string "abc", sealed: string "f", price: string "x", code: string "X", label: string "", grade: null, tags: [string "new"]}
+decimals of no field: {"x" => [BigDecimal 1.5, {"y" => BigDecimal 2.0}]} BigDecimal 1.5 {"x" => [BigDecimal 1.5, {"y" => BigDecimal 2.0}]} {_id: int32 1, legacy: {x: [decimal 1.5, {y: decimal 2.0}]}, w: {x: [decimal 1.5, {y: decimal 2.0}]}, grade: string "A", tags: [string "new"], label: string "!", sealed: bool false}
+by a Symbol: BigDecimal 2.0 BigDecimal 2.0
+days put in later: {_id: objectId 64b7f0c2a1d3e4f5a6b7c8d9, w: int32 3, grade: string "A", tags: [int32 1, date 2026-01-02T00:00:00.000000Z, [date 2026-01-02T01:00:00.000000Z]], extra: {a: int32 1, d: {e: date 2026-01-03T00:00:00.000000Z}}, label: string "!", sealed: bool false}
+fields apart from variables: ["a note", "Ada", true, ["disk"]] {_id: objectId 64b7f0c2a1d3e4f5a6b7c8d9, _save_halted: [string "disk"], owner: string "Ada"}
 nothing shared: {_id: int32 1, w: [[int32 1]], tags: [[int32 1]], extra: {a: [int32 1]}, legacy: {x: [int32 1]}, grade: string "A", label: string "!", sealed: bool false}
 filtered, by a Symbol: [1, 2]
 a Decimal128 on either runtime: BigDecimal 1.5 BigDecimal 1.5 {_id: decimal 1.50, old: decimal 1.50, w: int32 3, grade: string "A", tags: [string "new"], label: string "!", sealed: bool false}
@@ -258,10 +301,104 @@ fn an_app_cant_take_a_generated_name() {
         let errors = documents_app().write("app/models/barrel.rb", &service(name, body)).check_errors();
         assert!(errors.iter().any(|e| e.contains(&format!("`{name}`")) && e.contains("Barrel")), "{name}: {errors:?}");
     }
+    let built = "module Built\n  def initialize(attrs = nil)\n    super\n  end\nend\n";
+    let outer = "module Outer\n  include Built\nend\n";
+    let app = documents_app().write("app/models/built.rb", built).write("app/models/outer.rb", outer);
+    let errors = app.write("app/models/barrel.rb", &service("a module's", "include Outer")).check_errors();
+    assert!(errors.iter().any(|e| e.contains("`initialize` of Built") && e.contains("Barrel")), "{errors:?}");
     let module = "module Encoded\n  def __written\n    []\n  end\nend\n";
     let errors = documents_app().write("app/models/encoded.rb", module).check_errors();
     assert!(errors.iter().any(|e| e.contains("`__written` of Encoded")), "{errors:?}");
 }
+
+/// A field's methods would take the place of the runtime's own by its name, and its variable must be no other's.
+#[test]
+fn a_field_cant_take_a_name_of_the_runtimes() {
+    let app = || documents_app().write("app/models/bare.rb", "class Bare\n  include Mongoid::Document\nend\n");
+    let mut names = std::collections::BTreeSet::new();
+    for target in [BuildTarget::Ruby, BuildTarget::Spinel] {
+        let (tree, _) = app().emit(target);
+        let mut files = vec![tree.join("runtime"), tree.join("app/models/bare.rb")];
+        while let Some(path) = files.pop() {
+            if path.is_dir() {
+                files.extend(std::fs::read_dir(&path).expect("read the tree").map(|e| e.unwrap().path()));
+            } else if path.extension().is_some_and(|e| e == "rb") {
+                let text = std::fs::read_to_string(&path).expect("read the tree");
+                assert!(!text.contains("@__field_"), "{} has a variable a field may have", path.display());
+                names.extend(document_methods(&text));
+            }
+        }
+    }
+    // Enough of them that the search still works.
+    for name in ["error_details", "saved_changes", "id_previously_changed", "to_param", "broadcast_append", "to_gid", "_json_columns"] {
+        assert!(names.contains(name), "{name} is not in {names:?}");
+    }
+    let errors_of = |names: &[&str]| -> Vec<String> {
+        let mut app = documents_app();
+        for (i, name) in names.iter().enumerate() {
+            let source = format!("class M{i}\n  include Mongoid::Document\n  field :{name}, type: Array\nend\n");
+            app = app.write(&format!("app/models/m{i}.rb"), &source);
+        }
+        app.check_errors()
+    };
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let errors = errors_of(&names);
+    let refused = |i: usize, name: &str| errors.iter().any(|e| e.contains(&format!("`{name}` of M{i}:")));
+    let free: Vec<_> = names.iter().enumerate().filter(|(i, name)| !refused(*i, name)).collect();
+    assert!(free.is_empty(), "not refused: {free:?}");
+    // The text of a time, which its model has a reader for.
+    let raw = "class Barrel\n  include Mongoid::Document\n  field :at, type: Time\n  field :at_raw, type: String\nend\n";
+    let errors = documents_app().write("app/models/barrel.rb", raw).check_errors();
+    assert!(errors.iter().any(|e| e.contains("`at_raw` of Barrel")), "{errors:?}");
+    // Not every field is refused.
+    let errors = errors_of(&["at_raw", "_type", "_save_halted", "lock_version"]);
+    assert!(!errors.iter().any(|e| e.contains("method of its own")), "{errors:?}");
+}
+
+/// The instance methods an emitted file gives a document, without a final `=`, `?` or `!`: those of the model, of
+/// `ActiveRecord::Base` and of the modules the runtime mixes into it.
+fn document_methods(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut scope: Vec<(usize, &str)> = Vec::new();
+    for line in text.lines() {
+        let code = line.trim_start();
+        if code.is_empty() || code.starts_with('#') {
+            continue;
+        }
+        let indent = line.len() - code.len();
+        while scope.last().is_some_and(|(at, _)| indent <= *at) {
+            scope.pop();
+        }
+        match code.split_whitespace().collect::<Vec<_>>()[..] {
+            ["class" | "module", name, ..] if !line.ends_with("end") => scope.push((indent, name.trim_start_matches("::"))),
+            ["def", name, ..] => {
+                let owner = scope.iter().map(|(_, name)| *name).collect::<Vec<_>>().join("::");
+                let name = name.split(['(', ';']).next().unwrap().trim_end_matches(['=', '?', '!']);
+                let own = ["id", "_id"].contains(&name) || name.starts_with("update_from_");
+                let word = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+                if OWNERS.contains(&owner.as_str()) && word && !own {
+                    out.push(name.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// What a document's methods come from; the last six are what `runtime/spinel/db_cruby.rb` prepends.
+const OWNERS: [&str; 10] = [
+    "Bare",
+    "ActiveRecord::Base",
+    "GlobalID::Identification",
+    "Turbo::Broadcastable",
+    "ActiveRecord::ResetTableDynamicReload",
+    "ActiveRecord::AutoCachedAssocInvalidation",
+    "ActiveRecord::DirtyCreateDefaultsBaseline",
+    "ActiveRecord::DynamicSelectedAliases",
+    "ActiveRecord::UpdateColumnsDynamicFallback",
+    "ActiveRecord::SecondaryPoolInstanceMethods",
+];
 
 /// Every insert of the census that has a Shipment's fields alone is encoded.
 #[test]
@@ -279,7 +416,7 @@ fn the_recordings_are_read_in_full() {
 }
 
 fn app() -> emit_and_run::Overlay {
-    documents_app().write("app/models/consignment.rb", CONSIGNMENT).write("app/models/barrel.rb", BARREL).write("app/services/barrels.rb", BARRELS)
+    documents_app().write("app/models/consignment.rb", CONSIGNMENT).write("app/models/barrel.rb", BARREL).write("app/models/locker.rb", LOCKER).write("app/services/barrels.rb", BARRELS)
 }
 
 fn program(prelude: &str, spinel: bool) -> String {
@@ -446,8 +583,8 @@ fn loaded(ty: &str, input: &str, read: &str, spinel: bool) -> String {
     if spinel && ty == "Integer" && ["1.0e+20", "BSON::Decimal128.new(\"1E+40\")"].contains(&input) {
         return "raises RangeError".into();
     }
-    // Such a field's list or document holds BigDecimals, which have no trailing zeros. The gem reads every Decimal128 as one.
-    let trimmed = spinel && input.contains("1.50") && input.starts_with(['[', '{']) && ["BSON::ObjectId", "Array", "Hash"].contains(&ty);
+    // A list or document is held with BigDecimals, which have no trailing zeros. The gem reads every Decimal128 as one.
+    let trimmed = spinel && input.contains("1.50") && input.starts_with(['[', '{']);
     format!("{} | {}", plain_time(read), !trimmed)
 }
 

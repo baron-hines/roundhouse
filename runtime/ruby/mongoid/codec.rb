@@ -28,13 +28,13 @@ module MongoidCodec
     # Not to_s("F"): 1E+6000 has more digits than a Decimal128 takes.
     when BigDecimal then BSON::Decimal128.new(value.to_s("E"))
     when Integer, Float then BSON::Decimal128.new(value.to_s)
-    when String then decimal_text(value)
+    when String then decimal_from_text(value)
     else nil
     end
   end
 
   # Mongoid reads "1_000" and " 12 " here, though it refuses to assign them, and hex as 0.
-  def self.decimal_text(text)
+  def self.decimal_from_text(text)
     return nil unless MongoidCast.numeric?(text)
     digits = text.strip.delete("_")
     BSON::Decimal128.new(digits.match?(/\A[+-]?0x/i) ? "0" : digits)
@@ -85,6 +85,26 @@ module MongoidCodec
     when BSON::Decimal128 then value.to_big_decimal
     when Array then value.map { |element| plain(element) }
     when Hash then plain_document(value)
+    else value
+    end
+  end
+
+  # One the record holds as it came. A decimal's digits are kept, but inside a list or a document, where it is plain.
+  def self.kept(value)
+    value.is_a?(BSON::Decimal128) ? value : plain(value)
+  end
+
+  # A record's value as the document sent has it. The program may have put a Date in a list, which spinel-mongo refuses
+  # and the gem writes so.
+  def self.sent(value)
+    case value
+    when DateTime then value.to_time.getutc
+    when Date then Time.utc(value.year, value.month, value.day)
+    when Array then value.map { |element| sent(element) }
+    when Hash
+      document = ActiveSupport::HashWithIndifferentAccess.new
+      value.each { |key, element| document[key.to_s] = sent(element) }
+      document
     else value
     end
   end

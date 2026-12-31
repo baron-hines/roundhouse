@@ -7,11 +7,12 @@
 //! say so. One error per model does, until there is a runtime for them;
 //! the rest name what stays unsupported after it.
 
-use crate::app::App;
+use crate::app::{App, IncludeGraph};
 use crate::diagnostic::{Diagnostic, DiagnosticKind};
 use crate::dialect::{MethodDef, MethodReceiver, Model, ModelBodyItem, ValidationRule};
 use crate::expr::{Expr, ExprNode, Literal};
 use crate::ident::{ClassId, Symbol};
+use crate::lower::document_accessors::{field_type, has_text_reader};
 use crate::lower::mongoid_codec;
 use crate::span::Span;
 use crate::ty::Ty;
@@ -37,6 +38,54 @@ pub(crate) fn is_document_app(app: &App) -> bool {
         || app.mongoid.is_some() && app.schema.tables.is_empty() && !app.models.iter().any(|m| is_record(app, m))
 }
 
+/// The methods the runtime gives every document, without a final `=`, `?` or `!`. A field of the same name would take
+/// their place: `error_details` is where a validation puts what it finds. `tests/mongoid_codec_runtime.rs` compares them
+/// with the emitted trees'.
+const RUNTIME_METHODS: &[&str] = &[
+    "__apply_fixed_defaults", "__apply_late_defaults", "__call_runtime_callback", "__keep", "__load_bson_document", "__run_runtime_callbacks",
+    "__run_runtime_callbacks_once", "__runtime_callback_condition", "__stored", "__to_bson_document", "__track_saved_changes", "__written",
+    "_adapter_delete", "_adapter_delete_row", "_adapter_insert", "_adapter_reload", "_adapter_touch", "_adapter_update", "_adapter_update_row",
+    "_add_in_list", "_adjust_loaded_parent_counter_caches", "_around_exits", "_as_json_include_pairs", "_as_json_only", "_as_json_only_without_dates",
+    "_as_json_value", "_assign_attributes_hash", "_assign_mass_attribute", "_assign_undeclared_attribute", "_assign_unlisted_attribute",
+    "_attribute_api_read", "_attributes_given", "_attributes_snapshot", "_autosave_belongs_to", "_before_commit", "_before_commits",
+    "_before_last_save", "_cast_dirty_pairs", "_cast_dirty_temporal", "_clear_for_dup", "_clear_key_for_dup", "_clear_lazy_dirty",
+    "_columns_to_write", "_delete_row_at_lock", "_destroy_committed", "_detach_for_dup", "_direct_write_landed", "_direct_write_value",
+    "_dirty_baseline", "_each_attribute_given", "_each_attribute_in_turn", "_eager_row", "_enlist_direct_write", "_enlist_or_run", "_enlist_write",
+    "_equality_key", "_forget_before_last_save", "_forget_forced_change", "_forget_rollback_state", "_halted_by_abort", "_has_dirty_baseline",
+    "_held_lock", "_hold_lock", "_invalidate_auto_cached_parents", "_json_columns", "_json_of", "_key_given", "_lock_row", "_merge_target",
+    "_missing_attribute", "_move_lock", "_note_hydrated", "_note_hydrated_as_built", "_note_loaded", "_note_lock", "_note_reloaded",
+    "_note_touch_saved", "_note_touched", "_note_unloaded", "_own_serializable_json", "_perform_create_or_update", "_polymorphic_type",
+    "_preload_as_group", "_primary_key_value", "_raise_readonly_record_error", "_read_attribute", "_reader_replaced", "_readonly_attributes",
+    "_reread_held_columns", "_restore_after_rollback", "_restore_attribute_and_unloaded", "_restore_kinds", "_restrict_dependent_destroy_error",
+    "_rh_batch_peers", "_rh_clear_destroyed_associations", "_rh_decode_scalar_cell", "_rh_peer_detached_copy", "_rh_set_batch_peers", "_rolled_back",
+    "_run_commit_callbacks", "_save_committed", "_save_in_list", "_seat_inverse_has_many", "_serializable_columns", "_serialized_attributes",
+    "_serialized_record", "_set_inverse_from_queries", "_settle_held_columns", "_shared_assign_attributes_hash", "_shared_attribute_previously_was",
+    "_shared_attributes_snapshot", "_shared_initialize", "_shared_saved_change_to_attribute", "_take_unchanged_attributes", "_touch_unnoted",
+    "_typed_store_stored", "_unknown_mass_attribute", "_verify_readonly_attribute", "after_commit", "after_create", "after_create_commit",
+    "after_destroy", "after_destroy_commit", "after_initialize", "after_rollback", "after_save", "after_save_commit", "after_touch", "after_update",
+    "after_update_commit", "after_validation", "as_json", "assign_attributes", "assign_from_row", "association", "attribute_before_last_save",
+    "attribute_change", "attribute_change_to_be_saved", "attribute_changed", "attribute_in_database", "attribute_names", "attribute_previous_change",
+    "attribute_previously_was", "attribute_was", "attribute_will_change", "attributes", "before_create", "before_destroy", "before_save",
+    "before_update", "before_validation", "broadcast_action", "broadcast_action_later", "broadcast_action_later_to", "broadcast_action_to",
+    "broadcast_after_to", "broadcast_append", "broadcast_append_later", "broadcast_append_later_to", "broadcast_append_to", "broadcast_before_to",
+    "broadcast_options", "broadcast_prepend", "broadcast_prepend_later", "broadcast_prepend_later_to", "broadcast_prepend_to", "broadcast_refresh",
+    "broadcast_refresh_later", "broadcast_refresh_later_to", "broadcast_refresh_to", "broadcast_remove", "broadcast_remove_to", "broadcast_render",
+    "broadcast_render_later", "broadcast_render_later_to", "broadcast_render_to", "broadcast_replace", "broadcast_replace_later",
+    "broadcast_replace_later_to", "broadcast_replace_to", "broadcast_target_default", "broadcast_update", "broadcast_update_later",
+    "broadcast_update_later_to", "broadcast_update_to", "cache_key", "cache_key_with_version", "cache_version", "changed", "changed_attributes",
+    "changes", "changes_applied", "changes_to_save", "clear_attribute_change", "clear_attribute_changes", "clone", "create_or_update", "decrement",
+    "delete", "destroy", "destroyed", "destroyed_by_association", "dom_key_text", "dom_prefix", "dom_record_key", "dup", "eql", "error_details",
+    "error_full_messages_for", "error_messages_for", "errors", "errors_json", "fill_timestamps", "global_id_options", "has_attribute",
+    "has_changes_to_save", "hash", "id_previously_changed", "increment", "initialize", "initialize_dup", "inspect", "lock", "logger",
+    "mark_persisted", "method_missing", "model_name", "new_record", "persisted", "previous_changes", "previously_new_record", "read_attribute",
+    "read_attribute_before_type_cast", "readonly", "reload", "respond_to", "respond_to_missing", "restore_attribute", "restore_attributes", "save",
+    "save_after_validation", "saved_change_to_attribute", "saved_change_to_id", "saved_changes", "serializable_hash", "singleton_class",
+    "singleton_method_added", "slice", "stamps_timestamps", "suppressed_turbo_broadcasts", "to_gid", "to_gid_param", "to_gid_uri", "to_global_id",
+    "to_json", "to_key", "to_param", "to_partial_path", "to_sgid", "to_sgid_param", "to_signed_global_id", "toggle", "touch", "touch_later",
+    "touch_written", "transaction", "turbo_broadcast", "update", "update_attribute", "update_column", "update_columns", "valid", "validate",
+    "validation_context", "values_at", "will_save_change_to_attribute", "with_lock", "write_attribute",
+];
+
 pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
     if !is_document_app(app) {
         return Vec::new();
@@ -44,10 +93,10 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
     let documents: Vec<&Model> = app.models.iter().filter(|m| !m.storage.is_relational()).collect();
     let is_document = |id: &ClassId| documents.iter().any(|m| &m.name == id);
     let mut out = Vec::new();
+    let includes = IncludeGraph::new(&app.library_classes);
     for (i, model) in documents.iter().enumerate() {
         let name = model.name.0.as_str();
-        let columns = app.schema.tables.get(&model.table.0).into_iter().flat_map(|table| &table.columns);
-        let taken = columns.flat_map(|c| [Some(&c.name), c.stored_name.as_ref()]).flatten().find(|f| mongoid_codec::is_generated(f.as_str()));
+        let taken = taken_field(app, model);
         // In place of the last: a class has one error, and the others stay once there is a runtime.
         out.push(match documents[..i].iter().find(|first| first.table == model.table) {
             _ if let Some(field) = taken => {
@@ -73,6 +122,13 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
             // A loaded document is made by `new` here, and by no constructor in Mongoid.
             if method.name.as_str() == "initialize" && method.receiver == MethodReceiver::Instance {
                 let detail = format!("the `initialize` of {name}, which Mongoid does not run when it loads one");
+                out.push(Diagnostic::unsupported(method.name_span, None, "Mongoid", detail));
+            }
+        }
+        let ancestors = includes.model_ancestors(model);
+        for module in app.library_classes.iter().filter(|c| c.is_module && ancestors.contains(&c.name)) {
+            for method in module.methods().filter(|m| m.name.as_str() == "initialize" && m.receiver == MethodReceiver::Instance) {
+                let detail = format!("the `initialize` of {}, which {name} includes and Mongoid does not run when it loads one", module.name.0);
                 out.push(Diagnostic::unsupported(method.name_span, None, "Mongoid", detail));
             }
         }
@@ -122,6 +178,20 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
         uncovered(app, body, own, &documents, &mut out);
     });
     out
+}
+
+/// A field of the model by the name of a method every document has, or of the text one of its times is read as.
+fn taken_field<'a>(app: &'a App, model: &Model) -> Option<&'a Symbol> {
+    let columns = &app.schema.tables.get(&model.table.0)?.columns;
+    let raw = |name: &str| {
+        let time = name.strip_suffix("_raw")?;
+        columns.iter().find(|c| c.name.as_str() == time && has_text_reader(field_type(model, c)))
+    };
+    let fields = columns.iter().filter(|c| !c.primary_key);
+    fields.flat_map(|c| [Some(&c.name), c.stored_name.as_ref()]).flatten().find(|field| {
+        let name = field.as_str();
+        mongoid_codec::is_generated(name) || RUNTIME_METHODS.contains(&name) || raw(name).is_some()
+    })
 }
 
 /// Refuses a method the app gives a name `mongoid_codec` or `document_accessors` gives one of theirs.
