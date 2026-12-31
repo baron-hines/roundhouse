@@ -156,7 +156,7 @@ i = DayCast.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "v" => Ti
 puts "times: " + shown(g.v) + " " + shown(h.v) + " " + shown(i.v)
 ["7", "abc"].each do |stored_weight|
   m = Barrel.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "w" => stored_weight })))
-  puts "checked as stored: " + [m.weight, m.valid?, m.errors.full_messages].inspect
+  puts "checked as stored: " + [m.weight, m.valid?, m.errors.to_a].inspect
 end
 cost = BSON::Decimal128.new("1.50")
 [cost, [cost, [cost]], { "a" => { "b" => cost } }].each do |held|
