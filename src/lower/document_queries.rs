@@ -21,7 +21,7 @@ use super::documents::{On, declares, document_named, has_construct};
 /// What else Mongoid 9.1.1's criteria answers with a query of its own, then what ActiveRecord's relation does and Mongoid's
 /// does not. The analyzer types these as a relation's, so nothing else would report them.
 const UNMODELED: &[&str] = &[
-    "aggregates", "all_in", "all_of", "and", "any_in", "any_of", "asc", "ascending", "avg", "batch_size", "between", "collation", "comment",
+    "aggregates", "all_in", "all_of", "and", "any_of", "asc", "ascending", "avg", "batch_size", "between", "collation", "comment",
     "create_with", "cursor_type", "desc", "descending", "eager_load", "elem_match", "eq", "estimated_count", "excludes", "exists", "explain", "extras",
     "fifth", "fifth!", "find_one_and_delete", "find_one_and_replace", "find_one_and_update", "find_or_create_by", "find_or_create_by!",
     "find_or_initialize_by", "first!", "first_or_create", "first_or_create!", "first_or_initialize", "for_js", "fourth", "fourth!", "geo_spatial",
@@ -38,7 +38,7 @@ const UNMODELED: &[&str] = &[
 const WRITES: &[&str] = &["delete", "delete_all", "destroy", "destroy_all", "update", "update_all"];
 
 /// Written by the rewrite as another method, so one still here was on something ingest did not know was a criteria.
-const REWRITTEN: &[&str] = &["order_by", "skip", "find_by", "gt", "gte", "lt", "lte", "ne", "in", "nin"];
+const REWRITTEN: &[&str] = &["order_by", "skip", "find_by", "gt", "gte", "lt", "lte", "ne", "in", "any_in", "nin"];
 
 /// Enumerable's when given a block: Ruby's own loop over the documents.
 const ENUMERABLE: &[&str] = &["count", "find", "first", "group", "max", "min", "select", "sum", "tally"];

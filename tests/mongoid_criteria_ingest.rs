@@ -144,6 +144,10 @@ fn described(app: &App, query: &DocumentQuery) -> String {
         conditions(predicate, &stored, &mut all);
         parts.push(format!("where {}", all.join(" and ")));
     }
+    // Mongoid sends neither a sort, a skip nor a limit with these, whatever the chain asked for.
+    if matches!(select.columns, ColumnSpec::Count | ColumnSpec::Distinct(_)) {
+        return parts.join("; ");
+    }
     if !select.orders.is_empty() {
         let way = |direction| if direction == Direction::Asc { 1 } else { -1 };
         let orders: Vec<_> = select.orders.iter().map(|o| format!("{} {}", stored(&o.column), way(o.direction))).collect();
@@ -205,6 +209,56 @@ fn every_spelling_makes_the_query_mongoid_sends() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+fn query_of(source: &str) -> DocumentQuery {
+    let mut app = app_of(&[source]);
+    let mut analyzer = Analyzer::for_source(&app);
+    analyzer.analyze(&mut app);
+    try_build_document_query(body(&app, 0), &app.schema, analyzer.class_registry()).expect("a query").0
+}
+
+/// ActiveRecord's `where(id: [1, 2])` is `IN`. Mongoid's asks for the list itself, and only `in`, `any_in` and `$in` for
+/// what is in it, an empty list included.
+#[test]
+fn a_list_in_where_is_the_value_itself() {
+    let value = |value: &Value| match value {
+        Value::Field { expr } => ruby(expr),
+        other => panic!("{other:?}"),
+    };
+    for (source, list) in [("Shipment.where(id: [\"a\"])", "[\"a\"]"), ("Shipment.where(weight_tons: [10, 20])", "[10, 20]"), ("Shipment.where(tags: [])", "[]")] {
+        let Some(Predicate::Eq(_, found)) = query_of(source).select.conditions else { panic!("{source}: not Eq") };
+        assert_eq!(value(&found), list, "{source}");
+    }
+    for source in ["Shipment.in(name: [])", "Shipment.any_in(name: [])", "Shipment.where(:name.in => [])", "Shipment.where(name: { \"$in\" => [] })"] {
+        let Some(Predicate::In(_, found)) = query_of(source).select.conditions else { panic!("{source}: not In") };
+        assert_eq!(value(&found), "[]", "{source}");
+    }
+}
+
+/// `{tons: 10, $and: [{tons: 20}]}`, and `{tons: {$gt: 10, $lt: 30}}`.
+#[test]
+fn two_conditions_on_one_field_are_both_kept() {
+    let Some(Predicate::And(left, right)) = query_of("Shipment.where(weight_tons: 10).where(weight_tons: 20)").select.conditions else {
+        panic!("not both")
+    };
+    assert!(matches!((&*left, &*right), (Predicate::Eq(..), Predicate::Eq(..))), "{left:?} {right:?}");
+    for source in ["Shipment.gt(weight_tons: 10).lt(weight_tons: 30)", "Shipment.where(:weight_tons.gt => 10, :weight_tons.lt => 30)"] {
+        let Some(Predicate::And(left, right)) = query_of(source).select.conditions else { panic!("{source}: not both") };
+        let ops = (&*left, &*right);
+        assert!(matches!(ops, (Predicate::Compare { op: CompareOp::Gt, .. }, Predicate::Compare { op: CompareOp::Lt, .. })), "{source}: {ops:?}");
+    }
+}
+
+/// What the visitor drops for `count` and `distinct`, and what `first`, `last` and `exists?` keep of a chain.
+#[test]
+fn a_query_has_the_sort_skip_and_limit_of_its_chain() {
+    for (last, limit) in [("count", 5), ("distinct(:name)", 5), ("pluck(:name)", 5), ("first", 1), ("last", 1), ("exists?", 1)] {
+        let query = query_of(&format!("Shipment.order(rate: 1).skip(2).limit(5).{last}"));
+        assert_eq!(query.skip.map(|n| n.0), Some(2), "{last}");
+        assert_eq!(query.select.orders.len(), 1, "{last}");
+        assert_eq!(query.select.limit.map(|n| n.0), Some(limit), "{last}");
+    }
 }
 
 /// The queries documents-design.md §2.1 lists. Each is in the recording, by every name it has.

@@ -123,11 +123,7 @@ impl<'a> Chain<'a> {
             }
             // It is read backward and then turned around, which no query says.
             ("last", _) => return None,
-            // Of every document the filter matches: Mongoid counts past a limit and a skip.
-            ("count", []) => {
-                self.unpaged();
-                self.query.select.columns = ColumnSpec::Count;
-            }
+            ("count", []) => self.query.select.columns = ColumnSpec::Count,
             ("exists?", _) => {
                 if let [asked] = args {
                     if matches!(&*asked.node, ExprNode::Hash { .. }) {
@@ -140,10 +136,8 @@ impl<'a> Chain<'a> {
                 self.query.select.columns = ColumnSpec::Exists;
                 self.query.select.limit = Some(LimitSpec(1));
             }
-            // The server's `distinct` takes a filter and nothing else.
             ("pluck", [field]) if distinct => {
                 self.query.select.columns = ColumnSpec::Distinct(self.field(&column_name_arg(field)?)?);
-                self.unpaged();
             }
             ("pluck", [field]) => self.query.select.columns = ColumnSpec::Pluck(self.field(&column_name_arg(field)?)?),
             ("pluck", fields) => {
@@ -164,12 +158,6 @@ impl<'a> Chain<'a> {
     fn found(&mut self) {
         self.query.select.single_record = true;
         self.query.raises = true;
-    }
-
-    fn unpaged(&mut self) {
-        self.query.select.orders.clear();
-        self.query.select.limit = None;
-        self.query.skip = None;
     }
 
     /// `first` and `last` sort by the key when nothing else was asked for.

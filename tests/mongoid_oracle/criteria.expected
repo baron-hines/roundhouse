@@ -32,6 +32,12 @@ Shipment.where(tags: "bulk")
   find; where tags = "bulk"
 Shipment.where(tags: ["bulk", "2"])
   find; where tags = ["bulk", "2"]
+Shipment.where(tags: [])
+  find; where tags = []
+Shipment.where(weight_tons: [10, 20])
+  find; where weight_tons = [10, 20]
+Shipment.where(id: ["64b7f0c2a1d3e4f5a6b7c8d9"])
+  find; where _id = ["64b7f0c2a1d3e4f5a6b7c8d9"]
 Shipment.where(waybill: "WB-1")
   find; where wb = "WB-1"
 Shipment.where(wb: "WB-1")
@@ -90,6 +96,18 @@ Shipment.in(name: "Coal")
   find; where name $in ["Coal"]
 Shipment.nin(name: nil)
   find; where name $nin [nil]
+Shipment.any_in(name: ["Coal", "Steel"])
+  find; where name $in ["Coal", "Steel"]
+Shipment.in(name: [])
+  find; where name $in []
+Shipment.nin(name: [])
+  find; where name $nin []
+Shipment.where(:name.in => [])
+  find; where name $in []
+Shipment.where(name: { "$in" => [] })
+  find; where name $in []
+Shipment.gt(rate: nil)
+  find; where rate $gt nil
 Shipment.gt(weight_tons: 4, rate: 1.5).lt(weight_tons: 130)
   find; where weight_tons $gt 4 and weight_tons $lt 130 and rate $gt 1.5
 Shipment.gt(weight_tons: 4).gt(weight_tons: 9)

@@ -15,7 +15,10 @@
 //! which every other form of it becomes:
 //!
 //! - `where(:age.gt => 18)`, `gt(age: 18)` → `where(age: { "$gt" => 18 })`
-//! - `in(name: list)` → `where(name: { "$in" => list })`
+//! - `in(name: list)`, `any_in(name: list)` → `where(name: { "$in" => list })`
+//!
+//! `where(name: list)` is not one of those: Mongoid asks for a field that
+//! holds that very list, where ActiveRecord asks for any value in it.
 //!
 //! `lower::arel::document` builds the query from these. What [`canonical`]
 //! can't read stays as it was written, and `lower::document_queries` reports
@@ -37,7 +40,7 @@ const OPERATORS: &[&str] = &["gt", "gte", "lt", "lte", "ne", "in", "nin"];
 
 /// The calls that give a criteria back, so the next link is Mongoid's too.
 const LINKS: &[&str] =
-    &["all", "where", "order", "order_by", "limit", "skip", "offset", "gt", "gte", "lt", "lte", "ne", "in", "nin"];
+    &["all", "where", "order", "order_by", "limit", "skip", "offset", "gt", "gte", "lt", "lte", "ne", "in", "any_in", "nin"];
 
 /// Rewrites every query of a document in `app`.
 pub(super) fn normalize(app: &mut App) {
@@ -170,7 +173,7 @@ fn is_unmistakable(has_receiver: bool, method: &str, args: &[Expr]) -> bool {
             let hash = |value: &Expr| matches!(&*value.node, ExprNode::Hash { entries, .. } if entries.iter().any(|(k, _)| name_of(k).is_some_and(|k| k.starts_with('$'))));
             symbol_operator(key).is_some() || hash(value)
         }),
-        _ => has_receiver && OPERATORS.contains(&method),
+        _ => has_receiver && method_operator(method).is_some(),
     }
 }
 
@@ -189,7 +192,7 @@ fn call(method: &'static str, args: Vec<Expr>) -> Result<Option<Canonical>, Stri
 /// The one spelling of a query call on a criteria, or why it can't be read. `None` for a method that is not one of the
 /// queries modeled. Its own answer is spelled the same again.
 pub(crate) fn canonical(method: &str, args: &[Expr]) -> Result<Option<Canonical>, String> {
-    if let Some(operator) = OPERATORS.iter().find(|op| **op == method) {
+    if let Some(operator) = method_operator(method) {
         return call("where", vec![operated(operator, args)?]);
     }
     match (method, args) {
@@ -396,6 +399,11 @@ fn symbol_operator(key: &Expr) -> Option<(&str, &str)> {
     let ExprNode::Send { recv: Some(recv), method, args, block: None, .. } = &*key.node else { return None };
     let ExprNode::Lit { value: Literal::Sym { value } } = &*recv.node else { return None };
     args.is_empty().then_some((value.as_str(), method.as_str()))
+}
+
+/// The operator a criteria's own method is of. A Symbol has no `any_in`.
+fn method_operator(method: &str) -> Option<&'static str> {
+    known_operator(if method == "any_in" { "in" } else { method })
 }
 
 fn known_operator(name: &str) -> Option<&'static str> {

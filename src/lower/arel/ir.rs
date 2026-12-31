@@ -255,9 +255,13 @@ pub enum CompareOp {
 }
 
 /// A read of one collection: what `lower::arel::document` builds, and no SQL visitor takes.
+///
+/// A `Count` and a `Distinct` have the sort, skip and limit their chain asked for, and Mongoid sends none of them: both
+/// are of every document the filter matches.
 #[derive(Clone, Debug)]
 pub struct DocumentQuery {
-    /// Its columns are fields by the names their readers have, and its values [`Value::Field`]s.
+    /// `Eq` with an Array is a field that holds that very list (or, in a list, has it), never `In`. Two conditions on one
+    /// field must both hold, two `Eq`s included. Its columns are fields by the names their readers have, and its values [`Value::Field`]s.
     pub select: Select,
     pub skip: Option<LimitSpec>,
     /// `find` and `find_by!`: no document found is an error, not nil.
