@@ -2,12 +2,10 @@
 //! (`project::apply_mongoid_tree`): MongoDB's driver and no SQL database, and
 //! a store that `boot.rb` configures from config/mongoid.yml.
 //!
-//!   ROUNDHOUSE_MONGO_TEST_URL=mongodb://127.0.0.1:27017 \
-//!   SPINEL_MONGO_REPO=https://github.com/baron-hines/spinel-mongo SPINEL_MONGO_REF=v0.3.0 \
-//!   cargo test --test mongoid_tree
+//!   ROUNDHOUSE_MONGO_TEST_URL=mongodb://127.0.0.1:27017 cargo test --test mongoid_tree
 //!
-//! The runs need a server and the `mongo` gem, or Spinel and the two
-//! SPINEL_MONGO variables. Without them a run says so and passes; with
+//! The runs need a server and the `mongo` gem, and one of them `spin`, which
+//! fetches the driver. Without them a run says so and passes; with
 //! ROUNDHOUSE_MONGO_TEST_REQUIRED set it fails (tests/support/mongo_probe.rs).
 
 #[path = "support/emit_and_run.rs"]
@@ -20,7 +18,7 @@ mod mongoid_documents;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use mongoid_documents::{on_cruby_in, on_spinel_in, tiny_mongoid};
+use mongoid_documents::{on_cruby_in, on_spin, tiny_mongoid};
 use roundhouse::project::BuildTarget;
 
 const TARGETS: [BuildTarget; 2] = [BuildTarget::Ruby, BuildTarget::Spinel];
@@ -66,14 +64,16 @@ fn neither_tree_has_a_sql_database() {
         let sql = |path: &str| {
             let name = path.rsplit('/').next().unwrap();
             ["sqlite", "db_cruby", "db_jruby", "db_pg", "pg_driver", "pg_errors"].iter().any(|sql| name.starts_with(sql))
-                || matches!(path, "db/seed.sql" | "e2e/seed.js" | "Gemfile.lock")
+                || matches!(path, "db/seed.sql" | "Gemfile.lock")
+                || path.starts_with("e2e/")
         };
         let found: Vec<_> = files.iter().map(|(path, _)| path).filter(|path| sql(path)).collect();
         assert!(found.is_empty(), "{target:?}: {found:?}");
         // What is in runtime/db.rb's place opens nothing.
         assert!(text(&files, "runtime/db.rb").contains("\"mongodb\""), "{target:?}");
         for (path, line) in code(&files) {
-            let required = line.contains("require") && ["sqlite", "\"pg\"", "db_pg", "db_cruby"].iter().any(|sql| line.contains(sql));
+            // As it loads, that is: `SQLite3Adapter` and solid_cable require theirs when one is made.
+            let required = line.starts_with("require") && ["sqlite", "\"pg\"", "db_pg", "db_cruby"].iter().any(|sql| line.contains(sql));
             assert!(!required, "{target:?}: {path}: {line}");
             assert!(!line.contains("ffi_lib \"sqlite3\""), "{target:?}: {path}: {line}");
             assert!(!line.contains("BLOG_DB"), "{target:?}: {path}: {line}");
@@ -96,8 +96,11 @@ fn each_tree_names_its_driver() {
     let (tree, _) = tiny_mongoid().emit(BuildTarget::Spinel);
     let manifest = std::fs::read_to_string(tree.join("spin.toml")).expect("spin.toml");
     let (_, dependencies) = manifest.split_once("\n[dependencies]\n").expect("a table of dependencies");
-    let line = "mongo = { git = \"https://github.com/baron-hines/spinel-mongo\", ref = \"v0.3.0\" }";
-    assert_eq!(dependencies.lines().filter(|l| l.starts_with("mongo ")).collect::<Vec<_>>(), [line]);
+    // The driver the runs below, and CI's, compile with.
+    let ci = include_str!("../.github/workflows/mongoid.yml");
+    let ci = |name: &str| ci.lines().find_map(|l| l.trim().strip_prefix(name)).expect(name).trim();
+    let line = format!("mongo = {{ git = \"{}\", ref = \"{}\" }}", ci("SPINEL_MONGO_REPO:"), ci("SPINEL_MONGO_REF:"));
+    assert_eq!(dependencies.lines().filter(|l| l.starts_with("mongo ")).collect::<Vec<_>>(), [line.as_str()]);
     assert!(!dependencies.lines().any(|l| l.starts_with("pg ")), "{dependencies}");
 }
 
@@ -119,7 +122,8 @@ fn the_small_db_answers_what_the_tree_calls() {
                     continue;
                 }
                 let name: String = line[at + 3..].chars().take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '?' | '!')).collect();
-                if name == "respond_to?" || line.contains(&format!("respond_to?(:{name})")) {
+                let asked = || text(&files, path).contains(&format!("Db.respond_to?(:{name})"));
+                if name.is_empty() || name == "respond_to?" || asked() {
                     continue;
                 }
                 called.insert((name, path));
@@ -234,31 +238,26 @@ fn a_postgresql_configuration_is_not_read() {
     }
 }
 
-/// Requires the whole tree, its server too, and goes through what `boot.rb` set up. It drops the database it wrote to.
-const PROGRAM: &str = r##"require_relative "main"
-
+/// Requires the whole tree, its server too, and goes through what `boot.rb` set up.
+const PROGRAM: &str = r##"
 def refused
   yield
 rescue StandardError => e
-  e.message
+  # A log has the cause too.
+  cause = e.cause
+  cause.nil? ? e.message : e.message + " because of " + cause.message
 end
 
 Main.configure_default_adapter!
-begin
-  puts "configured: " + (MongoidConfig.uri(Rails.env.to_s) == ENV["MONGODB_URI"]).to_s
-  puts "another environment: " + MongoidConfig.uri("staging").inspect
-  Mongoid::Store.insert("wagons", BSON::Document.new({ "_id" => BSON::ObjectId.new, "name" => "boxcar" }))
-  puts "count: " + Mongoid::Store.count("wagons", {}).to_s
-  # What a server does around its workers.
-  Mongoid::Store.close
-  puts refused { Mongoid::Store.count("wagons", {}) }
-  MongoidConfig.configure(Rails.env.to_s)
-  puts "count: " + Mongoid::Store.count("wagons", {}).to_s
-ensure
-  client = Mongo::Client.new(ENV["MONGODB_URI"])
-  client.database.drop
-  client.close
-end
+puts "configured: " + (MongoidConfig.uri(Rails.env.to_s) == ENV["MONGODB_URI"]).to_s
+puts "another environment: " + MongoidConfig.uri("staging").inspect
+Mongoid::Store.insert("wagons", BSON::Document.new({ "_id" => BSON::ObjectId.new, "name" => "boxcar" }))
+puts "count: " + Mongoid::Store.count("wagons", {}).to_s
+# What a server does around its workers.
+Mongoid::Store.close
+puts refused { Mongoid::Store.count("wagons", {}) }
+MongoidConfig.configure(Rails.env.to_s)
+puts "count: " + Mongoid::Store.count("wagons", {}).to_s
 puts "leased: " + Db.with_connection { "yes" }
 puts "adapter: " + Db.adapter_name + ", file " + Db.database_path.inspect
 puts refused { Db.exec("SELECT 1") }
@@ -286,21 +285,35 @@ Bad URI: db:27017
 seeded
 "##;
 
-fn runs(test: &str, run: fn(&str, emit_and_run::Overlay, &str, &[(&str, &str)]) -> Option<String>) {
+/// The database a run wrote to, dropped whether it passed or not.
+struct Database(String);
+
+impl Drop for Database {
+    fn drop(&mut self) {
+        let script = "require 'mongo'; Mongo::Logger.logger.level = Logger::FATAL; Mongo::Client.new(ARGV[0]).database.drop";
+        let out = std::process::Command::new("ruby").args(["-e", script, &self.0]).output().expect("ruby");
+        if !std::thread::panicking() {
+            assert!(out.status.success(), "drop: {}", String::from_utf8_lossy(&out.stderr));
+        }
+    }
+}
+
+fn runs(test: &str, run: fn(&str, emit_and_run::Overlay, &str, &[(&str, &str)]) -> Option<String>, main: &str) {
     let Some(db) = mongo_probe::mongo_test_db(test) else { return };
     let uri = format!("{}/{}", db.url, db.database);
+    let _dropped = Database(uri.clone());
     let app = tiny_mongoid().write("db/seeds.rb", "puts \"seeded\"\n");
-    if let Some(printed) = run(test, app, PROGRAM, &[("MONGODB_URI", &uri), ("RAILS_ENV", "production"), ("SECRET_KEY_BASE", "tree")]) {
+    if let Some(printed) = run(test, app, &format!("require_relative \"{main}\"\n{PROGRAM}"), &[("MONGODB_URI", &uri), ("RAILS_ENV", "production"), ("SECRET_KEY_BASE", "tree")]) {
         assert_eq!(printed, EXPECTED, "{test}");
     }
 }
 
 #[test]
 fn the_ruby_tree_boots_and_connects() {
-    runs("the_ruby_tree_boots_and_connects", on_cruby_in);
+    runs("the_ruby_tree_boots_and_connects", on_cruby_in, "main");
 }
 
 #[test]
-fn the_spinel_tree_compiles_and_connects() {
-    runs("the_spinel_tree_compiles_and_connects", on_spinel_in);
+fn the_spinel_tree_builds_and_connects() {
+    runs("the_spinel_tree_builds_and_connects", on_spin, "../main");
 }

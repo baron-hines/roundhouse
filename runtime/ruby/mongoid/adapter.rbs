@@ -2,7 +2,7 @@
 module MongoAdapter
   def self.refuse: (String call) -> nil
   def self.each_row: (String sql) { (Hash[String, untyped]) -> void } -> nil
-  def self.quote_column_name: (String name) -> String
+  def self.quote_column_name: (String | Symbol name) -> String
   def self.execute_ddl: (String sql) -> nil
   def self.changes: () -> Integer
   def self.all: (String table) -> Array[Hash[String, untyped]]

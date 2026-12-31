@@ -42,7 +42,7 @@ jobs:
     env:
       # The driver the emitted programs are built with.
       SPINEL_MONGO_REPO: https://github.com/baron-hines/spinel-mongo
-      SPINEL_MONGO_REF: v0.3.0
+      SPINEL_MONGO_REF: v0.3.1
       ROUNDHOUSE_MONGO_TEST_URL: mongodb://127.0.0.1:27017
       ROUNDHOUSE_MONGO_TEST_REQUIRED: "1"
     steps:
@@ -80,6 +80,9 @@ jobs:
         with:
           key: ${{ matrix.part }}
       - run: spinel --version
+      # The emitted spin.toml asks for jemalloc.
+      - if: matrix.part == 'tree'
+        run: scripts/ci-apt-install libjemalloc-dev
       - name: Test the casts
         if: matrix.part == 'casts'
         run: cargo test --locked --test mongoid_cast_runtime

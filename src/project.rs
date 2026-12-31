@@ -8874,6 +8874,9 @@ at_exit { Db.exec(\"DROP SCHEMA IF EXISTS \" + TEST_SCHEMA + \" CASCADE\") }\n";
     Ok(())
 }
 
+/// spin.toml's line for the driver. `.github/workflows/mongoid.yml` tests with the same one.
+const SPINEL_MONGO: &str = "mongo = { git = \"https://github.com/baron-hines/spinel-mongo\", ref = \"v0.3.1\" }";
+
 /// The tree of an app whose models are Mongoid's (`lower::documents::is_document_app`): its documents are in MongoDB,
 /// behind `Mongoid::Store`, on the mongo gem in the Ruby tree and on spinel-mongo in the Spinel one, which `spin_shape`
 /// lists for the `require "mongo"` it finds in runtime/mongo_driver.rb.
@@ -19430,9 +19433,10 @@ fn spin_shape(files: Vec<(String, String)>) -> Result<Vec<(String, String)>, Str
         manifest.push_str(
             "# MongoDB, which the app's Mongoid models are kept in: spinel-mongo,\n\
              # the mongo gem's API in pure Ruby over sp_net, under\n\
-             # runtime/mongo_driver.rb. Git form, as the index has no mongo.\n\
-             mongo = { git = \"https://github.com/baron-hines/spinel-mongo\", ref = \"v0.3.0\" }\n",
+             # runtime/mongo_driver.rb. Git form, as the index has no mongo.\n",
         );
+        manifest.push_str(SPINEL_MONGO);
+        manifest.push('\n');
     }
     let extension_packages: Vec<String> = files
         .iter()
@@ -24305,7 +24309,7 @@ mod tests {
         let app = crate::ingest::ingest_app(fixture).expect("ingest the fixture");
         for (target, list, driver, sigs) in [
             (BuildTarget::Ruby, "Gemfile", "gem \"mongo\", \"~> 2.26\"", "sig/runtime"),
-            (BuildTarget::Spinel, "spin.toml", "mongo = { git = \"https://github.com/baron-hines/spinel-mongo\", ref = \"v0.3.0\" }", "runtime"),
+            (BuildTarget::Spinel, "spin.toml", SPINEL_MONGO, "runtime"),
         ] {
             let files = target_files(&app, fixture, target).expect("the tree");
             let text = |path: &str| files.iter().find(|(p, _)| p == path).map(|(_, c)| c.as_str()).unwrap_or_else(|| panic!("{target:?}: no {path}"));
@@ -24324,7 +24328,7 @@ mod tests {
 
     /// A key that isn't an Integer still widens the contract of a SQL app, and MongoDB's packages are in no tree of one.
     #[test]
-    fn a_sql_app_has_nothing_of_mongodbs_tree() {
+    fn a_sql_app_has_nothing_of_the_mongoid_tree() {
         let fixture = Path::new("fixtures/tiny-blog");
         let app = crate::ingest::ingest_app(fixture).expect("ingest the fixture");
         for (target, list) in [(BuildTarget::Ruby, "Gemfile"), (BuildTarget::Spinel, "spin.toml")] {

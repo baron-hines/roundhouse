@@ -137,8 +137,10 @@ module Db
 
   # ── What a thread has open (active_record/connection.rb) ─────────
 
+  # Asked for a transaction to roll back when its thread is killed. None is
+  # open here.
   def self.thread_aborting?
-    Thread.current.status == "aborting"
+    false
   end
 
   def self.transaction_open?
@@ -407,3 +409,7 @@ module Db
     ""
   end
 end
+
+# At the end, as the SQL ones have it: on Spinel nothing else loads what a time
+# is parsed and written with.
+require_relative "active_support_time_parsing"

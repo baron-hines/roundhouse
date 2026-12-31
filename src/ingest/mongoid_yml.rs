@@ -73,7 +73,10 @@ pub(crate) fn parse(text: &str, file: FileId) -> MongoidConfig {
         let mut refused = Vec::new();
         let server = client(&section, &Reader { env: &env, tags: &tags }, &mut refused);
         let span = at(key_offset(text, &env, 0, true).unwrap_or(0), env.len());
-        out.refusals.extend(refused.into_iter().map(|why| MongoidRefusal { span, detail: format!("`{env}` in config/mongoid.yml: {why}") }));
+        // As one, since of two errors at one place only the first is reported.
+        if !refused.is_empty() {
+            out.refusals.push(MongoidRefusal { span, detail: format!("`{env}` in config/mongoid.yml: {}", refused.join("; ")) });
+        }
         out.clients.extend(server.map(|server| MongoidClient { env, server }));
     }
     out
@@ -446,7 +449,7 @@ mod tests {
         assert_eq!(read.clients.iter().map(|c| c.env.as_str()).collect::<Vec<_>>(), ["development"]);
         assert_eq!(read.refusals.len(), 1);
         assert!(read.refusals[0].detail.starts_with("`production` in config/mongoid.yml: "));
-        assert_eq!((read.refusals[0].span.file, read.refusals[0].span.start), (FileId(1), 72));
+        assert_eq!((read.refusals[0].span.file, read.refusals[0].span.start), (FileId(1), 65));
     }
 
     #[test]

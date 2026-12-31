@@ -14,9 +14,11 @@ use roundhouse::{App, Column, ColumnType, Symbol, Ty};
 
 const SHIPMENT: &str = "class Shipment\n  include Mongoid::Document\n  field :name, type: String\nend\n";
 
+const MONGOID_YML: &str = "test:\n  clients:\n    default:\n      uri: mongodb://127.0.0.1:27017/test\n";
+
 /// A document app holding `files` beside the gem and the config that make it one.
 fn document_app(files: &[(&str, &str)]) -> App {
-    let config = [("Gemfile", "gem \"rails\"\ngem \"mongoid\"\n"), ("config/mongoid.yml", "test:\n  clients:\n")];
+    let config = [("Gemfile", "gem \"rails\"\ngem \"mongoid\"\n"), ("config/mongoid.yml", MONGOID_YML)];
     let tree = config.iter().chain(files).map(|(path, text)| ((*path).into(), text.as_bytes().to_vec())).collect();
     ingest_app_from_tree(tree).expect("ingest")
 }
@@ -80,7 +82,7 @@ fn transpiled(name: &str, target: &str, files: &[(&str, &str)]) -> (BTreeMap<Str
 /// The files that make an app a document one, and routes for a controller of shipments.
 const APP: [(&str, &str); 4] = [
     ("Gemfile", "gem \"rails\"\ngem \"mongoid\"\n"),
-    ("config/mongoid.yml", "test:\n  clients:\n"),
+    ("config/mongoid.yml", MONGOID_YML),
     ("config/routes.rb", "Rails.application.routes.draw do\n  resources :shipments, only: [:index]\nend\n"),
     ("app/controllers/application_controller.rb", "class ApplicationController < ActionController::Base\nend\n"),
 ];
@@ -155,7 +157,7 @@ fn storage_and_stored_names_are_serialized_only_where_they_say_something() {
 #[test]
 fn a_document_is_read_as_one_only_in_a_document_app() {
     let without = |missing: &str| {
-        let files = [("Gemfile", "gem \"mongoid\"\n"), ("config/mongoid.yml", "test:\n"), ("app/models/shipment.rb", SHIPMENT)];
+        let files = [("Gemfile", "gem \"mongoid\"\n"), ("config/mongoid.yml", MONGOID_YML), ("app/models/shipment.rb", SHIPMENT)];
         let tree = files.iter().filter(|(path, _)| *path != missing);
         ingest_app_from_tree(tree.map(|(path, text)| ((*path).into(), text.as_bytes().to_vec())).collect()).expect("ingest")
     };
@@ -336,7 +338,7 @@ fn a_document_is_read_wherever_the_app_keeps_it() {
 #[test]
 fn the_lockfile_decides_before_the_gemfile() {
     let models = |gemfile: &str, lock: &str| {
-        let files = [("Gemfile", gemfile), ("Gemfile.lock", lock), ("config/mongoid.yml", "test:\n"), ("app/models/shipment.rb", SHIPMENT)];
+        let files = [("Gemfile", gemfile), ("Gemfile.lock", lock), ("config/mongoid.yml", MONGOID_YML), ("app/models/shipment.rb", SHIPMENT)];
         let tree = files.iter().map(|(path, text)| ((*path).into(), text.as_bytes().to_vec())).collect();
         ingest_app_from_tree(tree).expect("ingest").models.len()
     };

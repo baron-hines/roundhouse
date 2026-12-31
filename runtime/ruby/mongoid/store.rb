@@ -13,22 +13,24 @@ module Mongoid
       opened = MongoDriver.open(uri)
       replaced = @client
       @client = opened
-      MongoDriver.close(replaced) unless replaced.nil?
+      MongoDriver.close(replaced) unless replaced.nil? || @closed
+      @closed = false
       nil
     end
 
     # Before a fork, as a connection is one process's. `configure` opens the
-    # next one.
+    # next one. The client stays, marked closed: Spinel f70fa4ba stops
+    # compiling the blocks given to `each` when it is set to nil here.
     def self.close
       client = @client
-      @client = nil
-      MongoDriver.close(client) unless client.nil?
+      MongoDriver.close(client) unless client.nil? || @closed
+      @closed = true
       nil
     end
 
     def self.collection(name)
       client = @client
-      raise "Mongoid::Store: not configured (config/mongoid.yml has no client for this environment, or Mongoid::Store.configure was not called)" if client.nil?
+      raise "Mongoid::Store: not configured (config/mongoid.yml has no client for this environment, or Mongoid::Store.configure was not called)" if client.nil? || @closed
       MongoDriver.collection(client, name)
     end
 

@@ -165,10 +165,6 @@ pub fn on_cruby_in(test: &str, app: emit_and_run::Overlay, program: &str, env: &
 
 /// What it prints compiled by Spinel, in the tree of that target; none without Spinel or the driver.
 pub fn on_spinel(test: &str, app: emit_and_run::Overlay, program: &str) -> Option<String> {
-    on_spinel_in(test, app, program, &[("RAILS_ENV", "test")])
-}
-
-pub fn on_spinel_in(test: &str, app: emit_and_run::Overlay, program: &str, env: &[(&str, &str)]) -> Option<String> {
     let compiler = std::env::var("SPINEL").unwrap_or_else(|_| "spinel".into());
     if !Command::new(&compiler).arg("--version").output().is_ok_and(|out| out.status.success()) {
         missing(test, &format!("{compiler} can't be run"));
@@ -186,8 +182,23 @@ pub fn on_spinel_in(test: &str, app: emit_and_run::Overlay, program: &str, env: 
         .output()
         .expect("spawn spinel");
     printed("spinel contract.rb", &compiled);
-    let ran = Command::new(tree.join("contract")).env("TZ", "UTC").envs(env.iter().copied()).current_dir(&*tree).output();
+    let ran = Command::new(tree.join("contract")).env("TZ", "UTC").env("RAILS_ENV", "test").current_dir(&*tree).output();
     Some(printed("./contract", &ran.expect("run the compiled program")))
+}
+
+/// What `program` prints as an executable that `spin` builds in the Spinel tree of `app`, from its own bin/ and with the
+/// packages the tree's spin.toml lists.
+pub fn on_spin(test: &str, app: emit_and_run::Overlay, program: &str, env: &[(&str, &str)]) -> Option<String> {
+    if !Command::new("spin").arg("--help").output().is_ok_and(|out| out.status.success()) {
+        missing(test, "spin can't be run");
+        return None;
+    }
+    let (tree, errors) = app.emit(BuildTarget::Spinel);
+    unsaved_only(&errors);
+    std::fs::write(tree.join("bin/contract.rb"), program).expect("write bin/contract.rb");
+    printed("spin build contract", &Command::new("spin").args(["build", "contract"]).current_dir(&*tree).output().expect("spin"));
+    let ran = Command::new(tree.join("build/bin/contract")).env("TZ", "UTC").envs(env.iter().copied()).current_dir(&*tree).output();
+    Some(printed("build/bin/contract", &ran.expect("run the built program")))
 }
 
 pub struct Cast {
