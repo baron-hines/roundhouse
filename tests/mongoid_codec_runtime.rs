@@ -1,0 +1,572 @@
+//! The BSON a Mongoid document is written as, and the record it is read
+//! into, on both runtimes that have documents.
+//!
+//! One emitted app encodes and decodes with the codecs generated for its
+//! models (`src/lower/mongoid_codec.rs`), on CRuby with the `mongo` gem and
+//! compiled by Spinel with spinel-mongo. It prints the bytes, and they must
+//! be Mongoid 9.1.1's, as `tests/mongoid_oracle/` has them:
+//!
+//! - `census.txt`, copied from spinel-mongo's `test/mongoid`: every command
+//!   Mongoid sent for a Shipment. Its inserts are encoded, byte for byte,
+//!   then decoded and encoded again.
+//! - `casts.expected`: what each type stores, and `read back`, what its
+//!   reader answers after a load.
+//! - `writes.expected`: an insert's fields in order, and int32 or int64.
+//! - `bytes.expected`: the bytes of decimals, lists and documents, new and
+//!   once loaded.
+//! - `loads.expected`: what a field reads from a value of another type.
+//!
+//!   SPINEL_MONGO_REPO=https://github.com/baron-hines/spinel-mongo SPINEL_MONGO_REF=v0.3.0 \
+//!   cargo test --test mongoid_codec_runtime
+//!
+//! No server is needed. Without the gem, Spinel or the two SPINEL_MONGO
+//! variables a test says so and passes; with ROUNDHOUSE_MONGO_TEST_REQUIRED
+//! set it fails (tests/support/mongo_probe.rs).
+
+#[path = "support/emit_and_run.rs"]
+mod emit_and_run;
+#[path = "support/mongo_probe.rs"]
+mod mongo_probe;
+#[path = "support/mongoid_documents.rs"]
+mod mongoid_documents;
+
+use mongoid_documents::{casts, documents_app, literal, on_cruby, on_spinel, recorded_steps, HELPERS, STEPS, TOO_BIG, TYPES, WRITES};
+
+const CENSUS: &str = include_str!("mongoid_oracle/census.txt");
+const BYTES: &str = include_str!("mongoid_oracle/bytes.expected");
+const LOADS: &str = include_str!("mongoid_oracle/loads.expected");
+
+/// The census's Shipment, but for its relations: `train` is the field it is stored in.
+const CONSIGNMENT: &str = r#"class Consignment
+  include Mongoid::Document
+  include Mongoid::Timestamps
+  field :name, type: String
+  field :cargo, type: String
+  field :weight_tons, type: Integer
+  field :hazardous, type: Mongoid::Boolean, default: false
+  field :rate, type: Float
+  field :departs_at, type: Time
+  field :arrives_at, type: DateTime
+  field :packed_on, type: Date
+  field :depot_id, type: BSON::ObjectId
+  field :tags, type: Array
+  field :manifest, type: Hash
+  field :wb, as: :waybill, type: String, default: -> { "WB-0" }
+  field :price, type: BigDecimal
+  field :train_id, type: BSON::ObjectId
+end
+"#;
+
+/// The census's inserts of a Shipment, each by its step, and the call it was made with.
+const INSERTS: [(&str, &str); 14] = [
+    (
+        "create_every_type",
+        r#"Consignment.new(name: "Coal", cargo: "anthracite", weight_tons: 120, hazardous: true, rate: 12.5, departs_at: Time.utc(2026, 2, 3, 4, 5, 6, 789999), arrives_at: DateTime.new(2026, 2, 4, 5, 6, 7), packed_on: Date.new(2026, 2, 1), depot_id: BSON::ObjectId.from_string("650000000000000000000006"), tags: ["bulk", 7, nil], manifest: { "wagons" => 12, "crew" => { "lead" => "Ada" } }, waybill: "WB-1", train_id: "650000000000000000000001")"#,
+    ),
+    ("create_defaults", r#"Consignment.new(name: "Steel", train_id: "650000000000000000000001")"#),
+    ("create_explicit_nil", r#"Consignment.new(name: "Grain", cargo: nil, rate: nil, train_id: "650000000000000000000002")"#),
+    ("create_out_of_order", r#"Consignment.new(rate: 1.5, cargo: "oats", name: "Oats", train_id: "650000000000000000000002")"#),
+    (
+        "create_from_form",
+        r#"Consignment.new("name" => "Hay", "cargo" => "", "weight_tons" => "", "hazardous" => "0", "rate" => "", "train_id" => "650000000000000000000002")"#,
+    ),
+    ("create_int64", r#"Consignment.new(name: "Ore", weight_tons: 2**31, train_id: "650000000000000000000002")"#),
+    ("create_int32_max", r#"Consignment.new(name: "Sand", weight_tons: 2**31 - 1, train_id: "650000000000000000000002")"#),
+    ("create_by_train_id", r#"Consignment.new(name: "Salt", weight_tons: 5, train_id: "650000000000000000000002")"#),
+    ("destroy", r#"Consignment.new(name: "Spare", train_id: "650000000000000000000002")"#),
+    ("delete", r#"Consignment.new(name: "Scrap", train_id: "650000000000000000000002")"#),
+    ("has_many_create", r#"Consignment.new(name: "Tin", train_id: "650000000000000000000004")"#),
+    ("has_many_push", r#"c = Consignment.new(name: "Zinc"); c.train_id = "650000000000000000000004"; c"#),
+    ("decimal_create", r#"Consignment.new(name: "Gold", price: BigDecimal("1234.50"), train_id: "650000000000000000000001")"#),
+    (
+        "later_assign_after_new",
+        r#"c = Consignment.new(name: "Iron", train_id: "650000000000000000000044"); c.cargo = "ingots"; c.depot_id = "650000000000000000000046"; c"#,
+    ),
+];
+
+/// The fixture's own Shipment, with those of the same fields it declares. `hazardous` has no default there.
+const FIXTURE_INSERTS: [(&str, &str); 8] = [
+    ("create_every_type", r#"Shipment.new(name: "Coal", cargo: "anthracite", weight_tons: 120, hazardous: true, rate: 12.5)"#),
+    ("create_defaults", r#"Shipment.new(name: "Steel")"#),
+    ("create_explicit_nil", r#"Shipment.new(name: "Grain", cargo: nil, rate: nil)"#),
+    ("create_out_of_order", r#"Shipment.new(rate: 1.5, cargo: "oats", name: "Oats")"#),
+    ("create_from_form", r#"Shipment.new("name" => "Hay", "cargo" => "", "weight_tons" => "", "hazardous" => "0", "rate" => "")"#),
+    ("create_int64", r#"Shipment.new(name: "Ore", weight_tons: 2**31)"#),
+    ("create_int32_max", r#"Shipment.new(name: "Sand", weight_tons: 2**31 - 1)"#),
+    ("later_assign_after_new", r#"s = Shipment.new(name: "Iron"); s.cargo = "ingots"; s"#),
+];
+
+/// The time a save writes in the steps of `writes.expected`, which its bytes cut to the millisecond.
+const NOW: &str = "Time.utc(2026, 12, 31, 1, 2, 3, 456999)";
+const NOW_STORED: &str = "2026-12-31T01:02:03.456000Z";
+
+/// What the recordings have no line for: a model's own writer, callback and defaults, and what a program does to a
+/// document it loaded.
+const BARREL: &str = r#"class Barrel
+  include Mongoid::Document
+  field :code, type: String
+  field :w, as: :weight, type: Integer, default: 3
+  field :grade, type: String, default: "A"
+  field :label, type: String, default: -> { code.to_s + "!" }
+  field :sealed, type: Mongoid::Boolean, default: false
+  field :tags, type: Array, default: ["new"]
+  field :extra, type: Hash
+  field :price, type: BigDecimal
+  attr_accessor :seen
+  after_initialize :note
+
+  def code=(value)
+    super(value.to_s.upcase)
+  end
+
+  def note
+    self.seen = seen.to_s + code.to_s + " " + persisted?.to_s + ";"
+  end
+end
+"#;
+
+const LOADED: &str = r#"stored = { "_id" => BSON::ObjectId.from_string(HEX), "legacy" => { "x" => [1, nil] }, "code" => "low", "w" => "7", "price" => BSON::Decimal128.new("2.5"), "old" => BSON::Decimal128.new("3.5") }
+b = Barrel.__from_bson_document(BSON.decode(BSON.encode(stored)))
+puts "read: " + [b.code, b.weight, b.w, b[:w], b.grade, b.label, b.sealed, b.tags].inspect
+puts "of no field: " + shown(b["legacy"]) + " " + shown(b[:old]) + " " + shown(b["nope"])
+puts "state: " + [b.persisted?, b.new_record?, b.id.to_s, b.seen].inspect
+puts "as it came: " + hex(b)
+b["legacy"]["x"].push(2)
+puts "changed in place: " + hex(b)
+c = b.dup
+puts "a copy: " + [c.new_record?, c.id == b.id, c.weight, c.attributes["w"]].inspect + " " + shown(c["legacy"])
+b.weight = "8"
+b.code = nil
+puts "assigned: " + hex(b)
+d = Barrel.__from_bson_document(BSON.decode(BSON.encode({ "_id" => BSON::ObjectId.from_string(HEX), "w" => nil, "grade" => nil, "tags" => nil, "sealed" => nil, "label" => nil })))
+puts "nil is no default's: " + hex(d)
+e = Barrel.__from_bson_document(BSON.decode(BSON.encode({ "code" => "x", "extra" => { "a" => { "b" => 1 } } })))
+puts "without an id: " + [e.id.is_a?(BSON::ObjectId), e.attributes.key?("_id"), e.persisted?].inspect
+puts "by either key: " + [e.extra["a"]["b"], e[:extra]["a"]].inspect
+odd = { "_id" => "sku-1", "t" => BSON::Timestamp.new(5, 1), "bin" => BSON::Binary.new("ab"), "w" => 2**40, "label" => "", "sealed" => true, "grade" => "", "tags" => [[], {}] }
+f = Barrel.__from_bson_document(BSON.decode(BSON.encode(odd)))
+puts "an id of another type: " + f.id.inspect + " " + (hex(f) == BSON.encode(odd).unpack1("H*")).to_s
+g = MomentCast.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "v" => Time.utc(2026, 12, 30, 3) })))
+h = MomentCast.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "v" => "2026-12-30" })))
+i = DayCast.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "v" => Time.utc(2026, 12, 30, 3) })))
+puts "times: " + shown(g.v) + " " + shown(h.v) + " " + shown(i.v)
+"#;
+
+/// Mongoid 9.1.1 prints the same for this program, with `instantiate` and `as_document` for the two methods.
+const LOADED_PRINTS: &str = r#"read: ["low", 7, 7, 7, "A", "low!", false, ["new"]]
+of no field: {"x" => [1, nil]} BigDecimal 3.5 nil
+state: [true, false, "64b7f0c2a1d3e4f5a6b7c8d9", "low true;"]
+as it came: {_id: objectId 64b7f0c2a1d3e4f5a6b7c8d9, legacy: {x: [int32 1, null]}, code: string "low", w: string "7", price: decimal 2.5, old: decimal 3.5, grade: string "A", tags: [string "new"], label: string "low!", sealed: bool false}
+changed in place: {_id: objectId 64b7f0c2a1d3e4f5a6b7c8d9, legacy: {x: [int32 1, null, int32 2]}, code: string "low", w: string "7", price: decimal 2.5, old: decimal 3.5, grade: string "A", tags: [string "new"], label: string "low!", sealed: bool false}
+a copy: [true, false, 7, 7] {"x" => [1, nil, 2]}
+assigned: {_id: objectId 64b7f0c2a1d3e4f5a6b7c8d9, legacy: {x: [int32 1, null, int32 2]}, code: string "", w: int32 8, price: decimal 2.5, old: decimal 3.5, grade: string "A", tags: [string "new"], label: string "low!", sealed: bool false}
+nil is no default's: {_id: objectId 64b7f0c2a1d3e4f5a6b7c8d9, w: null, grade: null, tags: null, sealed: null, label: null}
+without an id: [true, true, true]
+by either key: [1, {"b" => 1}]
+an id of another type: "sku-1" true
+times: Time 2026-12-30T03:00:00.000000Z Time 2026-12-30T00:00:00.000000Z Date 2026-12-30
+"#;
+
+#[test]
+fn codecs_on_cruby() {
+    // The gem's names for what the driver's own BSON module has.
+    let gem = "def BSON.encode(document)\n  BSON::Document.new(document).to_bson.to_s\nend\n\
+               def BSON.decode(bytes)\n  BSON::Document.from_bson(BSON::ByteBuffer.new(bytes))\nend\n";
+    if let Some(printed) = on_cruby("codecs_on_cruby", app(), &program(gem, false)) {
+        compare(&printed, false);
+    }
+}
+
+#[test]
+fn codecs_on_spinel() {
+    if let Some(printed) = on_spinel("codecs_on_spinel", app(), &program("", true)) {
+        compare(&printed, true);
+    }
+}
+
+/// The names of the generated methods are the compiler's, and a loaded document runs no constructor of the app's.
+#[test]
+fn an_app_cant_take_a_generated_name() {
+    let service = |name: &str, body: &str| format!("class Barrel\n  include Mongoid::Document\n  {body}\nend\n# {name}\n");
+    for (name, body) in [
+        ("__to_bson_document", "def __to_bson_document\n    1\n  end"),
+        ("__from_bson_document", "def self.__from_bson_document(doc)\n    doc\n  end"),
+        ("__stored", "field :__stored, type: String"),
+        ("__kept", "field :other, as: :__kept, type: String"),
+        ("initialize", "def initialize(attrs = {})\n    super(attrs)\n  end"),
+    ] {
+        let errors = documents_app().write("app/models/barrel.rb", &service(name, body)).check_errors();
+        assert!(errors.iter().any(|e| e.contains(&format!("`{name}`")) && e.contains("Barrel")), "{name}: {errors:?}");
+    }
+    let module = "module Encoded\n  def __written\n    []\n  end\nend\n";
+    let errors = documents_app().write("app/models/encoded.rb", module).check_errors();
+    assert!(errors.iter().any(|e| e.contains("`__written` of Encoded")), "{errors:?}");
+}
+
+/// Every insert of the census that has a Shipment's fields alone is encoded.
+#[test]
+fn the_recordings_are_read_in_full() {
+    let relations = ["embedded_create_with_parent", "nested_create_parent", "later_insert_without_defaults", "later_insert_what_was_loaded"];
+    let shipments: Vec<&str> = census()
+        .into_iter()
+        .filter(|(step, doc)| !relations.contains(step) && elements(doc).iter().any(|e| e.key == "wb"))
+        .map(|(step, _)| step)
+        .collect();
+    assert_eq!(shipments, INSERTS.map(|(step, _)| step));
+    let sections = |recording: &'static str| recording.lines().filter_map(|l| l.strip_prefix("== ")).collect::<Vec<_>>();
+    assert_eq!(sections(LOADS), TYPES.map(|(ty, _)| ty));
+    assert_eq!(sections(BYTES), ["BigDecimal", "Array", "Hash"]);
+}
+
+fn app() -> emit_and_run::Overlay {
+    documents_app().write("app/models/consignment.rb", CONSIGNMENT).write("app/models/barrel.rb", BARREL)
+}
+
+fn program(prelude: &str, spinel: bool) -> String {
+    let mut out = format!("require_relative \"boot\"\n{prelude}{HELPERS}");
+    out += "def hex(record)\n  BSON.encode(record.__to_bson_document).unpack1(\"H*\")\nend\n\
+            def bin(text)\n  BSON.decode([text].pack(\"H*\"))\nend\n";
+    out += "def kept_id(record)\n  record.id = HEX\n  hex(record)\nend\n";
+    // As a save does, with a microsecond more than the document can hold.
+    out += "def kept(record, id, ms)\n  record.id = id\n  at = Time.at(ms / 1000, ms % 1000 * 1000 + 999).utc\n  \
+            record.updated_at = at\n  record.created_at = at\n  hex(record)\nend\n";
+    let census = census();
+    for (step, record) in INSERTS.iter().chain(&FIXTURE_INSERTS) {
+        let doc = insert(&census, step);
+        let (id, at) = (hex(field(doc, "_id").value), date(field(doc, "updated_at").value));
+        out += &format!("puts kept(({record}), {id:?}, {at})\n");
+    }
+    for (_, doc) in &census {
+        out += &format!("puts hex(Shipment.__from_bson_document(bin({:?})))\n", hex(doc));
+    }
+    for (step, _) in INSERTS {
+        out += &format!("puts hex(Consignment.__from_bson_document(bin({:?})))\n", hex(insert(&census, step)));
+    }
+    let (bare, loaded) = (insert(&census, "later_insert_without_defaults"), insert(&census, "later_insert_what_was_loaded"));
+    out += &format!("old = Consignment.__from_bson_document(bin({:?}))\nold.id = {:?}\nputs hex(old)\n", hex(bare), hex(field(loaded, "_id").value));
+
+    for (ty, model) in TYPES {
+        let name = model.to_lowercase();
+        out += &format!(
+            "def {name}(value)\n  text = hex({model}.new(v: value))\n  text + \" \" + shown({model}.__from_bson_document(bin(text)).v)\n\
+             rescue StandardError => e\n  \"raises \" + e.class.to_s\nend\n\
+             def load_{name}(value)\n  bytes = BSON.encode({{ \"_id\" => 1, \"v\" => value }})\n  \
+             record = {model}.__from_bson_document(BSON.decode(bytes))\n  \
+             shown(record.v) + \" | \" + (BSON.encode(record.__to_bson_document) == BSON.encode(BSON.decode(bytes))).to_s\n\
+             rescue StandardError => e\n  \"raises \" + e.class.to_s\nend\n",
+        );
+        for cast in casts().iter().filter(|c| c.ty == ty && !(spinel && c.input == TOO_BIG)) {
+            out += &format!("puts {name}({})\n", literal(cast.input));
+        }
+        out += &format!(
+            "def bytes_{name}(value)\n  text = kept_id({model}.new(v: value))\n  loaded = {model}.__from_bson_document(bin(text))\n  \
+             text + \" | \" + hex(loaded) + \" | \" + shown(loaded.v)\nend\n"
+        );
+        for (input, _) in section(BYTES, ty) {
+            out += &format!("puts bytes_{name}({input})\n");
+        }
+        for (input, _) in section(LOADS, ty) {
+            out += &format!("puts load_{name}({input})\n");
+        }
+    }
+    out += &format!(
+        "def saved(wagon)\n  wagon.updated_at = {NOW}\n  wagon.created_at = {NOW} unless wagon.attributes.key?(\"created_at\")\n  hex(wagon)\nend\n"
+    );
+    for (_, step) in STEPS {
+        out += &format!("puts attempt {{ saved(({step})) }}\n");
+    }
+    for (tons, _) in integers().iter().filter(|(tons, _)| !(spinel && *tons == TOO_BIG)) {
+        out += &format!("puts attempt {{ hex(Wagon.new(tons: {tons})) }}\n");
+    }
+    out + LOADED
+}
+
+/// The program's output, line by line.
+fn compare(printed: &str, spinel: bool) {
+    let mut lines = printed.lines();
+    let mut wrong = Vec::new();
+    let mut check = |what: String, expected: String, shape: &dyn Fn(&str) -> String| {
+        let found = shape(lines.next().unwrap_or("(nothing)"));
+        if found != expected {
+            wrong.push(format!("{what}\n  expected {expected}\n  found    {found}"));
+        }
+    };
+    let as_printed = |line: &str| line.to_string();
+    // The bytes, with what they say, since a difference in hex says little.
+    let bytes = |text: &str| format!("{text} {}", unhex(text).map_or_else(String::new, |doc| document(&doc)));
+
+    let census = census();
+    for (step, _) in INSERTS {
+        check(format!("insert {step}"), bytes(&hex(insert(&census, step))), &bytes);
+    }
+    for (step, _) in FIXTURE_INSERTS {
+        let given = ["create_every_type", "create_from_form"].contains(&step);
+        let doc = only(insert(&census, step), |key| {
+            ["_id", "name", "cargo", "weight_tons", "rate", "updated_at", "created_at"].contains(&key) || (given && key == "hazardous")
+        });
+        check(format!("fixture insert {step}"), bytes(&hex(&doc)), &bytes);
+    }
+    for (step, doc) in &census {
+        check(format!("fixture reload {step}"), bytes(&hex(doc)), &bytes);
+    }
+    for (step, _) in INSERTS {
+        check(format!("reload {step}"), bytes(&hex(insert(&census, step))), &bytes);
+    }
+    check("later_insert_what_was_loaded".into(), bytes(&hex(insert(&census, "later_insert_what_was_loaded"))), &bytes);
+
+    for (ty, _) in TYPES {
+        for cast in casts().iter().filter(|c| c.ty == ty && !(spinel && c.input == TOO_BIG)) {
+            let read_back = plain_time(cast.read_back);
+            let mut expected = match cast.stored {
+                Some(stored) => format!("{{_id: objectId <id>, v: {stored}}} {read_back}"),
+                None => read_back,
+            };
+            // spinel-mongo writes a Symbol as a String.
+            if spinel {
+                expected = expected.replace("symbol :b", "string \"b\"").replace("symbol :d", "string \"d\"").replace(":b,", "\"b\",").replace("=> :d", "=> \"d\"");
+            }
+            check(format!("{ty} {}", cast.input), expected, &|line| match line.split_once(' ') {
+                Some((text, read)) if text != "raises" => format!("{} {read}", unhex(text).map_or_else(|| text.to_string(), |doc| document(&doc))),
+                _ => line.to_string(),
+            });
+        }
+        for (input, recorded) in section(BYTES, ty) {
+            let [stored, loaded, read] = recorded.splitn(3, " | ").collect::<Vec<_>>()[..] else { panic!("{recorded}") };
+            // The gem reads a Decimal128 as a BigDecimal and writes that with a digit after the point. spinel-mongo
+            // keeps the Decimal128, and writes a list's BigDecimal as Mongoid did at first.
+            let loaded = if spinel && !(ty != "BigDecimal" && input.contains("Decimal128")) { stored } else { loaded };
+            let all = |stored: &str, loaded: &str, read: &str| format!("{}\n           {}\n           {read}", bytes(stored), bytes(loaded));
+            check(format!("bytes of {ty} {input}"), all(stored, loaded, read), &|line| match line.splitn(3, " | ").collect::<Vec<_>>()[..] {
+                [stored, loaded, read] => all(stored, loaded, read),
+                _ => line.to_string(),
+            });
+        }
+        for (input, read) in section(LOADS, ty) {
+            check(format!("{ty} loaded from {input}"), loaded(ty, input, read, spinel), &as_printed);
+        }
+    }
+    let rendered = |line: &str| unhex(line).map_or_else(|| line.to_string(), |doc| document(&doc).replace(NOW_STORED, "<now>"));
+    for (name, insert) in recorded_steps().iter().filter(|(name, _)| *name != "a block") {
+        check(format!("step {name}"), insert.clone(), &rendered);
+    }
+    for (tons, stored) in integers().iter().filter(|(tons, _)| !(spinel && *tons == TOO_BIG)) {
+        check(format!("tons {tons}"), stored.to_string(), &|line| {
+            unhex(line).map_or_else(|| line.to_string(), |doc| field(&doc, "tons").to_string())
+        });
+    }
+    for (i, line) in LOADED_PRINTS.lines().enumerate() {
+        check(format!("loaded, line {}", i + 1), line.to_string(), &|line| {
+            let (text, last) = line.rsplit_once(' ').unwrap_or(("", line));
+            unhex(last).map_or_else(|| line.to_string(), |doc| format!("{text} {}", document(&doc)))
+        });
+    }
+    let rest: Vec<&str> = lines.collect();
+    assert!(wrong.is_empty() && rest.is_empty(), "{} differ:\n{}\nmore: {rest:?}", wrong.len(), wrong.join("\n"));
+}
+
+/// The emitted reader's Time is a plain one, at the zone's offset, where Mongoid's is a TimeWithZone.
+fn plain_time(text: &str) -> String {
+    text.replace("ActiveSupport::TimeWithZone", "Time")
+}
+
+/// What loading `input` prints, for the `read` Mongoid's reader gives: that, and whether the driver gets back what it read.
+fn loaded(ty: &str, input: &str, read: &str, spinel: bool) -> String {
+    let refused = match ty {
+        "Array" => !read.starts_with('[') && read != "nil",
+        "Hash" => !read.starts_with('{') && read != "nil",
+        _ => false,
+    };
+    if refused {
+        return "raises TypeError".into();
+    }
+    if read.starts_with("raises") {
+        return read.into();
+    }
+    // Text its runtime can't read, which might be a time to Mongoid.
+    if spinel && ["Time", "DateTime", "Date"].contains(&ty) && ["\"0x1f\"", "\"1e3\"", "\"0\"", "\"64b7f0c2a1d3e4f5a6b7c8d9\""].contains(&input) {
+        return "raises ArgumentError".into();
+    }
+    // Spinel has no Integer past 64 bits.
+    if spinel && ty == "Integer" && ["1.0e+20", "BSON::Decimal128.new(\"1E+40\")"].contains(&input) {
+        return "raises RangeError".into();
+    }
+    // Such a field's list or document holds BigDecimals, which have no trailing zeros. The gem reads every Decimal128 as one.
+    let trimmed = spinel && input.contains("1.50") && input.starts_with(['[', '{']) && ["BSON::ObjectId", "Array", "Hash"].contains(&ty);
+    format!("{} | {}", plain_time(read), !trimmed)
+}
+
+/// A recording's lines for a type: the value, as Ruby, and what Mongoid made of it.
+fn section(recording: &'static str, ty: &str) -> Vec<(&'static str, &'static str)> {
+    let section = recording.split("\n== ").find(|s| s.lines().next() == Some(ty)).unwrap_or_default();
+    section.lines().filter_map(|line| line.split_once(" -> ")).collect()
+}
+
+/// The integers of `writes.expected` with what each is stored as, or the error.
+fn integers() -> Vec<(&'static str, &'static str)> {
+    let section = WRITES.split("\n== ").find(|s| s.starts_with("int32 and int64")).expect("the section");
+    let lines = section.lines().filter_map(|line| line.split_once(": "));
+    lines.filter(|(tons, _)| tons.parse::<i128>().is_ok()).collect()
+}
+
+/// Each document the census inserts, by its step.
+fn census() -> Vec<(&'static str, Vec<u8>)> {
+    let mut out = Vec::new();
+    for line in CENSUS.lines() {
+        let [step, "insert", command] = line.split(' ').collect::<Vec<_>>()[..] else { continue };
+        let command = unhex(command).expect("a command");
+        out.push((step, elements(field(&command, "documents").value)[0].value.to_vec()));
+    }
+    out
+}
+
+fn insert<'a>(census: &'a [(&str, Vec<u8>)], step: &str) -> &'a [u8] {
+    &census.iter().find(|(name, _)| *name == step).unwrap_or_else(|| panic!("no insert {step}")).1
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The bytes of a document in hex, or `None` for any other text.
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    let byte = |i: usize| text.get(i..i + 2).and_then(|pair| u8::from_str_radix(pair, 16).ok());
+    let bytes: Option<Vec<u8>> = (0..text.len()).step_by(2).map(byte).collect();
+    bytes.filter(|b| b.len() >= 5 && int32(b) as usize == b.len())
+}
+
+struct Element<'a> {
+    ty: u8,
+    key: &'a str,
+    value: &'a [u8],
+}
+
+fn int32(bytes: &[u8]) -> i32 {
+    i32::from_le_bytes(bytes[..4].try_into().unwrap())
+}
+
+fn date(bytes: &[u8]) -> i64 {
+    i64::from_le_bytes(bytes.try_into().unwrap())
+}
+
+fn elements(doc: &[u8]) -> Vec<Element<'_>> {
+    let (mut at, end) = (4, int32(doc) as usize - 1);
+    let mut out = Vec::new();
+    while at < end {
+        let key_end = at + 1 + doc[at + 1..].iter().position(|b| *b == 0).expect("the key's end");
+        let value = &doc[key_end + 1..];
+        let length = match doc[at] {
+            0x01 | 0x09 | 0x11 | 0x12 => 8,
+            0x02 | 0x0e => 4 + int32(value) as usize,
+            0x03 | 0x04 => int32(value) as usize,
+            0x05 => 5 + int32(value) as usize,
+            0x07 => 12,
+            0x08 => 1,
+            0x0a => 0,
+            0x10 => 4,
+            0x13 => 16,
+            other => panic!("BSON type {other:#x}"),
+        };
+        let key = std::str::from_utf8(&doc[at + 1..key_end]).expect("a key");
+        out.push(Element { ty: doc[at], key, value: &value[..length] });
+        at = key_end + 1 + length;
+    }
+    out
+}
+
+fn field<'a>(doc: &'a [u8], key: &str) -> Element<'a> {
+    elements(doc).into_iter().find(|e| e.key == key).unwrap_or_else(|| panic!("no {key} in {}", document(doc)))
+}
+
+/// `doc` with the fields `keep` answers for.
+fn only(doc: &[u8], keep: impl Fn(&str) -> bool) -> Vec<u8> {
+    let mut out = vec![0; 4];
+    for e in elements(doc).iter().filter(|e| keep(e.key)) {
+        out.push(e.ty);
+        out.extend(e.key.bytes().chain([0]).chain(e.value.iter().copied()));
+    }
+    out.push(0);
+    let length = (out.len() as i32).to_le_bytes();
+    out[..4].copy_from_slice(&length);
+    out
+}
+
+/// A document as the recordings write one.
+fn document(doc: &[u8]) -> String {
+    let fields: Vec<String> = elements(doc).iter().map(|e| format!("{}: {e}", e.key)).collect();
+    format!("{{{}}}", fields.join(", "))
+}
+
+impl std::fmt::Display for Element<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let v = self.value;
+        let text = |bytes: &[u8]| String::from_utf8(bytes[4..bytes.len() - 1].to_vec()).expect("UTF-8");
+        match self.ty {
+            0x01 => write!(f, "double {}", double(f64::from_le_bytes(v.try_into().unwrap()))),
+            0x02 => write!(f, "string {:?}", text(v)),
+            0x03 => f.write_str(&document(v)),
+            0x04 => write!(f, "[{}]", elements(v).iter().map(|e| e.to_string()).collect::<Vec<_>>().join(", ")),
+            0x07 if self.key == "_id" && hex(v) != "64b7f0c2a1d3e4f5a6b7c8d9" => f.write_str("objectId <id>"),
+            0x07 => write!(f, "objectId {}", hex(v)),
+            0x08 => write!(f, "bool {}", v[0] == 1),
+            0x09 => write!(f, "date {}", iso8601(date(v))),
+            0x0a => f.write_str("null"),
+            0x0e => write!(f, "symbol :{}", text(v)),
+            0x10 => write!(f, "int32 {}", int32(v)),
+            0x12 => write!(f, "int64 {}", date(v)),
+            0x13 => write!(f, "decimal {}", decimal(u128::from_le_bytes(v.try_into().unwrap()))),
+            other => write!(f, "type {other:#x} {}", hex(v)),
+        }
+    }
+}
+
+/// As Ruby writes a Float.
+fn double(value: f64) -> String {
+    if value.is_nan() || value.is_infinite() {
+        return if value.is_nan() { "NaN" } else if value > 0.0 { "Infinity" } else { "-Infinity" }.into();
+    }
+    if value.abs() < 1e15 {
+        return format!("{value:?}");
+    }
+    let text = format!("{value:e}");
+    let (digits, exponent) = text.split_once('e').unwrap();
+    format!("{digits}{}e+{exponent}", if digits.contains('.') { "" } else { ".0" })
+}
+
+/// A Decimal128 as its specification writes one.
+fn decimal(bits: u128) -> String {
+    let sign = if bits >> 127 == 1 { "-" } else { "" };
+    match bits >> 122 & 0x1f {
+        0x1f => return "NaN".into(),
+        0x1e => return format!("{sign}Infinity"),
+        _ => {}
+    }
+    let (digits, exponent) = ((bits & ((1 << 113) - 1)).to_string(), (bits >> 113 & 0x3fff) as i32 - 6176);
+    let scientific = exponent + digits.len() as i32 - 1;
+    if exponent > 0 || scientific < -6 {
+        let (first, rest) = digits.split_at(1);
+        let point = if rest.is_empty() { "" } else { "." };
+        return format!("{sign}{first}{point}{rest}E{scientific:+}");
+    }
+    if exponent == 0 {
+        return format!("{sign}{digits}");
+    }
+    let places = -exponent as usize;
+    let digits = format!("{digits:0>width$}", width = places + 1);
+    let (whole, fraction) = digits.split_at(digits.len() - places);
+    format!("{sign}{whole}.{fraction}")
+}
+
+fn iso8601(ms: i64) -> String {
+    let (days, ms) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
+    // Howard Hinnant's civil_from_days.
+    let z = days + 719_468;
+    let (era, doe) = (z.div_euclid(146_097), z.rem_euclid(146_097));
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let (h, m, s) = (ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60);
+    format!("{year:04}-{month:02}-{day:02}T{h:02}:{m:02}:{s:02}.{:03}000Z", ms % 1000)
+}

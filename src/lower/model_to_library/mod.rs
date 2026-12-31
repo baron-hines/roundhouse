@@ -2881,6 +2881,7 @@ fn build_methods_with_finder_inputs(
             methods.retain(|m| !schema::HYDRATION_METHODS.contains(&m.name.as_str()));
             if runtime_relation == RuntimeRelation::Present {
                 crate::lower::document_accessors::replace(&mut methods, model, table, &schema::virtual_writer_fields(model, table));
+                crate::lower::mongoid_codec::push(&mut methods, model, table);
             }
         }
         // Per-model Level-3 adapter primitives (`_adapter_find_by_id`, etc.)

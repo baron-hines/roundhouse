@@ -1,0 +1,417 @@
+Recorded by loads.rb. Don't edit.
+
+== String
+nil -> nil
+"" -> ""
+"abc" -> "abc"
+"12" -> "12"
+"12.5" -> "12.5"
+" 12 " -> " 12 "
+"1_000" -> "1_000"
+"0x1f" -> "0x1f"
+"1e3" -> "1e3"
+"true" -> "true"
+"0" -> "0"
+"2026-12-30" -> "2026-12-30"
+"2026-12-30T10:20:30.5+02:00" -> "2026-12-30T10:20:30.5+02:00"
+"30/12/2026" -> "30/12/2026"
+"12/30/2026" -> "12/30/2026"
+"64b7f0c2a1d3e4f5a6b7c8d9" -> "64b7f0c2a1d3e4f5a6b7c8d9"
+0 -> "0"
+1 -> "1"
+12 -> "12"
+1099511627776 -> "1099511627776"
+12.7 -> "12.7"
+1.0 -> "1.0"
+1.0e+20 -> "1.0e+20"
+0.0 / 0.0 -> "NaN"
+true -> "true"
+false -> "false"
+Time.utc(2026, 12, 30, 23, 20, 30, 500000) -> "2026-12-30 23:20:30 UTC"
+BSON::Decimal128.new("1") -> "1.0"
+BSON::Decimal128.new("1.50") -> "1.5"
+BSON::Decimal128.new("1E+40") -> "10000000000000000000000000000000000000000.0"
+BSON::Decimal128.new("NaN") -> "NaN"
+BSON::ObjectId.from_string("64b7f0c2a1d3e4f5a6b7c8d9") -> "64b7f0c2a1d3e4f5a6b7c8d9"
+[] -> "[]"
+[1, BSON::Decimal128.new("1.50"), [Time.utc(2026, 12, 30)]] -> "[1, 0.15e1, [2026-12-30 00:00:00 UTC]]"
+{} -> "{}"
+{ "a" => 1, "b" => { "c" => BSON::Decimal128.new("1.50") } } -> "{\"a\" => 1, \"b\" => {\"c\" => 0.15e1}}"
+
+== Integer
+nil -> nil
+"" -> nil
+"abc" -> nil
+"12" -> 12
+"12.5" -> 12
+" 12 " -> 12
+"1_000" -> 1000
+"0x1f" -> 0
+"1e3" -> 1
+"true" -> nil
+"0" -> 0
+"2026-12-30" -> nil
+"2026-12-30T10:20:30.5+02:00" -> nil
+"30/12/2026" -> nil
+"12/30/2026" -> nil
+"64b7f0c2a1d3e4f5a6b7c8d9" -> nil
+0 -> 0
+1 -> 1
+12 -> 12
+1099511627776 -> 1099511627776
+12.7 -> 12
+1.0 -> 1
+1.0e+20 -> 100000000000000000000
+0.0 / 0.0 -> raises FloatDomainError
+true -> nil
+false -> nil
+Time.utc(2026, 12, 30, 23, 20, 30, 500000) -> 1798672830
+BSON::Decimal128.new("1") -> 1
+BSON::Decimal128.new("1.50") -> 1
+BSON::Decimal128.new("1E+40") -> 10000000000000000000000000000000000000000
+BSON::Decimal128.new("NaN") -> raises FloatDomainError
+BSON::ObjectId.from_string("64b7f0c2a1d3e4f5a6b7c8d9") -> nil
+[] -> nil
+[1, BSON::Decimal128.new("1.50"), [Time.utc(2026, 12, 30)]] -> nil
+{} -> nil
+{ "a" => 1, "b" => { "c" => BSON::Decimal128.new("1.50") } } -> nil
+BSON::Timestamp.new(5, 1) -> nil
+
+== Float
+nil -> nil
+"" -> nil
+"abc" -> nil
+"12" -> 12.0
+"12.5" -> 12.5
+" 12 " -> 12.0
+"1_000" -> 1000.0
+"0x1f" -> 0.0
+"1e3" -> 1000.0
+"true" -> nil
+"0" -> 0.0
+"2026-12-30" -> nil
+"2026-12-30T10:20:30.5+02:00" -> nil
+"30/12/2026" -> nil
+"12/30/2026" -> nil
+"64b7f0c2a1d3e4f5a6b7c8d9" -> nil
+0 -> 0.0
+1 -> 1.0
+12 -> 12.0
+1099511627776 -> 1099511627776.0
+12.7 -> 12.7
+1.0 -> 1.0
+1.0e+20 -> 1.0e+20
+0.0 / 0.0 -> NaN
+true -> nil
+false -> nil
+Time.utc(2026, 12, 30, 23, 20, 30, 500000) -> 1798672830.5
+BSON::Decimal128.new("1") -> 1.0
+BSON::Decimal128.new("1.50") -> 1.5
+BSON::Decimal128.new("1E+40") -> 1.0e+40
+BSON::Decimal128.new("NaN") -> NaN
+BSON::ObjectId.from_string("64b7f0c2a1d3e4f5a6b7c8d9") -> nil
+[] -> nil
+[1, BSON::Decimal128.new("1.50"), [Time.utc(2026, 12, 30)]] -> nil
+{} -> nil
+{ "a" => 1, "b" => { "c" => BSON::Decimal128.new("1.50") } } -> nil
+BSON::Timestamp.new(5, 1) -> nil
+
+== BigDecimal
+nil -> nil
+"" -> nil
+"abc" -> nil
+"12" -> BigDecimal 12.0
+"12.5" -> BigDecimal 12.5
+" 12 " -> BigDecimal 12.0
+"1_000" -> BigDecimal 1000.0
+"0x1f" -> BigDecimal 0.0
+"1e3" -> BigDecimal 1000.0
+"true" -> nil
+"0" -> BigDecimal 0.0
+"2026-12-30" -> nil
+"2026-12-30T10:20:30.5+02:00" -> nil
+"30/12/2026" -> nil
+"12/30/2026" -> nil
+"64b7f0c2a1d3e4f5a6b7c8d9" -> nil
+0 -> BigDecimal 0.0
+1 -> BigDecimal 1.0
+12 -> BigDecimal 12.0
+1099511627776 -> BigDecimal 1099511627776.0
+12.7 -> BigDecimal 12.7
+1.0 -> BigDecimal 1.0
+1.0e+20 -> BigDecimal 100000000000000000000.0
+0.0 / 0.0 -> BigDecimal NaN
+true -> nil
+false -> nil
+Time.utc(2026, 12, 30, 23, 20, 30, 500000) -> nil
+BSON::Decimal128.new("1") -> BigDecimal 1.0
+BSON::Decimal128.new("1.50") -> BigDecimal 1.5
+BSON::Decimal128.new("1E+40") -> BigDecimal 10000000000000000000000000000000000000000.0
+BSON::Decimal128.new("NaN") -> BigDecimal NaN
+BSON::ObjectId.from_string("64b7f0c2a1d3e4f5a6b7c8d9") -> nil
+[] -> nil
+[1, BSON::Decimal128.new("1.50"), [Time.utc(2026, 12, 30)]] -> nil
+{} -> nil
+{ "a" => 1, "b" => { "c" => BSON::Decimal128.new("1.50") } } -> nil
+BSON::Timestamp.new(5, 1) -> nil
+
+== Mongoid::Boolean
+nil -> nil
+"" -> nil
+"abc" -> nil
+"12" -> nil
+"12.5" -> nil
+" 12 " -> nil
+"1_000" -> nil
+"0x1f" -> nil
+"1e3" -> nil
+"true" -> true
+"0" -> false
+"2026-12-30" -> nil
+"2026-12-30T10:20:30.5+02:00" -> nil
+"30/12/2026" -> nil
+"12/30/2026" -> nil
+"64b7f0c2a1d3e4f5a6b7c8d9" -> nil
+0 -> false
+1 -> true
+12 -> nil
+1099511627776 -> nil
+12.7 -> nil
+1.0 -> true
+1.0e+20 -> nil
+0.0 / 0.0 -> nil
+true -> true
+false -> false
+Time.utc(2026, 12, 30, 23, 20, 30, 500000) -> nil
+BSON::Decimal128.new("1") -> true
+BSON::Decimal128.new("1.50") -> nil
+BSON::Decimal128.new("1E+40") -> nil
+BSON::Decimal128.new("NaN") -> nil
+BSON::ObjectId.from_string("64b7f0c2a1d3e4f5a6b7c8d9") -> nil
+[] -> nil
+[1, BSON::Decimal128.new("1.50"), [Time.utc(2026, 12, 30)]] -> nil
+{} -> nil
+{ "a" => 1, "b" => { "c" => BSON::Decimal128.new("1.50") } } -> nil
+BSON::Timestamp.new(5, 1) -> nil
+
+== Time
+nil -> nil
+"" -> nil
+"abc" -> nil
+"0x1f" -> nil
+"1e3" -> nil
+"true" -> nil
+"0" -> nil
+"2026-12-30" -> ActiveSupport::TimeWithZone 2026-12-30T00:00:00.000000Z
+"2026-12-30T10:20:30.5+02:00" -> ActiveSupport::TimeWithZone 2026-12-30T08:20:30.500000Z
+"30/12/2026" -> ActiveSupport::TimeWithZone 2026-12-30T00:00:00.000000Z
+"12/30/2026" -> nil
+"64b7f0c2a1d3e4f5a6b7c8d9" -> nil
+0 -> nil
+1 -> nil
+12 -> nil
+1099511627776 -> nil
+12.7 -> nil
+1.0 -> nil
+1.0e+20 -> nil
+0.0 / 0.0 -> nil
+true -> nil
+false -> nil
+Time.utc(2026, 12, 30, 23, 20, 30, 500000) -> ActiveSupport::TimeWithZone 2026-12-30T23:20:30.500000Z
+BSON::Decimal128.new("1") -> nil
+BSON::Decimal128.new("1.50") -> nil
+BSON::Decimal128.new("1E+40") -> nil
+BSON::Decimal128.new("NaN") -> nil
+BSON::ObjectId.from_string("64b7f0c2a1d3e4f5a6b7c8d9") -> nil
+[] -> nil
+[1, BSON::Decimal128.new("1.50"), [Time.utc(2026, 12, 30)]] -> nil
+{} -> nil
+{ "a" => 1, "b" => { "c" => BSON::Decimal128.new("1.50") } } -> nil
+BSON::Timestamp.new(5, 1) -> ActiveSupport::TimeWithZone 1970-01-01T00:00:05.000000Z
+
+== DateTime
+nil -> nil
+"" -> nil
+"abc" -> nil
+"0x1f" -> nil
+"1e3" -> nil
+"true" -> nil
+"0" -> nil
+"2026-12-30" -> DateTime 2026-12-30T00:00:00.000000+00:00
+"2026-12-30T10:20:30.5+02:00" -> DateTime 2026-12-30T08:20:30.500000+00:00
+"30/12/2026" -> DateTime 2026-12-30T00:00:00.000000+00:00
+"12/30/2026" -> nil
+"64b7f0c2a1d3e4f5a6b7c8d9" -> nil
+0 -> nil
+1 -> nil
+12 -> nil
+1099511627776 -> nil
+12.7 -> nil
+1.0 -> nil
+1.0e+20 -> nil
+0.0 / 0.0 -> nil
+true -> nil
+false -> nil
+Time.utc(2026, 12, 30, 23, 20, 30, 500000) -> DateTime 2026-12-30T23:20:30.500000+00:00
+BSON::Decimal128.new("1") -> nil
+BSON::Decimal128.new("1.50") -> nil
+BSON::Decimal128.new("1E+40") -> nil
+BSON::Decimal128.new("NaN") -> nil
+BSON::ObjectId.from_string("64b7f0c2a1d3e4f5a6b7c8d9") -> nil
+[] -> nil
+[1, BSON::Decimal128.new("1.50"), [Time.utc(2026, 12, 30)]] -> nil
+{} -> nil
+{ "a" => 1, "b" => { "c" => BSON::Decimal128.new("1.50") } } -> nil
+BSON::Timestamp.new(5, 1) -> DateTime 1970-01-01T00:00:05.000000+00:00
+
+== Date
+nil -> nil
+"" -> nil
+"abc" -> nil
+"0x1f" -> nil
+"1e3" -> nil
+"true" -> nil
+"0" -> nil
+"2026-12-30" -> Date 2026-12-30
+"2026-12-30T10:20:30.5+02:00" -> Date 2026-12-30
+"30/12/2026" -> Date 2026-12-30
+"12/30/2026" -> nil
+"64b7f0c2a1d3e4f5a6b7c8d9" -> nil
+0 -> nil
+1 -> nil
+12 -> nil
+1099511627776 -> nil
+12.7 -> nil
+1.0 -> nil
+1.0e+20 -> nil
+0.0 / 0.0 -> nil
+true -> nil
+false -> nil
+Time.utc(2026, 12, 30, 23, 20, 30, 500000) -> Date 2026-12-30
+BSON::Decimal128.new("1") -> nil
+BSON::Decimal128.new("1.50") -> nil
+BSON::Decimal128.new("1E+40") -> nil
+BSON::Decimal128.new("NaN") -> nil
+BSON::ObjectId.from_string("64b7f0c2a1d3e4f5a6b7c8d9") -> nil
+[] -> nil
+[1, BSON::Decimal128.new("1.50"), [Time.utc(2026, 12, 30)]] -> nil
+{} -> nil
+{ "a" => 1, "b" => { "c" => BSON::Decimal128.new("1.50") } } -> nil
+BSON::Timestamp.new(5, 1) -> nil
+
+== BSON::ObjectId
+nil -> nil
+"" -> ""
+"abc" -> "abc"
+"12" -> "12"
+"12.5" -> "12.5"
+" 12 " -> " 12 "
+"1_000" -> "1_000"
+"0x1f" -> "0x1f"
+"1e3" -> "1e3"
+"true" -> "true"
+"0" -> "0"
+"2026-12-30" -> "2026-12-30"
+"2026-12-30T10:20:30.5+02:00" -> "2026-12-30T10:20:30.5+02:00"
+"30/12/2026" -> "30/12/2026"
+"12/30/2026" -> "12/30/2026"
+"64b7f0c2a1d3e4f5a6b7c8d9" -> "64b7f0c2a1d3e4f5a6b7c8d9"
+0 -> 0
+1 -> 1
+12 -> 12
+1099511627776 -> 1099511627776
+12.7 -> 12.7
+1.0 -> 1.0
+1.0e+20 -> 1.0e+20
+0.0 / 0.0 -> NaN
+true -> true
+false -> false
+Time.utc(2026, 12, 30, 23, 20, 30, 500000) -> Time 2026-12-30T23:20:30.500000Z
+BSON::Decimal128.new("1") -> BigDecimal 1.0
+BSON::Decimal128.new("1.50") -> BigDecimal 1.5
+BSON::Decimal128.new("1E+40") -> BigDecimal 10000000000000000000000000000000000000000.0
+BSON::Decimal128.new("NaN") -> BigDecimal NaN
+BSON::ObjectId.from_string("64b7f0c2a1d3e4f5a6b7c8d9") -> ObjectId 64b7f0c2a1d3e4f5a6b7c8d9
+[] -> []
+[1, BSON::Decimal128.new("1.50"), [Time.utc(2026, 12, 30)]] -> [1, BigDecimal 1.5, [Time 2026-12-30T00:00:00.000000Z]]
+{} -> {}
+{ "a" => 1, "b" => { "c" => BSON::Decimal128.new("1.50") } } -> {"a" => 1, "b" => {"c" => BigDecimal 1.5}}
+BSON::Timestamp.new(5, 1) -> Timestamp 5
+
+== Array
+nil -> nil
+"" -> ""
+"abc" -> "abc"
+"12" -> "12"
+"12.5" -> "12.5"
+" 12 " -> " 12 "
+"1_000" -> "1_000"
+"0x1f" -> "0x1f"
+"1e3" -> "1e3"
+"true" -> "true"
+"0" -> "0"
+"2026-12-30" -> "2026-12-30"
+"2026-12-30T10:20:30.5+02:00" -> "2026-12-30T10:20:30.5+02:00"
+"30/12/2026" -> "30/12/2026"
+"12/30/2026" -> "12/30/2026"
+"64b7f0c2a1d3e4f5a6b7c8d9" -> "64b7f0c2a1d3e4f5a6b7c8d9"
+0 -> 0
+1 -> 1
+12 -> 12
+1099511627776 -> 1099511627776
+12.7 -> 12.7
+1.0 -> 1.0
+1.0e+20 -> 1.0e+20
+0.0 / 0.0 -> NaN
+true -> true
+false -> false
+Time.utc(2026, 12, 30, 23, 20, 30, 500000) -> Time 2026-12-30T23:20:30.500000Z
+BSON::Decimal128.new("1") -> BigDecimal 1.0
+BSON::Decimal128.new("1.50") -> BigDecimal 1.5
+BSON::Decimal128.new("1E+40") -> BigDecimal 10000000000000000000000000000000000000000.0
+BSON::Decimal128.new("NaN") -> BigDecimal NaN
+BSON::ObjectId.from_string("64b7f0c2a1d3e4f5a6b7c8d9") -> ObjectId 64b7f0c2a1d3e4f5a6b7c8d9
+[] -> []
+[1, BSON::Decimal128.new("1.50"), [Time.utc(2026, 12, 30)]] -> [1, BigDecimal 1.5, [Time 2026-12-30T00:00:00.000000Z]]
+{} -> {}
+{ "a" => 1, "b" => { "c" => BSON::Decimal128.new("1.50") } } -> {"a" => 1, "b" => {"c" => BigDecimal 1.5}}
+BSON::Timestamp.new(5, 1) -> Timestamp 5
+
+== Hash
+nil -> nil
+"" -> ""
+"abc" -> "abc"
+"12" -> "12"
+"12.5" -> "12.5"
+" 12 " -> " 12 "
+"1_000" -> "1_000"
+"0x1f" -> "0x1f"
+"1e3" -> "1e3"
+"true" -> "true"
+"0" -> "0"
+"2026-12-30" -> "2026-12-30"
+"2026-12-30T10:20:30.5+02:00" -> "2026-12-30T10:20:30.5+02:00"
+"30/12/2026" -> "30/12/2026"
+"12/30/2026" -> "12/30/2026"
+"64b7f0c2a1d3e4f5a6b7c8d9" -> "64b7f0c2a1d3e4f5a6b7c8d9"
+0 -> 0
+1 -> 1
+12 -> 12
+1099511627776 -> 1099511627776
+12.7 -> 12.7
+1.0 -> 1.0
+1.0e+20 -> 1.0e+20
+0.0 / 0.0 -> NaN
+true -> true
+false -> false
+Time.utc(2026, 12, 30, 23, 20, 30, 500000) -> Time 2026-12-30T23:20:30.500000Z
+BSON::Decimal128.new("1") -> BigDecimal 1.0
+BSON::Decimal128.new("1.50") -> BigDecimal 1.5
+BSON::Decimal128.new("1E+40") -> BigDecimal 10000000000000000000000000000000000000000.0
+BSON::Decimal128.new("NaN") -> BigDecimal NaN
+BSON::ObjectId.from_string("64b7f0c2a1d3e4f5a6b7c8d9") -> ObjectId 64b7f0c2a1d3e4f5a6b7c8d9
+[] -> []
+[1, BSON::Decimal128.new("1.50"), [Time.utc(2026, 12, 30)]] -> [1, BigDecimal 1.5, [Time 2026-12-30T00:00:00.000000Z]]
+{} -> {}
+{ "a" => 1, "b" => { "c" => BSON::Decimal128.new("1.50") } } -> {"a" => 1, "b" => {"c" => BigDecimal 1.5}}
+BSON::Timestamp.new(5, 1) -> Timestamp 5

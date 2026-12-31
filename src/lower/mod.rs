@@ -90,6 +90,7 @@ pub mod group_count;
 pub mod bool_fold;
 pub(crate) mod document_accessors;
 pub(crate) mod documents;
+pub(crate) mod mongoid_codec;
 pub mod friendly_id;
 pub mod generates_token_for;
 pub mod spliced_concern_bodies;

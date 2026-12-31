@@ -4,8 +4,9 @@
 //! Each field has an ivar of the column's name that holds what the document
 //! stores. `@__written` lists the stored names in the order they were first
 //! written, which is the order an insert writes them in, and tells a field
-//! assigned nil from one never assigned. `attributes` and `__stored` read the
-//! two, for the codec that will write a document.
+//! assigned nil from one never assigned. `@__kept` has the stored values no
+//! ivar holds as they are (`lower::mongoid_codec`), each until its field is
+//! assigned. `attributes` and `__stored` read the three.
 //!
 //! `new` follows Mongoid: the id and the fixed defaults first, then what it
 //! was given, in that order, then the defaults that are lambdas or `false`
@@ -28,7 +29,12 @@ use crate::ty::{FnTy, Param, ParamKind, Ty};
 /// `Base` answers for the ones it calls.
 const ROW_METHODS: &[&str] = &["fill_timestamps", "_clear_for_dup", "_settle_held_columns", "attributes_before_type_cast"];
 
-fn field_type(model: &Model, col: &Column) -> FieldType {
+pub(super) const APPLY_FIXED_DEFAULTS: &str = "__apply_fixed_defaults";
+pub(super) const APPLY_LATE_DEFAULTS: &str = "__apply_late_defaults";
+pub(super) const STORED: &str = "__stored";
+pub(super) const WRITTEN: &str = "__written";
+
+pub(super) fn field_type(model: &Model, col: &Column) -> FieldType {
     if let Storage::Document { types } = &model.storage
         && let Some(declared) = types.get(&col.name)
     {
@@ -94,12 +100,10 @@ fn default_method(col: &Column) -> String {
 
 /// The statements that store `value` in `col`. The cast comes first: a value it refuses leaves the field unwritten.
 fn write(model: &Model, col: &Column, value: &str) -> String {
-    let (name, stored) = (&col.name, col.name_in_database());
+    let (name, stored) = (&col.name, col.name_in_database().as_str());
     format!(
-        "@{name} = MongoidCast.{}({value})\n@__written.push({:?}) unless @__written.include?({:?})\n",
+        "@{name} = MongoidCast.{}({value})\n@__kept.delete({stored:?})\n@__written.push({stored:?}) unless @__written.include?({stored:?})\n",
         cast(field_type(model, col)),
-        stored.as_str(),
-        stored.as_str()
     )
 }
 
@@ -160,11 +164,24 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
     for col in columns() {
         line!("@{} = nil", col.name);
     }
-    line!("@__written = [\"_id\"]\n@id = BSON::ObjectId.new");
-    for col in fixed {
-        line!("{}", write(model, col, &literal(field_type(model, col), col.default.as_deref().unwrap_or_default())));
-    }
+    line!("@__written = []\n@__kept = {{}}");
+    // Not for a stored document, which `mongoid_codec` reads into the record.
+    line!("unless attrs.equal?(ActiveRecord::Base::HYDRATE_ATTRS)\n{APPLY_FIXED_DEFAULTS}");
     line!("attrs.each {{ |name, value| _assign_mass_attribute(name.to_s, value) }} unless attrs.nil?");
+    line!("{APPLY_LATE_DEFAULTS}");
+    if model_declares_after_initialize(model) {
+        line!("after_initialize");
+    }
+    line!("end\nend");
+
+    line!("def {APPLY_FIXED_DEFAULTS}\nunless @__written.include?(\"_id\")\n@id = BSON::ObjectId.new\n@__written.push(\"_id\")\nend");
+    for col in fixed {
+        let text = col.default.as_deref().unwrap_or_default();
+        line!("unless @__written.include?({:?})", col.name_in_database().as_str());
+        line!("{}end", write(model, col, &literal(field_type(model, col), text)));
+    }
+    line!("nil\nend");
+    line!("def {APPLY_LATE_DEFAULTS}");
     for col in &late {
         let stored = col.name_in_database();
         line!("unless @__written.include?({:?})", stored.as_str());
@@ -177,10 +194,7 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
         }
         line!("end");
     }
-    if model_declares_after_initialize(model) {
-        line!("after_initialize");
-    }
-    line!("end");
+    line!("nil\nend");
     for col in late.iter().filter(|c| c.default.is_none()) {
         line!("def {}\nnil\nend", default_method(col));
     }
@@ -205,7 +219,8 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
     for col in columns() {
         line!("{}{}", arm(col), read(field_type(model, col), &format!("@{}", col.name)));
     }
-    line!("else nil\nend\nend");
+    // Not a copy of a list or a document, which the program may change in place.
+    line!("else\nkept = @__kept[name.to_s]\nkept.is_a?(BSON::Decimal128) ? kept.to_big_decimal : kept\nend\nend");
 
     line!("def []=(name, value)\ncase name.to_s");
     for col in columns() {
@@ -213,13 +228,16 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
     }
     line!("else _unknown_mass_attribute(name.to_s)\nend\nvalue\nend");
 
-    line!("def __stored(name)\ncase name");
+    line!("def {STORED}(name)\nreturn @__kept[name] if @__kept.key?(name)\ncase name");
     for col in columns() {
         line!("when {:?} then @{}", col.name_in_database().as_str(), col.name);
     }
     line!("else nil\nend\nend");
-    line!("def __written\n@__written\nend");
-    line!("def _clear_key_for_dup\n@id = BSON::ObjectId.new\n@__written = @__written.dup\nnil\nend");
+    line!("def {WRITTEN}\n@__written\nend");
+    // A copy is a new document, so its fields hold the cast of what was stored: only the names no field has are kept.
+    let declared = columns().map(|c| format!("{:?}", c.name_in_database().as_str())).collect::<Vec<_>>().join(", ");
+    line!("def _clear_key_for_dup\n@id = BSON::ObjectId.new\n@__written = @__written.dup");
+    line!("@__kept = @__kept.reject {{ |name, _value| [{declared}].include?(name) }}\nnil\nend");
     line!("def attributes\nfound = {{}}\n@__written.each {{ |name| found[name] = __stored(name) }}\nfound\nend");
 
     // By its writer, which may be the model's own.
@@ -272,10 +290,10 @@ fn signature(model: &Model, table: &Table, name: &str) -> Ty {
         })),
         "[]" => fn_sig(vec![(sym("name"), name_or_symbol())], Ty::Untyped),
         "[]=" => fn_sig(vec![(sym("name"), name_or_symbol()), (sym("value"), Ty::Untyped)], Ty::Untyped),
-        "__stored" => fn_sig(vec![(sym("name"), Ty::Str)], Ty::Untyped),
-        "__written" => fn_sig(vec![], Ty::Array { elem: Ty::Str.into() }),
+        STORED => fn_sig(vec![(sym("name"), Ty::Str)], Ty::Untyped),
+        WRITTEN => fn_sig(vec![], Ty::Array { elem: Ty::Str.into() }),
         "attributes" => fn_sig(vec![], Ty::Hash { key: Ty::Str.into(), value: Ty::Untyped.into() }),
-        "_clear_key_for_dup" => fn_sig(vec![], Ty::Nil),
+        "_clear_key_for_dup" | APPLY_FIXED_DEFAULTS | APPLY_LATE_DEFAULTS => fn_sig(vec![], Ty::Nil),
         "_assign_mass_attribute" => fn_sig(vec![(sym("name"), Ty::Str), (sym("value"), Ty::Untyped)], Ty::Nil),
         "_unknown_mass_attribute" => fn_sig(vec![(sym("name"), Ty::Str)], Ty::Nil),
         "_assign_attributes_hash" => fn_sig(vec![(sym("attributes"), Ty::Untyped)], Ty::Nil),
@@ -287,23 +305,28 @@ fn signature(model: &Model, table: &Table, name: &str) -> Ty {
     }
 }
 
-/// Put the document's methods in place of those the columns were given.
-pub(crate) fn replace(methods: &mut Vec<MethodDef>, model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) {
-    let src = source(model, table, virtuals);
-    let (parsed, diags) =
-        crate::ingest::prism::scope(|| crate::ingest::ingest_library_classes(src.as_bytes(), "<document_accessors>"));
-    let mut written: Vec<MethodDef> = match parsed {
+/// The methods of the one class `src` declares, which is `what`; none, once reported, where it doesn't parse.
+pub(super) fn parse(src: &str, file: &str, what: &str) -> Vec<MethodDef> {
+    let (parsed, diags) = crate::ingest::prism::scope(|| crate::ingest::ingest_library_classes(src.as_bytes(), file));
+    match parsed {
         Ok(classes) if diags.is_empty() => classes.into_iter().flat_map(|c| c.into_methods()).collect(),
         Ok(_) => {
-            let what = format!("the accessors of `{}`", model.name.0);
-            crate::ingest::survey::record_synthesis_failure("<document_accessors>", &what, &diags);
-            return;
+            crate::ingest::survey::record_synthesis_failure(file, what, &diags);
+            Vec::new()
         }
         Err(err) => {
             crate::ingest::survey::record(&err);
-            return;
+            Vec::new()
         }
-    };
+    }
+}
+
+/// Put the document's methods in place of those the columns were given.
+pub(crate) fn replace(methods: &mut Vec<MethodDef>, model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) {
+    let mut written = parse(&source(model, table, virtuals), "<document_accessors>", &format!("the accessors of `{}`", model.name.0));
+    if written.is_empty() {
+        return;
+    }
     for method in &mut written {
         let name = method.name.as_str().to_string();
         method.signature = Some(signature(model, table, &name));

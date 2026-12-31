@@ -77,7 +77,7 @@ jobs:
       - name: Mongoid and MongoDB tests
         run: |
           spinel --version
-          tests="--test mongoid_baseline --test mongoid_ingest --test mongoid_cast_runtime --test runtime_src_integration"
+          tests="--test mongoid_baseline --test mongoid_ingest --test mongoid_cast_runtime --test mongoid_codec_runtime --test runtime_src_integration"
           for file in tests/*_mongo_runtime.rs; do
             tests="$tests --test $(basename "$file" .rs)"
           done

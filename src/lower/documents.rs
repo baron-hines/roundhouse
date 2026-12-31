@@ -9,9 +9,10 @@
 
 use crate::app::App;
 use crate::diagnostic::{Diagnostic, DiagnosticKind};
-use crate::dialect::{MethodReceiver, Model, ModelBodyItem};
+use crate::dialect::{MethodDef, MethodReceiver, Model, ModelBodyItem};
 use crate::expr::{Expr, ExprNode, Literal};
 use crate::ident::{ClassId, Symbol};
+use crate::lower::mongoid_codec;
 use crate::span::Span;
 use crate::ty::Ty;
 
@@ -38,8 +39,13 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for (i, model) in documents.iter().enumerate() {
         let name = model.name.0.as_str();
-        // In place of the other: a class has one error, and this one stays once there is a runtime.
+        let columns = app.schema.tables.get(&model.table.0).into_iter().flat_map(|table| &table.columns);
+        let taken = columns.flat_map(|c| [Some(&c.name), c.stored_name.as_ref()]).flatten().find(|f| mongoid_codec::is_generated(f.as_str()));
+        // In place of the last: a class has one error, and the others stay once there is a runtime.
         out.push(match documents[..i].iter().find(|first| first.table == model.table) {
+            _ if let Some(field) = taken => {
+                Diagnostic::unsupported(model.span, None, "Mongoid field", format!("`{field}` of {name}: every document has a method of its own by that name"))
+            }
             Some(first) => {
                 let detail = format!("{name} and {} are both kept in `{}`: one collection has one model", first.name.0, model.table.0);
                 Diagnostic::unsupported(model.span, None, "Mongoid collection", detail)
@@ -55,6 +61,14 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
                 out.push(Diagnostic::unsupported(expr.span, target.clone(), construct.clone(), detail.clone()));
             }
         }
+        for method in model.methods() {
+            generated(method, name, &mut out);
+            // A loaded document is made by `new` here, and by no constructor in Mongoid.
+            if method.name.as_str() == "initialize" && method.receiver == MethodReceiver::Instance {
+                let detail = format!("the `initialize` of {name}, which Mongoid does not run when it loads one");
+                out.push(Diagnostic::unsupported(method.name_span, None, "Mongoid", detail));
+            }
+        }
         for (span, assoc) in model.spanned_associations() {
             out.push(Diagnostic::unsupported(span, None, "Mongoid relation", format!("`{}` of {name}", assoc.name())));
         }
@@ -67,6 +81,12 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
         let span = class.parent_span;
         out.push(Diagnostic::unsupported(span, None, "Mongoid inheritance", format!("{} is a subclass of a document", class.name.0)));
     }
+    // A document's own class answers before a module it includes.
+    for module in app.library_classes.iter().filter(|c| c.is_module) {
+        for method in module.methods() {
+            generated(method, module.name.0.as_str(), &mut out);
+        }
+    }
     for fixture in app.fixtures.iter().filter(|f| is_document(&f.class_id())) {
         let detail = format!("test/fixtures/{}.yml loads documents", fixture.path);
         out.push(Diagnostic::unsupported(Span::synthetic(), None, "Mongoid fixture file", detail));
@@ -76,6 +96,14 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
         uncovered(app, body, own, &documents, &mut out);
     });
     out
+}
+
+/// Refuses a method the app gives a name `mongoid_codec` or `document_accessors` gives one of theirs.
+fn generated(method: &MethodDef, owner: &str, out: &mut Vec<Diagnostic>) {
+    if mongoid_codec::is_generated(method.name.as_str()) {
+        let detail = format!("`{}` of {owner}: every document has a method of its own by that name", method.name);
+        out.push(Diagnostic::unsupported(method.name_span, None, "Mongoid", detail));
+    }
 }
 
 /// The Ruby emit's own refusal of a document app. At no location, which keeps every route of a futamura tree on Rails

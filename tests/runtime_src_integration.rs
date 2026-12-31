@@ -1691,7 +1691,8 @@ fn every_runtime_method_body_concretely_typed() {
     // record to the block, as `find_or_create_by` does.
     // MEASURED 1800 with Mongoid's casts (mongoid/cast.rb), +97: a cast is given a value of any class, asks which it is and
     // takes a list's and a document's elements the same way.
-    const CEILING: usize = 1800;
+    // MEASURED 1845 with Mongoid's codec (mongoid/codec.rb), +45: a stored value is of any class, as an assigned one is.
+    const CEILING: usize = 1845;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"
