@@ -365,6 +365,27 @@ fn solid_cable_is_an_error() {
     }
 }
 
+/// A client that is replaced or closed leaves no connections behind, and none is closed twice.
+#[test]
+fn the_store_closes_the_client_it_had() {
+    let (tree, _) = tiny_mongoid().emit(BuildTarget::Ruby);
+    let driver = "module MongoDriver\n  def self.open(uri) = uri.empty? ? raise(\"refused\") : uri.tap { puts \"open \" + uri }\n  def self.close(client) = puts(\"close \" + client)\nend\n";
+    std::fs::write(tree.join("runtime/mongo_driver.rb"), driver).unwrap();
+    let program = r##"
+require "./runtime/mongoid/store"
+Mongoid::Store.configure("a")
+begin
+  Mongoid::Store.configure("")
+rescue => e
+  puts e.message
+end
+Mongoid::Store.configure("b")
+2.times { Mongoid::Store.close }
+Mongoid::Store.configure("c")
+"##;
+    assert_eq!(ruby_in(&tree, program, &[]), "open a\nrefused\nopen b\nclose a\nclose b\nopen c\n");
+}
+
 /// Plan D10: one app has one kind of model.
 #[test]
 fn an_activerecord_model_beside_a_document_is_an_error() {
