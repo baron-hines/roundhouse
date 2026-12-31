@@ -583,8 +583,8 @@ fn loaded(ty: &str, input: &str, read: &str, spinel: bool) -> String {
     if spinel && ty == "Integer" && ["1.0e+20", "BSON::Decimal128.new(\"1E+40\")"].contains(&input) {
         return "raises RangeError".into();
     }
-    // Such a field's list or document holds BigDecimals, which have no trailing zeros. The gem reads every Decimal128 as one.
-    let trimmed = spinel && input.contains("1.50") && input.starts_with(['[', '{']) && ["BSON::ObjectId", "Array", "Hash"].contains(&ty);
+    // A list or document is held with BigDecimals, which have no trailing zeros. The gem reads every Decimal128 as one.
+    let trimmed = spinel && input.contains("1.50") && input.starts_with(['[', '{']);
     format!("{} | {}", plain_time(read), !trimmed)
 }
 
