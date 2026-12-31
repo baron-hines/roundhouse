@@ -164,10 +164,20 @@ pub fn on_spinel(test: &str, app: emit_and_run::Overlay, program: &str) -> Optio
     let (tree, errors) = app.emit(BuildTarget::Spinel);
     unsaved_only(&errors);
     let driver = spinel_mongo(test, &tree)?;
+    // What `has_secure_password` hashes with, by the release its spin.toml names.
+    let bcrypt = checkout(&tree, "spinel-bcrypt", "https://github.com/roundhouse-rb/spinel-bcrypt", "v0.1.1");
+    let objects = ["crypt_blowfish", "sp_bcrypt"].map(|name| {
+        let cc = Command::new("cc").args(["-O2", "-c", &format!("{name}.c")]).current_dir(&bcrypt).output().expect("cc");
+        assert!(cc.status.success(), "{name}.c: {}", String::from_utf8_lossy(&cc.stderr));
+        bcrypt.join(format!("{name}.o"))
+    });
     std::fs::write(tree.join("contract.rb"), program).expect("write contract.rb");
     let compiled = Command::new(&compiler)
         .arg("-I")
         .arg(&driver)
+        .arg("-I")
+        .arg(&bcrypt)
+        .args(objects.iter().flat_map(|object| ["--link".as_ref(), object.as_os_str()]))
         .args(["--rbs", ".", "contract.rb", "-o", "contract"])
         .current_dir(&*tree)
         .output()
@@ -283,14 +293,18 @@ fn spinel_mongo(test: &str, tree: &Path) -> Option<PathBuf> {
         missing(test, "SPINEL_MONGO_REPO and SPINEL_MONGO_REF don't name the driver");
         return None;
     };
-    let dir = tree.join("spinel-mongo");
+    Some(checkout(tree, "spinel-mongo", &repo, &version))
+}
+
+fn checkout(tree: &Path, name: &str, repo: &str, version: &str) -> PathBuf {
+    let dir = tree.join(name);
     let cloned = Command::new("git")
-        .args(["-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--branch", &version, &repo])
+        .args(["-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--branch", version, repo])
         .arg(&dir)
         .output()
         .expect("git");
     assert!(cloned.status.success(), "clone {repo} at {version}: {}", String::from_utf8_lossy(&cloned.stderr));
-    Some(dir)
+    dir
 }
 
 fn missing(test: &str, what: &str) {

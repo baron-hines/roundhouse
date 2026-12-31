@@ -73,14 +73,21 @@ fn cast(ty: FieldType) -> &'static str {
     }
 }
 
-/// What the reader answers for the stored `value`.
-fn read(ty: FieldType, value: &str) -> String {
-    match ty {
-        FieldType::BigDecimal => format!("MongoidCast.decimal_value({value})"),
+/// What the reader answers for the field.
+fn read(model: &Model, col: &Column) -> String {
+    let value = ivar(col);
+    // What the record holds as it came is read again: a NaN raises here, not when it is loaded.
+    let or_kept = |reader: &str, held: String| {
+        let stored = col.name_in_database();
+        format!("{value}.nil? && @__kept.key?({0:?}) ? MongoidCodec.{reader}(@__kept[{0:?}]) : {held}", stored.as_str())
+    };
+    match field_type(model, col) {
+        FieldType::Integer => or_kept("integer", value.clone()),
+        FieldType::BigDecimal => or_kept("decimal_read", format!("MongoidCast.decimal_value({value})")),
         FieldType::Date => format!("MongoidCast.date_value({value})"),
         FieldType::Time => format!("MongoidCast.time_value({value})"),
         FieldType::DateTime => format!("MongoidCast.datetime_value({value})"),
-        _ => value.to_string(),
+        _ => value,
     }
 }
 
@@ -254,7 +261,7 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
         let ty = field_type(model, col);
         let ivar = ivar(col);
         for name in names(col) {
-            line!("def {name}\n{}\nend", read(ty, &ivar));
+            line!("def {name}\n{}\nend", read(model, col));
             line!("def {name}=(value)\n{}end", write(model, col, "value"));
             // Of the value as stored: text in an Integer field is there, though the reader answers nil.
             line!("def {name}?\n!ActiveSupport.blank?({STORED}({:?}))\nend", col.name_in_database().as_str());
@@ -274,7 +281,7 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
 
     line!("def [](name)\ncase name.to_s");
     for col in columns() {
-        line!("{}{}", arm(col), read(field_type(model, col), &ivar(col)));
+        line!("{}{}", arm(col), read(model, col));
     }
     // Not a copy of a list or a document, which the program may change in place.
     line!("else\nreturn MongoidCast.nested(attributes, name.to_s) if name.to_s.include?(\".\")\nkept = @__kept[name.to_s]\nkept.is_a?(BSON::Decimal128) ? kept.to_big_decimal : kept\nend\nend");
@@ -297,6 +304,17 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
     line!("def {WRITTEN}\n@__written\nend");
     line!("def {KEEP}(name, value)\n@__kept[name] = value\n@__written.push(name)\nnil\nend");
     line!("def attributes\nfound = {{}}\n@__written.each {{ |name| found[name] = __stored(name) }}\nfound\nend");
+    // The runtime's own looks for the variable `@name`, which here is the app's. Of what a field was given, only
+    // `numericality:` keeps more than is stored.
+    line!("def read_attribute_before_type_cast(name)\ncase name.to_s");
+    for col in columns() {
+        let given = checked_as_given(model, col);
+        let read = if given { format!("{}_before_type_cast", col.name) } else { format!("{STORED}({:?})", col.name_in_database().as_str()) };
+        line!("{}{read}", arm(col));
+    }
+    line!("else {STORED}(name.to_s)\nend\nend");
+    // A new document's defaults are among its changes.
+    line!("def self._new_record_defaults_snapshot\n{{}}\nend");
     line!("def has_attribute?(name)\n@__written.include?(name.to_s)\nend");
     for name in ["attribute_names", "self.attribute_names"] {
         line!("def {name}\n[{}]\nend", attribute_names(table).join(", "));
@@ -364,6 +382,8 @@ fn signature(model: &Model, table: &Table, name: &str) -> Ty {
         "attributes" => fn_sig(vec![], Ty::Hash { key: Ty::Str.into(), value: Ty::Untyped.into() }),
         APPLY_FIXED_DEFAULTS | APPLY_LATE_DEFAULTS => fn_sig(vec![], Ty::Nil),
         KEEP => fn_sig(vec![(sym("name"), Ty::Str), (sym("value"), Ty::Untyped)], Ty::Nil),
+        "read_attribute_before_type_cast" => fn_sig(vec![(sym("name"), name_or_symbol())], Ty::Untyped),
+        "_new_record_defaults_snapshot" => fn_sig(vec![], Ty::Hash { key: Ty::Str.into(), value: Ty::Untyped.into() }),
         "has_attribute?" => fn_sig(vec![(sym("name"), name_or_symbol())], Ty::Bool),
         "attribute_names" => fn_sig(vec![], Ty::Array { elem: Ty::Str.into() }),
         "dup" | "clone" => fn_sig(vec![], Ty::Class { id: model.name.clone(), args: vec![].into() }),

@@ -4799,7 +4799,7 @@ fn date_method(method: &Symbol, args: &[crate::expr::Expr]) -> Option<Ty> {
             id: ClassId(Symbol::from("Range")),
             args: vec![date()].into(),
         },
-        "year" | "month" | "mon" | "day" | "mday" | "wday" | "yday" | "cweek" | "cwyear" | "cwday" if zero => Ty::Int,
+        "year" | "month" | "mon" | "day" | "mday" | "wday" | "yday" | "jd" | "cweek" | "cwyear" | "cwday" if zero => Ty::Int,
         "<=>" if args.len() == 1 => Ty::Int,
         "iso8601" | "xmlschema" | "to_s" | "strftime" | "inspect" => Ty::Str,
         "to_fs" | "to_formatted_s" if crate::lower::time_current::date_format_answered(args) => Ty::Str,

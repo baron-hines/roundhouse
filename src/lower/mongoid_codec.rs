@@ -43,9 +43,9 @@ pub(crate) fn is_generated(name: &str) -> bool {
 fn load(model: &Model, col: &Column) -> String {
     let (reader, own) = match field_type(model, col) {
         FieldType::String => ("string", "value.is_a?(String)"),
-        FieldType::Integer => ("integer", "value.is_a?(Integer)"),
+        FieldType::Integer => ("held_integer", "value.is_a?(Integer)"),
         FieldType::Float => ("float", "value.is_a?(Float)"),
-        FieldType::BigDecimal => ("decimal", "value.is_a?(BSON::Decimal128)"),
+        FieldType::BigDecimal => ("held_decimal", "value.is_a?(BSON::Decimal128)"),
         FieldType::Boolean => ("boolean", "value == true || value == false"),
         FieldType::Time | FieldType::DateTime => ("time", "value.is_a?(Time)"),
         FieldType::Date => ("date", "value.is_a?(Time)"),

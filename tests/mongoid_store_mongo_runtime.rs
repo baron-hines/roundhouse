@@ -7,7 +7,7 @@
 //! it with spinel-mongo. Each must print exactly `EXPECTED`, so the two agree.
 //! `both_files_declare_the_same_driver` needs none of that.
 //!
-//!   SPINEL_MONGO_REPO=https://github.com/baron-hines/spinel-mongo SPINEL_MONGO_REF=v0.3.0 \
+//!   SPINEL_MONGO_REPO=https://github.com/baron-hines/spinel-mongo SPINEL_MONGO_REF=v0.3.1 \
 //!   ROUNDHOUSE_MONGO_TEST_URL=mongodb://127.0.0.1:27017 \
 //!   cargo test --test mongoid_store_mongo_runtime
 //!

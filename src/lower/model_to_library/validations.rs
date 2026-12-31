@@ -551,7 +551,7 @@ fn secure_password_checks(model: &Model, attr: &Symbol) -> Vec<Expr> {
     let human = model.human_attribute_name(attr.as_str());
     let msgs = Messages(Some(model), None, None);
     let plain = ivar(attr);
-    let digest = ivar(&crate::lower::secure_password::digest_column(model, attr));
+    let digest = crate::lower::secure_password::Digest::of(model, attr).read();
     let confirmation = ivar(&Symbol::from(format!("{}_confirmation", attr.as_str())));
     let blank = |e: Expr| bool_op(BoolOpKind::Or, send(e.clone(), "nil?", vec![]), send(e, "empty?", vec![]));
     let not = |e: Expr| Expr::new(

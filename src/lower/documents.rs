@@ -14,6 +14,7 @@ use crate::expr::{Expr, ExprNode, Literal};
 use crate::ident::{ClassId, Symbol};
 use crate::lower::document_accessors::{field_type, has_text_reader};
 use crate::lower::mongoid_codec;
+use crate::lower::secure_password::declared_attr;
 use crate::span::Span;
 use crate::ty::Ty;
 
@@ -26,6 +27,9 @@ const UNCOVERED: &[(&str, &[&str])] = &[
     ("raw SQL", &["find_by_sql", "count_by_sql", "connection"]),
     ("insert_all", &["insert", "insert!", "insert_all", "insert_all!", "upsert", "upsert_all"]),
     ("lock!", &["lock", "lock!", "with_lock"]),
+    // Their accessors keep a column's variable, which a field has not.
+    ("encrypts", &["encrypts"]),
+    ("has_json", &["has_json"]),
 ];
 
 /// The query methods whose String argument is SQL.
@@ -136,6 +140,24 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
                 };
                 out.push(Diagnostic::unsupported(span, None, "Mongoid validation", format!("`{attr}` of {name}: {why}")));
             }
+        }
+        let passwords = model.body.iter().filter_map(|item| match item {
+            ModelBodyItem::Unknown { expr, .. } => match &*expr.node {
+                ExprNode::Send { recv: None, method, args, .. } if method.as_str() == "has_secure_password" => Some((expr.span, declared_attr(args))),
+                _ => None,
+            },
+            _ => None,
+        });
+        for (i, (span, attr)) in passwords.enumerate() {
+            let why = if has_field(app, model, &attr) {
+                // Its writer would store the password as it was given.
+                "a field has that name"
+            } else if i > 0 {
+                "a document has one"
+            } else {
+                continue;
+            };
+            out.push(Diagnostic::unsupported(span, None, "has_secure_password", format!("`{attr}` of {name}: {why}")));
         }
         for (span, assoc) in model.spanned_associations() {
             out.push(Diagnostic::unsupported(span, None, "Mongoid relation", format!("`{}` of {name}", assoc.name())));
