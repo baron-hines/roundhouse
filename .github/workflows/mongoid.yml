@@ -48,6 +48,8 @@ jobs:
       # bson first: mongo takes any 5.x, and would pick the newest.
       - run: gem install --no-document bson -v 5.2.1
       - run: gem install --no-document mongo -v 2.26.0
+      # An emitted app's boot.rb opens its SQL database too.
+      - run: gem install --no-document sqlite3 -v 2.10.0
       - name: Read the pinned Spinel revision
         id: spinel
         run: echo "revision=$(cat .github/spinel-revision)" >> "$GITHUB_OUTPUT"

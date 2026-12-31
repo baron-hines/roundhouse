@@ -257,9 +257,9 @@ end
 #[test]
 fn documents_on_cruby() {
     let test = "documents_on_cruby";
-    let gem = Command::new("ruby").args(["-e", "require 'mongo'"]).output();
+    let gem = Command::new("ruby").args(["-e", "require 'mongo'; require 'sqlite3'"]).output();
     if !gem.is_ok_and(|out| out.status.success()) {
-        return missing(test, "this Ruby can't require the mongo gem");
+        return missing(test, "this Ruby can't require the mongo and sqlite3 gems");
     }
     let (tree, errors) = app().emit(BuildTarget::Ruby);
     unsaved_only(&errors);
