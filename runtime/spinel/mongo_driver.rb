@@ -16,9 +16,19 @@ module MongoDriver
     BSON::ObjectId.from_string(text)
   end
 
-  # Connects on first use, so a server that is down shows there.
+  # Connects on first use, so a server that is down shows there. The driver
+  # quotes a URI it can't parse, whole when what it can't parse is where the
+  # password is: one with a user or a password is refused without its text.
   def self.open(uri)
-    Mongo::Client.new(uri)
+    client = nil
+    begin
+      client = Mongo::Client.new(uri)
+    rescue Mongo::Error::InvalidURI => e
+      raise e unless uri.include?("@")
+    end
+    # Not in the rescue, where the driver's error would come along as the cause.
+    raise "The MongoDB URI is not valid. It is not shown, as it may hold a password: check its scheme (mongodb://), and that the user, the password and the database are percent-encoded" if client.nil?
+    client
   end
 
   def self.close(client)

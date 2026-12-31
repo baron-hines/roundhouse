@@ -95,7 +95,7 @@ fn has_merge_key(value: &serde_yaml_ng::Value) -> bool {
 /// Apply YAML merge keys (`<<:`) to a fixed point so transitive merges
 /// (e.g. `test.circles` merging `*circles` which itself merges `*default`)
 /// inherit keys from all ancestor anchors.
-fn apply_merges_deep(doc: &mut serde_yaml_ng::Value) -> Result<(), serde_yaml_ng::Error> {
+pub(super) fn apply_merges_deep(doc: &mut serde_yaml_ng::Value) -> Result<(), serde_yaml_ng::Error> {
     for _ in 0..16 {
         doc.apply_merge()?;
         if !has_merge_key(doc) {
@@ -379,7 +379,7 @@ fn is_non_structural_erb(code: &str) -> bool {
     })
 }
 
-fn control_tag(text: &str) -> Option<usize> {
+pub(super) fn control_tag(text: &str) -> Option<usize> {
     let mut from = 0;
     while let Some(i) = text[from..].find("<%").map(|i| i + from) {
         match text.as_bytes().get(i + 2) {
@@ -429,7 +429,7 @@ fn erb_as_values(text: &str) -> String {
 
 /// Where `key:` starts a line (unindented when `top_level`), at or after
 /// byte `from`.
-fn key_offset(text: &str, key: &str, from: usize, top_level: bool) -> Option<usize> {
+pub(super) fn key_offset(text: &str, key: &str, from: usize, top_level: bool) -> Option<usize> {
     let mut offset = 0;
     for line in text.split_inclusive('\n') {
         let indent = line.len() - line.trim_start().len();

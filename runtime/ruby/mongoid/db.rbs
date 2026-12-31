@@ -1,0 +1,83 @@
+# The `Db` of an app whose models are Mongoid's (db.rb): runtime/ruby/db.rbs's
+# contract, and what the servers, jobs and tests call beside it.
+module Db
+  def self.adapter_name: () -> String
+  def self.database_path: () -> String
+  def self.with_connection: [T] (?Float timeout) { () -> T } -> T
+  def self.without_foreign_keys: [T] () { () -> T } -> T
+  def self.capture_sql: () { () -> void } -> Array[String]
+  def self.configure: (String, ?pool_size: Integer, ?schema_search_path: String) -> void
+  def self.close: () -> void
+  def self.connection_slot: (bool) -> Integer
+  def self.enter_slot: (Integer, bool) -> nil
+  def self.hold_slot: (Integer, bool) -> nil
+  def self.leave_slot: () -> nil
+  def self.in_lease?: () -> bool
+  def self.close_before_fork: () -> nil
+  def self.reopen_after_fork: () -> nil
+  def self.checkpoint_in_background!: () -> nil
+  def self.checkpoint_in_own_process!: () -> nil
+  def self.run_checkpointer: () -> nil
+  def self.query_cache_begin: () -> nil
+  def self.query_cache_end: () -> nil
+  def self.query_cache_enabled?: () -> bool
+  def self.empty_query_cache: () -> nil
+  def self.qc_cursor_count: () -> Integer
+  def self.write_generation: () -> Integer
+  def self.read_snapshot_begin: () -> bool
+  def self.read_snapshot_end: () -> bool
+  def self.check_foreign_keys!: () -> nil
+  def self.record_query: (String) -> void
+  def self.sql_trace?: () -> bool
+  def self.sql_instrumenting?: () -> bool
+  def self.thread_aborting?: () -> bool
+  def self.transaction_open?: () -> bool
+  def self._txn_depth: () -> Integer
+  def self._txn_depth=: (Integer) -> Integer
+  def self._txn_joinable_bits: () -> Integer
+  def self._txn_joinable_bits=: (Integer) -> Integer
+  def self._txn_records: () -> Array[ActiveRecord::EnlistedRecord]
+  def self._txn_callbacks: () -> Array[^() -> nil]
+  def self._unscoped_tables: () -> Array[String]
+  def self._current_scopes: () -> Array[ActiveRecord::Relation]?
+  def self._push_current_scope: (ActiveRecord::Relation scope) -> Array[ActiveRecord::Relation]
+  def self.refuse: (String call) -> nil
+  def self.exec: (String) -> void
+  def self.exec_returning: (String) -> Integer
+  def self.prepare: (String) -> Integer
+  def self.prepare_uncached: (String) -> Integer
+  def self.prepare_marked: (String) -> Integer
+  def self.prepare_plain: (String) -> Integer
+  def self.step?: (Integer) -> bool
+  def self.finalize: (Integer) -> void
+  def self.last_insert_rowid: () -> Integer
+  def self.changes: () -> Integer
+  def self.column_count: (Integer) -> Integer
+  def self.column_name: (Integer, Integer) -> String
+  def self.column_int: (Integer, Integer) -> Integer
+  def self.column_float: (Integer, Integer) -> Float
+  def self.column_text: (Integer, Integer) -> String
+  def self.column_binary: (Integer, Integer) -> String
+  def self.column_value: (Integer, Integer) -> String?
+  def self.column_int_opt: (Integer, Integer) -> Integer?
+  def self.column_float_opt: (Integer, Integer) -> Float?
+  def self.column_text_opt: (Integer, Integer) -> String?
+  def self.column_bool_opt: (Integer, Integer) -> bool?
+  def self.column_binary_opt: (Integer, Integer) -> String?
+  def self.bind_int: (Integer, Integer, Integer?) -> void
+  def self.bind_text: (Integer, Integer, String) -> void
+  def self.bind_bool: (Integer, Integer, bool?) -> void
+  def self.bind_int_opt: (Integer, Integer, Integer?) -> void
+  def self.bind_text_opt: (Integer, Integer, String?) -> void
+  def self.bind_bool_opt: (Integer, Integer, bool?) -> void
+  def self.escape_string: (String) -> String
+  def self.escape_int: (Integer) -> String
+  def self.escape_int_list: (Array[Integer]) -> String
+  def self.escape_string_list: (Array[String]) -> String
+  def self.escape_string_opt: (String?) -> String
+  def self.escape_int_opt: (Integer?) -> String
+  def self.escape_float_opt: (Float?) -> String
+  def self.escape_bool_opt: (bool?) -> String
+  def self.escape_binary: (String) -> String
+  def self.escape_binary_opt: (String?) -> String
+end

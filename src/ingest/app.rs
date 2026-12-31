@@ -2924,6 +2924,12 @@ end
     if let Some(refusal) = url_map_refusal {
         app.database_refusals.push(refusal);
     }
+    // `config/mongoid.yml`, for an app on Mongoid; a source too, for the same reason as the next.
+    let mongoid_yml = dir.join("config/mongoid.yml");
+    if document_app && let Ok(text) = vfs.read_to_string(&mongoid_yml) {
+        let file = super::sources::register(&mongoid_yml.display().to_string(), &text);
+        app.mongoid = Some(super::mongoid_yml::parse(&text, file));
+    }
     // Its configurations, resolved at build time; registered as a source
     // so a refusal points into it. Before the source snapshot below.
     let database_yml = dir.join("config/database.yml");

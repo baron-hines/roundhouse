@@ -109,8 +109,8 @@ rescue StandardError => e
 end
 "##;
 
-/// The tiny-mongoid fixture with the models above.
-pub fn documents_app() -> emit_and_run::Overlay {
+/// The tiny-mongoid fixture as it is.
+pub fn tiny_mongoid() -> emit_and_run::Overlay {
     fn add(mut app: emit_and_run::Overlay, root: &Path, dir: &Path) -> emit_and_run::Overlay {
         let mut paths: Vec<PathBuf> = std::fs::read_dir(dir).expect("read the fixture").map(|e| e.unwrap().path()).collect();
         paths.sort();
@@ -125,7 +125,12 @@ pub fn documents_app() -> emit_and_run::Overlay {
         app
     }
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/tiny-mongoid");
-    let mut app = add(emit_and_run::empty_app(), &fixture, &fixture);
+    add(emit_and_run::empty_app(), &fixture, &fixture)
+}
+
+/// It with the models above.
+pub fn documents_app() -> emit_and_run::Overlay {
+    let mut app = tiny_mongoid();
     for (ty, model) in TYPES {
         let source = format!("class {model}\n  include Mongoid::Document\n  field :v, type: {ty}\nend\n");
         app = app.write(&format!("app/models/{}.rb", model.replace("Cast", "_cast").to_lowercase()), &source);
@@ -142,20 +147,28 @@ fn unsaved_only(errors: &[String]) {
 
 /// What `program` prints in the ruby tree `app` emits; none where this Ruby lacks a gem.
 pub fn on_cruby(test: &str, app: emit_and_run::Overlay, program: &str) -> Option<String> {
-    let gem = Command::new("ruby").args(["-e", "require 'mongo'; require 'sqlite3'"]).output();
+    on_cruby_in(test, app, program, &[("RAILS_ENV", "test")])
+}
+
+pub fn on_cruby_in(test: &str, app: emit_and_run::Overlay, program: &str, env: &[(&str, &str)]) -> Option<String> {
+    let gem = Command::new("ruby").args(["-e", "require 'mongo'"]).output();
     if !gem.is_ok_and(|out| out.status.success()) {
-        missing(test, "this Ruby can't require the mongo and sqlite3 gems");
+        missing(test, "this Ruby can't require the mongo gem");
         return None;
     }
     let (tree, errors) = app.emit(BuildTarget::Ruby);
     unsaved_only(&errors);
     std::fs::write(tree.join("contract.rb"), program).expect("write contract.rb");
-    let ran = Command::new("ruby").arg("contract.rb").env("TZ", "UTC").env("BLOG_DB", ":memory:").env("RAILS_ENV", "test").current_dir(&*tree).output();
+    let ran = Command::new("ruby").arg("contract.rb").env("TZ", "UTC").envs(env.iter().copied()).current_dir(&*tree).output();
     Some(printed("ruby contract.rb", &ran.expect("ruby")))
 }
 
 /// What it prints compiled by Spinel, in the tree of that target; none without Spinel or the driver.
 pub fn on_spinel(test: &str, app: emit_and_run::Overlay, program: &str) -> Option<String> {
+    on_spinel_in(test, app, program, &[("RAILS_ENV", "test")])
+}
+
+pub fn on_spinel_in(test: &str, app: emit_and_run::Overlay, program: &str, env: &[(&str, &str)]) -> Option<String> {
     let compiler = std::env::var("SPINEL").unwrap_or_else(|_| "spinel".into());
     if !Command::new(&compiler).arg("--version").output().is_ok_and(|out| out.status.success()) {
         missing(test, &format!("{compiler} can't be run"));
@@ -173,7 +186,7 @@ pub fn on_spinel(test: &str, app: emit_and_run::Overlay, program: &str) -> Optio
         .output()
         .expect("spawn spinel");
     printed("spinel contract.rb", &compiled);
-    let ran = Command::new(tree.join("contract")).env("TZ", "UTC").env("RAILS_ENV", "test").current_dir(&*tree).output();
+    let ran = Command::new(tree.join("contract")).env("TZ", "UTC").envs(env.iter().copied()).current_dir(&*tree).output();
     Some(printed("./contract", &ran.expect("run the compiled program")))
 }
 

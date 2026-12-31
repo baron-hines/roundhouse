@@ -17,9 +17,18 @@ module Mongoid
       nil
     end
 
+    # Before a fork, as a connection is one process's. `configure` opens the
+    # next one.
+    def self.close
+      client = @client
+      @client = nil
+      MongoDriver.close(client) unless client.nil?
+      nil
+    end
+
     def self.collection(name)
       client = @client
-      raise "Mongoid::Store: not configured (call Mongoid::Store.configure first)" if client.nil?
+      raise "Mongoid::Store: not configured (config/mongoid.yml has no client for this environment, or Mongoid::Store.configure was not called)" if client.nil?
       MongoDriver.collection(client, name)
     end
 

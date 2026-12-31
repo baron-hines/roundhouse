@@ -63,8 +63,14 @@ impl Dialect {
     /// adapter of the primary `config/database.yml` configures for the
     /// environment the emitted tests run in (`test`, else the first
     /// environment with a primary). PostgreSQL when that is postgresql,
-    /// SQLite otherwise, as before the file was read.
+    /// SQLite otherwise, as before the file was read. Of an app whose
+    /// models are Mongoid's, SQLite too, whatever a `config/database.yml`
+    /// it still has says: no SQL of its is run, and a tree of it has no
+    /// SQL database (`project::apply_mongoid_tree`).
     pub fn for_app(app: &crate::App) -> Dialect {
+        if crate::lower::documents::is_document_app(app) {
+            return Dialect::Sqlite;
+        }
         let primary = app.databases.iter().filter(|d| d.primary);
         let chosen = primary.clone().find(|d| d.env == "test").or_else(|| primary.clone().next());
         match chosen.map(|d| &d.adapter) {

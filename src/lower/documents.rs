@@ -30,11 +30,18 @@ const UNCOVERED: &[(&str, &[&str])] = &[
 /// The query methods whose String argument is SQL.
 const SQL_FRAGMENTS: &[&str] = &["where", "having", "joins", "from", "order", "reorder", "group"];
 
+/// Whether the app keeps its data in MongoDB, and no table: it has a document, or Mongoid's configuration and no model
+/// yet. An ActiveRecord model beside a document does not change it, as [`diagnostics`] refuses that model.
+pub(crate) fn is_document_app(app: &App) -> bool {
+    app.models.iter().any(|m| !m.storage.is_relational())
+        || app.mongoid.is_some() && app.schema.tables.is_empty() && !app.models.iter().any(|m| is_record(app, m))
+}
+
 pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
-    let documents: Vec<&Model> = app.models.iter().filter(|m| !m.storage.is_relational()).collect();
-    if documents.is_empty() {
+    if !is_document_app(app) {
         return Vec::new();
     }
+    let documents: Vec<&Model> = app.models.iter().filter(|m| !m.storage.is_relational()).collect();
     let is_document = |id: &ClassId| documents.iter().any(|m| &m.name == id);
     let mut out = Vec::new();
     for (i, model) in documents.iter().enumerate() {
@@ -88,6 +95,13 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
     for model in app.models.iter().filter(|m| is_record(app, m)) {
         let detail = format!("{} is an ActiveRecord model in an app whose models are Mongoid's: one app has one kind", model.name.0);
         out.push(Diagnostic::unsupported(model.span, None, "ActiveRecord beside Mongoid", detail));
+    }
+    for refusal in app.mongoid.iter().flat_map(|config| &config.refusals) {
+        out.push(Diagnostic::unsupported(refusal.span, None, "Mongoid configuration", refusal.detail.clone()));
+    }
+    if app.cable_solid.is_some() {
+        let detail = "config/cable.yml's `solid_cable` keeps its messages in a SQL database";
+        out.push(Diagnostic::unsupported(Span::synthetic(), None, "solid_cable beside Mongoid", detail));
     }
     for class in app.library_classes.iter().filter(|c| c.parent.as_ref().is_some_and(is_document)) {
         let span = class.parent_span;

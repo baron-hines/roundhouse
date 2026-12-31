@@ -475,7 +475,7 @@ puts shown(Mongoid::Store.distinct(NAME, "n", { "kind" => "tank" }))
 "##;
 
 const EXPECTED: &str = r##"
-Mongoid::Store: not configured (call Mongoid::Store.configure first)
+Mongoid::Store: not configured (config/mongoid.yml has no client for this environment, or Mongoid::Store.configure was not called)
 the test's database: true
 a bad URI is refused, and the store still counts 0
 connected as the first: false, as the second: true

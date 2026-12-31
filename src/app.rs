@@ -803,6 +803,10 @@ pub struct App {
     /// `ingest::database_yml`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub database_pragmas: Vec<(String, Vec<String>)>,
+    /// `config/mongoid.yml`, for an app that keeps its data in MongoDB
+    /// (see `ingest::mongoid_yml`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mongoid: Option<MongoidConfig>,
     /// `config/storage.yml`'s Disk `root:` per environment (see
     /// `ingest::storage_yml`), which the disk service stores files under.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1959,6 +1963,7 @@ impl App {
             app_requires: Vec::new(),
             sql_functions: Vec::new(),
             database_pragmas: Vec::new(),
+            mongoid: None,
             storage_roots: Vec::new(),
             config_for_options: false,
             database_pragma_options: Vec::new(),
@@ -2261,7 +2266,42 @@ impl SidekiqWorkerDefaults {
     }
 }
 
-/// A Redis setting's value, in the forms ingest reads: a String literal,
+/// `config/mongoid.yml` as `ingest::mongoid_yml` reads it: the default
+/// client of each environment, and what it refuses.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MongoidConfig {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clients: Vec<MongoidClient>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refusals: Vec<MongoidRefusal>,
+}
+
+/// The default client of one environment.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MongoidClient {
+    pub env: String,
+    pub server: MongoidServer,
+}
+
+/// Where a client connects. Each value is its parts in order, the text of
+/// the file and the variables between them, which the emitted app reads
+/// when it boots.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum MongoidServer {
+    Uri(Vec<RedisSetting>),
+    Hosts { hosts: Vec<Vec<RedisSetting>>, database: Vec<RedisSetting>, max_pool_size: Option<u32> },
+}
+
+/// A setting of `config/mongoid.yml` that no tree honors, reported by
+/// `lower::documents`. The detail names the setting and quotes no value.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MongoidRefusal {
+    pub span: crate::span::Span,
+    pub detail: String,
+}
+
+/// A Redis setting's value, in the forms ingest reads (one of
+/// `config/mongoid.yml` too): a String literal,
 /// `ENV["NAME"]`, or `ENV.fetch("NAME")` with or without a String
 /// default. The emitted runtime reads the variable when it first pushes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
