@@ -5408,6 +5408,12 @@ pub(crate) fn nullable_column_names(table: Option<&Table>) -> Vec<Symbol> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_finder_takes_an_object_id_or_its_text() {
+        let key = ColumnType::object_id_ty();
+        assert_eq!(finder_input_ty(&key), Ty::Union { variants: vec![key, Ty::Str, Ty::Nil].into() });
+    }
     use std::{collections::HashMap, path::PathBuf};
 
     #[test]

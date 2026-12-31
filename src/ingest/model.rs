@@ -642,7 +642,7 @@ fn ingest_registered_model(
             if super::library_class::runs_for_state(stmt, false) && super::library_class::shares_an_unkept_local(stmt, &unkept[scope]) {
                 super::library_class::refuse_state_statement(stmt, file, super::library_class::SHARES_A_LOCAL);
             }
-            let items = match classified {
+            let mut items = match classified {
                 Ok(items) => items,
                 Err(err) if spliced => {
                     report_hook_statement(hook, file, stmt, class_name.as_str(), &err);
@@ -656,6 +656,9 @@ fn ingest_registered_model(
                 }
                 Err(err) => return Err(err),
             };
+            if document.is_some() {
+                super::mongoid_model::drop_folded_mixins(&mut items);
+            }
             // A multi-attribute `validates` expands to one item per
             // attribute; only the first carries the blank line that
             // separated the declaration from what came before it.

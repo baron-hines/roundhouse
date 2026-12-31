@@ -2,11 +2,13 @@
 //! makes: its fields are its schema, its storage is `Document`, and
 //! nothing lowered from it is SQL.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use roundhouse::analyze::{diagnose, Analyzer};
 use roundhouse::diagnostic::{Diagnostic, DiagnosticKind, Severity};
 use roundhouse::dialect::Storage;
+use roundhouse::emit::shared::schema_sql::Dialect;
 use roundhouse::ingest::{ingest_app, ingest_app_from_tree};
 use roundhouse::{App, Column, ColumnType, Symbol, Ty};
 
@@ -37,6 +39,46 @@ fn refused(files: &[(&str, &str)]) -> Vec<String> {
     found.dedup();
     found
 }
+
+/// The tree `--target target` writes for an app of `files`, by path.
+fn emitted(name: &str, target: &str, files: &[(&str, &str)]) -> BTreeMap<String, String> {
+    fn read(root: &Path, dir: &Path, out: &mut BTreeMap<String, String>) {
+        for entry in std::fs::read_dir(dir).expect("an emitted directory") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                read(root, &path, out);
+            } else if let Ok(text) = std::fs::read_to_string(&path) {
+                out.insert(path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/"), text);
+            }
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("mongoid-ingest-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (path, text) in files {
+        let path = dir.join("app").join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).expect("a source directory");
+        std::fs::write(path, text).expect("a source file");
+    }
+    let run = std::process::Command::new(env!("CARGO_BIN_EXE_roundhouse"))
+        .args(["--target", target, "--allow-unsupported", "-o"])
+        .arg(dir.join("out"))
+        .arg(dir.join("app"))
+        .output()
+        .expect("run roundhouse");
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    let mut out = BTreeMap::new();
+    read(&dir.join("out"), &dir.join("out"), &mut out);
+    let _ = std::fs::remove_dir_all(&dir);
+    out
+}
+
+/// The files that make an app a document one, and routes for a controller of shipments.
+const APP: [(&str, &str); 4] = [
+    ("Gemfile", "gem \"rails\"\ngem \"mongoid\"\n"),
+    ("config/mongoid.yml", "test:\n  clients:\n"),
+    ("config/routes.rb", "Rails.application.routes.draw do\n  resources :shipments, only: [:index]\nend\n"),
+    ("app/controllers/application_controller.rb", "class ApplicationController < ActionController::Base\nend\n"),
+];
 
 fn fixture() -> App {
     ingest_app(&Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/tiny-mongoid")).expect("ingest fixtures/tiny-mongoid")
@@ -84,7 +126,8 @@ fn a_document_model_gets_its_accessors_and_no_sql() {
     }
     let sql: Vec<_> = methods.iter().filter(|m| m.starts_with("_adapter") || ["instantiate", "from_row", "from_stmt"].contains(m)).collect();
     assert!(sql.is_empty(), "{sql:?}");
-    assert!(roundhouse::emit::shared::schema_sql::render_schema_statements(&app.schema).is_empty());
+    let ddl = roundhouse::emit::shared::schema_sql::render_schema_statements_for(&app.schema, Dialect::Sqlite);
+    assert_eq!(ddl, Ok(Vec::new()));
 }
 
 #[test]
@@ -152,6 +195,20 @@ fn what_no_document_runtime_will_answer_is_refused_by_name() {
         let source = format!("class Shipment\n  include Mongoid::Document\n  field :name, type: String\n{line}\nend\n");
         refused(&[("app/models/shipment.rb", &source)])
     };
+    // The model's own name for something is no call on Mongoid.
+    for own in [
+        "  field :lock, type: String\n  def held = lock",
+        "  field :lock, type: String\n  def held = self.lock",
+        "  def connection = name\n  def held = connection",
+        "  attr_accessor :connection\n  def held = connection",
+        "  def self.insert(name) = new(name: name)\n  def self.add = insert(\"x\")",
+    ] {
+        let found = in_model(own);
+        assert!(!found.iter().any(|f| ["lock!", "raw SQL", "insert_all"].contains(&f.as_str())), "{own}: {found:?}");
+    }
+    // One of the class's is not one of an instance's.
+    let found = in_model("  field :lock, type: String\n  def self.held = lock");
+    assert!(found.iter().any(|f| f == "lock!"), "{found:?}");
     for (line, construct) in [
         ("  generates_token_for :login", "generates_token_for"),
         ("  extend FriendlyId", "friendly_id"),
@@ -190,4 +247,132 @@ fn futamura_leaves_every_route_of_a_document_app_to_rails() {
     let stderr = String::from_utf8_lossy(&run.stderr);
     assert!(run.status.success(), "{stderr}");
     assert!(stderr.contains("whole-route: 0 GET action(s) served by the lowered app; 4 left to Rails"), "{stderr}");
+}
+
+/// A SQL table's key may be called `_id` too: what makes a collection is the document it was read from.
+#[test]
+fn a_sql_table_keyed_by_underscore_id_is_still_a_sql_table() {
+    let files = [
+        ("Gemfile", "gem \"rails\"\n"),
+        ("config/routes.rb", APP[2].1),
+        ("db/schema.rb", "ActiveRecord::Schema[8.0].define(version: 1) do\n  create_table \"legacies\", primary_key: \"_id\" do |t|\n    t.string \"name\"\n  end\nend\n"),
+        ("app/models/application_record.rb", "class ApplicationRecord < ActiveRecord::Base\n  primary_abstract_class\nend\n"),
+        ("app/models/legacy.rb", "class Legacy < ApplicationRecord\n  self.primary_key = \"_id\"\nend\n"),
+    ];
+    let app = ingest_app_from_tree(files.iter().map(|(path, text)| ((*path).into(), text.as_bytes().to_vec())).collect()).expect("ingest");
+    let table = &app.schema.tables[&Symbol::from("legacies")];
+    assert!(table.columns.iter().any(|c| c.primary_key && c.name.as_str() == "_id"), "{:?}", table.columns);
+    assert!(!table.is_collection());
+    assert!(roundhouse::emit::shared::schema_sql::render_schema_statements(&app.schema).iter().any(|s| s.contains("legacies")));
+    let roda = emitted("legacy", "roda", &files);
+    assert!(roda.keys().any(|path| path.ends_with("_create_legacies.rb")), "{:?}", roda.keys());
+}
+
+#[test]
+fn two_documents_in_one_collection_are_refused() {
+    let parcel = "class Parcel\n  include Mongoid::Document\n  store_in collection: \"shipments\"\n  field :weight, type: Integer\nend\n";
+    let app = document_app(&[("app/models/parcel.rb", parcel), ("app/models/shipment.rb", SHIPMENT)]);
+    let columns: Vec<_> = app.schema.tables[&Symbol::from("shipments")].columns.iter().map(|c| c.name.to_string()).collect();
+    assert_eq!(columns, ["id", "weight"], "the first one's");
+    let found: Vec<String> = errors(app).into_iter().map(|d| d.message).collect();
+    assert_eq!(
+        found,
+        [
+            "Mongoid model not supported (all targets): no document runtime yet for Parcel",
+            "Mongoid collection not supported (all targets): Shipment and Parcel are both kept in `shipments`: one collection has one model",
+        ]
+    );
+}
+
+#[test]
+fn a_second_document_in_a_file_is_refused_as_that() {
+    for source in [format!("{SHIPMENT}class Crate\n  include Mongoid::Document\n  include Mongoid::Timestamps\nend\n"),
+        "class Shipment\n  include Mongoid::Document\n  class Crate\n    include Mongoid::Document\n  end\nend\n".to_string()]
+    {
+        let found: Vec<String> = errors(document_app(&[("app/models/shipment.rb", &source)])).into_iter().map(|d| d.message).collect();
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found.iter().any(|m| m.contains("one document per file")), "{found:?}");
+        assert!(!found.iter().any(|m| m.contains("unresolved")), "{found:?}");
+    }
+}
+
+#[test]
+fn a_missing_mixin_is_named_without_mongoids() {
+    let source = "class Shipment\n  include Mongoid::Document, Auditable\nend\n";
+    let found: Vec<String> = errors(document_app(&[("app/models/shipment.rb", source)])).into_iter().map(|d| d.message).collect();
+    assert!(found.iter().any(|m| m.ends_with("Shipment includes unresolved Auditable")), "{found:?}");
+}
+
+#[test]
+fn a_document_is_read_wherever_the_app_keeps_it() {
+    let app = document_app(&[("app/services/shipment.rb", SHIPMENT)]);
+    assert_eq!(app.models[0].storage, Storage::Document);
+    assert!(app.schema.tables.contains_key(&Symbol::from("shipments")));
+}
+
+/// What is locked is what the app loads, whatever the Gemfile says.
+#[test]
+fn the_lockfile_decides_before_the_gemfile() {
+    let models = |gemfile: &str, lock: &str| {
+        let files = [("Gemfile", gemfile), ("Gemfile.lock", lock), ("config/mongoid.yml", "test:\n"), ("app/models/shipment.rb", SHIPMENT)];
+        let tree = files.iter().map(|(path, text)| ((*path).into(), text.as_bytes().to_vec())).collect();
+        ingest_app_from_tree(tree).expect("ingest").models.len()
+    };
+    let lock = |gem: &str| format!("GEM\n  remote: https://rubygems.org/\n  specs:\n    {gem} (9.0.0)\n\nDEPENDENCIES\n  {gem}\n");
+    assert_eq!(models("gem \"mongoid\"\n", &lock("rake")), 0);
+    assert_eq!(models("gem \"rake\"\n", &lock("mongoid")), 1);
+}
+
+#[test]
+fn an_application_record_not_marked_abstract_is_no_second_kind_of_model() {
+    let files = [("app/models/application_record.rb", "class ApplicationRecord < ActiveRecord::Base\nend\n"), ("app/models/shipment.rb", SHIPMENT)];
+    assert_eq!(refused(&files), [""; 0]);
+}
+
+#[test]
+fn a_field_declared_again_takes_its_last_default() {
+    let defaults = |fields: &str| {
+        let source = format!("class Shipment\n  include Mongoid::Document\n{fields}end\n");
+        let app = document_app(&[("app/models/shipment.rb", &source)]);
+        let literal = app.schema.tables[&Symbol::from("shipments")].columns[1].default.clone();
+        (literal, app.models[0].attribute_defaults.len())
+    };
+    let (lambda, literal) = ("  field :code, type: String, default: -> { \"a\" }\n", "  field :code, type: String, default: \"b\"\n");
+    assert_eq!(defaults(&format!("{lambda}{literal}")), (Some("b".to_string()), 0));
+    assert_eq!(defaults(&format!("{literal}{lambda}")), (None, 1));
+}
+
+#[test]
+fn a_field_with_an_alias_answers_both_names() {
+    let source = "class Shipment\n  include Mongoid::Document\n  field :n, as: :name, type: String\n  def shout = \"#{n}#{name}\"\nend\n";
+    let app = document_app(&[("app/models/shipment.rb", source)]);
+    let methods: Vec<&str> = app.models[0].methods().map(|m| m.name.as_str()).collect();
+    for wanted in ["n", "n=", "n?"] {
+        assert!(methods.contains(&wanted), "{wanted} in {methods:?}");
+    }
+    assert_eq!(errors(app).len(), 1);
+}
+
+/// Each query and each write that ActiveRecord's lowering would make SQL of, or cast to text.
+#[test]
+fn nothing_emitted_for_a_document_is_sql_or_makes_text_of_an_object_id() {
+    let model = "class Shipment\n  include Mongoid::Document\n  field :name, type: String\n  field :port_id, type: BSON::ObjectId\n  \
+                 default_scope -> { where(name: \"x\") }\nend\n";
+    let controller = "class ShipmentsController < ApplicationController\n  def index\n    @port = params[:port]\n    \
+                      @shipments = Shipment.where(name: \"x\")\n    @other = Shipment.where(port_id: @port)\n    @all = Shipment.all\n    \
+                      @one = Shipment.new(port_id: @port)\n    head :ok\n  end\nend\n";
+    let [gemfile, config, routes, base] = APP;
+    let files = [gemfile, config, routes, base, ("app/models/shipment.rb", model), ("app/controllers/shipments_controller.rb", controller)];
+    let tree = emitted("sql", "ruby", &files);
+    let shipment = &tree["app/models/shipment.rb"];
+    let controller = &tree["app/controllers/shipments_controller.rb"];
+    for (path, text) in [("the model", shipment), ("the controller", controller)] {
+        assert!(!text.contains("SELECT") && !text.contains("Db."), "{path}:\n{text}");
+    }
+    assert!(!shipment.contains("default_scope"), "{shipment}");
+    let writes: Vec<&str> = shipment.lines().filter(|line| line.contains("port_id")).collect();
+    assert!(!writes.is_empty() && !writes.iter().any(|line| line.contains("cast_string")), "{writes:?}");
+
+    let roda = emitted("roda", "roda", &files);
+    assert!(!roda.keys().any(|path| path.starts_with("db/migrate/")), "{:?}", roda.keys());
 }

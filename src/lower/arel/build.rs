@@ -737,6 +737,7 @@ fn key_as_column_symbol(key: &Expr) -> Option<Symbol> {
 /// Relation on the Ruby target), which dispatches correctly. So is an
 /// ivar for an `hstore` column, where a Hash is written as its text.
 fn value_from_expr(expr: &Expr, col_type: &ColumnType) -> Option<Value> {
+    let ty = value_type_for(col_type)?;
     match expr.node.as_ref() {
         ExprNode::Lit { value: Literal::Int { value } } => Some(Value::LiteralInt(*value)),
         ExprNode::Lit { value: Literal::Str { value } } => Some(Value::LiteralStr(value.clone())),
@@ -744,23 +745,23 @@ fn value_from_expr(expr: &Expr, col_type: &ColumnType) -> Option<Value> {
         ExprNode::Lit { value: Literal::Nil } => Some(Value::LiteralNull),
         ExprNode::Ivar { .. } if *col_type != ColumnType::Hstore => Some(Value::Runtime {
             expr: expr.clone(),
-            ty: value_type_for(col_type),
+            ty,
         }),
         _ => None,
     }
 }
 
-fn value_type_for(col_type: &ColumnType) -> ValueType {
-    match col_type {
+/// `None` for an ObjectId, which no SQL condition holds: only a collection has one, and its queries are not SQL.
+fn value_type_for(col_type: &ColumnType) -> Option<ValueType> {
+    Some(match col_type {
         ColumnType::Integer
         | ColumnType::BigInt
         | ColumnType::Reference { .. } => ValueType::Int,
         ColumnType::Boolean => ValueType::Bool,
         ColumnType::Binary => ValueType::Binary,
-        // Only a collection has one, and no query of a collection is built as SQL.
-        ColumnType::ObjectId => unreachable!("an ObjectId column in a SQL condition"),
+        ColumnType::ObjectId => return None,
         _ => ValueType::Str,
-    }
+    })
 }
 
 // ---------------------------------------------------------------------------

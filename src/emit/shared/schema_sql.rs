@@ -627,6 +627,9 @@ pub fn validate_schema_for_dialect(schema: &Schema, dialect: Dialect) -> Result<
     };
     for table in schema.tables.values().filter(|table| !table.is_collection()) {
         let table = &*table.as_in_database();
+        if let Some(column) = table.columns.iter().find(|c| c.col_type == ColumnType::ObjectId) {
+            return Err(format!("unsupported ObjectId column {}.{}: it has no SQL type", table.name, column.name));
+        }
         if let Some(column) = table.columns.iter().find(|c| c.primary_key && c.default_expression.is_some()) {
             return Err(format!("unsupported primary-key default on {}.{}", table.name, column.name));
         }
@@ -1709,9 +1712,6 @@ fn is_integer(ct: &ColumnType) -> bool {
     matches!(ct, ColumnType::Integer | ColumnType::BigInt | ColumnType::Reference { .. })
 }
 
-/// Only a document model's table has an ObjectId column, and the DDL leaves those tables out.
-const NO_OBJECT_ID: &str = "an ObjectId column has no SQL type";
-
 /// Map a Roundhouse `ColumnType` to a SQLite storage class. SQLite's
 /// type system is looser than most SQL engines; these mappings follow
 /// what the Rails sqlite3 adapter emits so stored values round-trip
@@ -1733,7 +1733,8 @@ fn sqlite_type(ct: &ColumnType) -> &'static str {
         | ColumnType::Hstore
         | ColumnType::Uuid => "TEXT",
         ColumnType::Reference { .. } => "INTEGER",
-        ColumnType::ObjectId => unreachable!("{NO_OBJECT_ID}"),
+        // `validate_schema_for_dialect` refuses the table.
+        ColumnType::ObjectId => "TEXT",
     }
 }
 
@@ -1783,7 +1784,8 @@ fn postgres_type(ct: &ColumnType) -> String {
         ColumnType::Hstore => "hstore".into(),
         ColumnType::Uuid => "uuid".into(),
         ColumnType::Interval => "interval".into(),
-        ColumnType::ObjectId => unreachable!("{NO_OBJECT_ID}"),
+        // `validate_schema_for_dialect` refuses the table.
+        ColumnType::ObjectId => "text".into(),
     }
 }
 

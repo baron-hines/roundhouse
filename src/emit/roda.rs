@@ -282,7 +282,10 @@ fn sequel_column_type(ty: &ColumnType) -> (&'static str, &'static str) {
         ColumnType::Uuid => ("String", ", fixed: true, size: 36"),
         ColumnType::Interval => ("String", ", text: true"),
         ColumnType::Reference { .. } => ("Integer", ""),
-        ColumnType::ObjectId => unreachable!("a document model's table gets no Sequel migration"),
+        ColumnType::ObjectId => {
+            crate::emit::diagnostics::report_unsupported(crate::span::Span::synthetic(), "roda", "ObjectId column", "Sequel has no type for one");
+            ("String", "")
+        }
     }
 }
 

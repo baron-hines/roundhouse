@@ -21,14 +21,15 @@ use indexmap::IndexMap;
 use ruby_prism::{CallNode, ClassNode, Node};
 
 use crate::diagnostic::DiagnosticKind;
-use crate::expr::{Expr, ExprNode};
+use crate::dialect::ModelBodyItem;
+use crate::expr::{Expr, ExprNode, Literal};
 use crate::schema::{Column, ColumnType, Schema, Table};
 use crate::vfs::Vfs;
-use crate::Symbol;
+use crate::{App, Symbol};
 
 use super::expr::ingest_expr;
 use super::util::{
-    bool_value, class_name_path, constant_id_str, constant_path_of, find_all_classes_with_nesting, flatten_statements,
+    bool_value, class_name_path, constant_id_str, constant_path_of, flatten_statements,
     integer_value, primary_class_with_nesting, string_value, symbol_or_string_value, symbol_value,
 };
 use super::IngestResult;
@@ -48,11 +49,20 @@ pub(super) fn is_document_app<V: Vfs + ?Sized>(vfs: &V, dir: &Path) -> bool {
     vfs.read_to_string(&dir.join("Gemfile")).is_ok_and(|gemfile| crate::gems::gemfile_groups(&gemfile).contains_key("mongoid"))
 }
 
-/// Whether the class a file declares is a document. Not one with a superclass: a Mongoid subclass shares its
-/// parent's collection, which nothing here models.
+/// Whether the class a file declares is a document.
 pub(super) fn claims(source: &[u8]) -> bool {
-    let result = super::prism::parse_silent(source);
-    primary_class_with_nesting(&result.node()).is_some_and(|(_, _, class)| is_document(&class))
+    document(&super::prism::parse_silent(source).node()).is_some()
+}
+
+/// The document a file declares, by name: its first class, as every model is. Not one with a superclass: a Mongoid
+/// subclass shares its parent's collection, which nothing here models.
+fn document<'pr>(root: &Node<'pr>) -> Option<(String, ClassNode<'pr>)> {
+    let (scope, _, class) = primary_class_with_nesting(root)?;
+    if !is_document(&class) {
+        return None;
+    }
+    let name = scope.into_iter().chain(class_name_path(&class)?).collect::<Vec<_>>().join("::");
+    Some((name, class))
 }
 
 fn is_document(class: &ClassNode<'_>) -> bool {
@@ -64,16 +74,13 @@ fn statements<'pr>(class: &ClassNode<'pr>) -> Vec<Node<'pr>> {
     class.body().map(flatten_statements).unwrap_or_default()
 }
 
-/// The table of each document class in `source`, by its collection's name.
+/// The table of the document `source` declares, by its collection's name. A second document in one collection leaves
+/// the first's table as it is, and `lower::documents` refuses it.
 pub(super) fn fold_tables(source: &[u8], schema: &mut Schema) {
     let result = super::prism::parse_silent(source);
-    for (scope, _, class) in find_all_classes_with_nesting(&result.node()) {
-        if !is_document(&class) {
-            continue;
-        }
-        let Some(path) = class_name_path(&class) else { continue };
-        let name = scope.into_iter().chain(path).collect::<Vec<_>>().join("::");
-        let table = table_of(&class, Symbol::from(collection_name(&class, &name)));
+    let Some((name, class)) = document(&result.node()) else { return };
+    let table = table_of(&class, Symbol::from(collection_name(&class, &name)));
+    if !schema.tables.get(&table.name).is_some_and(Table::is_collection) {
         schema.tables.insert(table.name.clone(), table);
     }
 }
@@ -317,16 +324,18 @@ fn json_literal(node: &Node<'_>) -> Option<serde_json::Value> {
         .or_else(|| integer_value(node).map(Into::into))
 }
 
-/// Whether the collection's table holds `stmt` already, for the class-body walk of a document. `Some(None)` when it
-/// does; `Some(Some(expr))`, refused, for one it can't; `None` for a statement that is the Rails walk's.
+/// What the class-body walk of a document keeps of `stmt`, a statement its collection's table is made of:
+/// `Some(None)` for nothing, `Some(Some(expr))` for the refusal of one that can't be read, or for the second name of a
+/// field with `as:`. `None` for a statement that is the Rails walk's.
 pub(super) fn declaration(stmt: &Node<'_>, file: &str) -> IngestResult<Option<Option<Expr>>> {
-    if mixins(stmt).is_some_and(|names| !names.is_empty() && names.iter().all(|n| FOLDED_MIXINS.contains(&n.as_str()))) {
+    if mixins(stmt).is_some_and(|names| !names.is_empty() && names.iter().all(|n| is_folded(n))) {
         return Ok(Some(None));
     }
     let Some(call) = own_call(stmt) else { return Ok(None) };
     let refusal = match (field(&call), stored_collection(&call)) {
         (Some(Err(reason)), _) | (_, Some(Err(reason))) => reason,
         (None, None) => return Ok(None),
+        (Some(Ok(Field { column, .. })), _) => return Ok(Some(stored_alias(&column, super::util::node_span(stmt, file)))),
         _ => return Ok(Some(None)),
     };
     let mut expr = ingest_expr(stmt, file)?;
@@ -336,6 +345,55 @@ pub(super) fn declaration(stmt: &Node<'_>, file: &str) -> IngestResult<Option<Op
         detail: refusal,
     }));
     Ok(Some(Some(expr)))
+}
+
+/// `alias_attribute :n, :name` for `field :n, as: :name`, whose accessors Mongoid defines under both names.
+fn stored_alias(column: &Column, span: crate::span::Span) -> Option<Expr> {
+    let stored = column.stored_name.as_ref().filter(|stored| super::is_ident(stored.as_str()))?;
+    let symbol = |name: &Symbol| Expr::new(span, ExprNode::Lit { value: Literal::Sym { value: name.clone() } });
+    let args = vec![symbol(stored), symbol(&column.name)];
+    Some(Expr::new(span, ExprNode::Send { recv: None, method: Symbol::from("alias_attribute"), args, block: None, parenthesized: false }))
+}
+
+/// Takes the mixins the table holds out of an `include` that names others too (`include Mongoid::Document, Auditable`).
+pub(super) fn drop_folded_mixins(items: &mut [ModelBodyItem]) {
+    for item in items {
+        let ModelBodyItem::Unknown { expr, .. } = item else { continue };
+        if let ExprNode::Send { recv: None, method, args, .. } = &mut *expr.node
+            && method.as_str() == "include"
+        {
+            args.retain(|arg| !matches!(&*arg.node, ExprNode::Const { path } if is_folded(&joined(path))));
+        }
+    }
+}
+
+fn joined(path: &[Symbol]) -> String {
+    path.iter().map(|s| s.as_str()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("::")
+}
+
+fn is_folded(mixin: &str) -> bool {
+    FOLDED_MIXINS.contains(&mixin.trim_start_matches("::"))
+}
+
+/// Refuses each document that is not its file's first class, which was read as a class like any other: its mixins are
+/// not missing, so that is what the error says.
+pub(super) fn refuse_beside(app: &mut App) {
+    for class in &mut app.library_classes {
+        if class.is_module || class.parent.is_some() {
+            continue;
+        }
+        let Some(span) = class.include_entries().find(|i| i.module.0.as_str().trim_start_matches("::") == "Mongoid::Document").map(|i| i.span) else {
+            continue;
+        };
+        class.retain_includes(|module| !is_folded(module.0.as_str()));
+        let mut refusal = Expr::new(span, ExprNode::Lit { value: Literal::Nil });
+        refusal.set_diagnostic(Some(DiagnosticKind::Unsupported {
+            target: None,
+            construct: Symbol::from("Mongoid model"),
+            detail: format!("one document per file, its first class, which {} is not", class.name.0),
+        }));
+        class.add_call(refusal);
+    }
 }
 
 /// The lambda defaults, by attribute. Not `ingest::column_attribute_defaults`' reading of `self` as the class:
@@ -382,6 +440,8 @@ mod tests {
     fn a_collection_is_named_for_the_whole_path_unless_store_in_names_it() {
         assert_eq!(table("").name.as_str(), "admin_reports");
         assert_eq!(table("  store_in collection: \"filings\"").name.as_str(), "filings");
+        // The last one, as Mongoid merges the options of each.
+        assert_eq!(table("  store_in collection: \"a\"\n  store_in collection: \"b\"").name.as_str(), "b");
     }
 
     #[test]
@@ -398,6 +458,13 @@ mod tests {
         let table = table("  field :n, as: :name, type: String\n  include Mongoid::Timestamps");
         let names: Vec<_> = table.columns.iter().map(|c| (c.name.as_str(), c.name_in_database().as_str())).collect();
         assert_eq!(names, [("id", "_id"), ("name", "n"), ("updated_at", "updated_at"), ("created_at", "created_at")]);
+    }
+
+    #[test]
+    fn a_field_declared_again_replaces_the_first_in_its_place() {
+        let table = table("  field :a, type: String, default: \"x\"\n  field :b, type: String\n  field :a, type: Integer");
+        let columns: Vec<_> = table.columns[1..].iter().map(|c| (c.name.as_str(), c.col_type.clone(), c.default.clone())).collect();
+        assert_eq!(columns, [("a", ColumnType::BigInt, None), ("b", ColumnType::String { limit: None }, None)]);
     }
 
     #[test]

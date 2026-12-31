@@ -8,9 +8,9 @@
 
 use crate::app::App;
 use crate::diagnostic::{Diagnostic, DiagnosticKind};
-use crate::dialect::{Model, ModelBodyItem};
+use crate::dialect::{MethodReceiver, Model, ModelBodyItem};
 use crate::expr::{Expr, ExprNode, Literal};
-use crate::ident::ClassId;
+use crate::ident::{ClassId, Symbol};
 use crate::span::Span;
 use crate::ty::Ty;
 
@@ -35,9 +35,16 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
     }
     let is_document = |id: &ClassId| documents.iter().any(|m| &m.name == id);
     let mut out = Vec::new();
-    for model in &documents {
+    for (i, model) in documents.iter().enumerate() {
         let name = model.name.0.as_str();
-        out.push(Diagnostic::unsupported(model.span, None, "Mongoid model", format!("no document runtime yet for {name}")));
+        // In place of the other: a class has one error, and this one stays once there is a runtime.
+        out.push(match documents[..i].iter().find(|first| first.table == model.table) {
+            Some(first) => {
+                let detail = format!("{name} and {} are both kept in `{}`: one collection has one model", first.name.0, model.table.0);
+                Diagnostic::unsupported(model.span, None, "Mongoid collection", detail)
+            }
+            None => Diagnostic::unsupported(model.span, None, "Mongoid model", format!("no document runtime yet for {name}")),
+        });
         // What `ingest::mongoid_model` could not read of the class body, which says why on the statement it kept.
         for item in &model.body {
             if let ModelBodyItem::Unknown { expr, .. } = item
@@ -63,8 +70,9 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
         let detail = format!("test/fixtures/{}.yml loads documents", fixture.path);
         out.push(Diagnostic::unsupported(Span::synthetic(), None, "Mongoid fixture file", detail));
     }
-    super::for_each_owned_hook_body_ref(app, &mut |owner, body| {
-        uncovered(body, owner.is_some_and(is_document), &is_document, &mut out);
+    super::for_each_sided_hook_body_ref(app, &mut |owner, side, body| {
+        let own = owner.and_then(|id| documents.iter().find(|m| &m.name == id)).map(|m| (*m, side));
+        uncovered(app, body, own, &documents, &mut out);
     });
     out
 }
@@ -96,17 +104,33 @@ fn is_record(app: &App, model: &Model) -> bool {
     false
 }
 
-fn uncovered(expr: &Expr, in_document: bool, is_document: &dyn Fn(&ClassId) -> bool, out: &mut Vec<Diagnostic>) {
+/// A document model, and whether a call is on the class or an instance of it, where that is known.
+type On<'a> = (&'a Model, Option<MethodReceiver>);
+
+fn uncovered(app: &App, expr: &Expr, own: Option<On<'_>>, documents: &[&Model], out: &mut Vec<Diagnostic>) {
     if let ExprNode::Send { recv, method, args, .. } = &*expr.node {
-        let on_document = match recv {
-            Some(recv) => matches!(&*recv.node, ExprNode::SelfRef) && in_document || names_document(recv, is_document),
-            None => in_document,
+        let on = match recv {
+            Some(recv) if matches!(&*recv.node, ExprNode::SelfRef) => own,
+            Some(recv) => document_named(recv, documents),
+            None => own,
         };
-        if on_document && let Some(construct) = construct(method.as_str(), args) {
+        if let Some(on) = on
+            && let Some(construct) = construct(method.as_str(), args)
+            && !declares(app, on, method)
+        {
             out.push(Diagnostic::unsupported(expr.span, None, construct, format!("`{method}` of a Mongoid document")));
         }
     }
-    expr.node.for_each_child(&mut |child| uncovered(child, in_document, is_document, out));
+    expr.node.for_each_child(&mut |child| uncovered(app, child, own, documents, out));
+}
+
+/// Whether the model itself says what `name` is: a method, an accessor or a field.
+fn declares(app: &App, (model, side): On<'_>, name: &Symbol) -> bool {
+    if model.methods().any(|m| &m.name == name && side.is_none_or(|side| m.receiver == side)) {
+        return true;
+    }
+    let field = || app.schema.tables.get(&model.table.0).is_some_and(|t| t.columns.iter().any(|c| &c.name == name));
+    side != Some(MethodReceiver::Class) && (field() || super::model_to_library::validations::own_ivar_accessor(model, name))
 }
 
 fn construct(method: &str, args: &[Expr]) -> Option<&'static str> {
@@ -122,18 +146,21 @@ fn construct(method: &str, args: &[Expr]) -> Option<&'static str> {
     (method == "extend" && extended).then_some("friendly_id")
 }
 
-/// A document's class by name, or a document, a query of them or one that may be nil by type.
-fn names_document(recv: &Expr, is_document: &dyn Fn(&ClassId) -> bool) -> bool {
-    fn of(ty: &Ty, is_document: &dyn Fn(&ClassId) -> bool) -> bool {
+/// The document `recv` is: its class by name, or by type a document, a query of them or one that may be nil.
+fn document_named<'a>(recv: &Expr, documents: &[&'a Model]) -> Option<On<'a>> {
+    fn of<'a>(ty: &Ty, documents: &[&'a Model]) -> Option<On<'a>> {
+        let named = |id: &ClassId| documents.iter().find(|m| &m.name == id).copied();
         match ty {
-            Ty::Class { id, .. } | Ty::Relation { of: id } => is_document(id),
-            Ty::Union { variants } => variants.iter().any(|ty| of(ty, is_document)),
-            _ => false,
+            Ty::Class { id, .. } => Some((named(id)?, Some(MethodReceiver::Instance))),
+            Ty::Relation { of } => Some((named(of)?, Some(MethodReceiver::Class))),
+            Ty::Union { variants } => variants.iter().find_map(|ty| of(ty, documents)),
+            _ => None,
         }
     }
     if let ExprNode::Const { path } = &*recv.node {
         let name = path.iter().map(|s| s.as_str()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("::");
-        return is_document(&ClassId(crate::ident::Symbol::from(name)));
+        let model = documents.iter().find(|m| m.name.0.as_str() == name)?;
+        return Some((model, Some(MethodReceiver::Class)));
     }
-    recv.ty.as_ref().is_some_and(|ty| of(ty, is_document))
+    of(recv.ty.as_ref()?, documents)
 }

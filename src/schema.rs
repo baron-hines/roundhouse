@@ -190,9 +190,10 @@ pub struct Column {
 }
 
 impl Table {
-    /// Whether this is a document model's collection, which has fields but no SQL table: its key is stored as `_id`.
+    /// Whether this is a document model's collection, which has fields but no SQL table. Only `ingest::mongoid_model`
+    /// gives a key a stored name; a SQL table's key may itself be called `_id`.
     pub fn is_collection(&self) -> bool {
-        self.columns.iter().any(|c| c.primary_key && c.name_in_database().as_str() == "_id")
+        self.columns.iter().any(|c| c.primary_key && c.stored_name.is_some())
     }
 
     pub fn as_in_database(&self) -> std::borrow::Cow<'_, Table> {
