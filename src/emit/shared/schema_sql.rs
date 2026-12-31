@@ -266,7 +266,7 @@ pub fn render_schema_statements(schema: &Schema) -> Vec<String> {
 pub fn render_schema_statements_for(schema: &Schema, dialect: Dialect) -> Result<Vec<String>, String> {
     validate_schema_for_dialect(schema, dialect)?;
     let mut out: Vec<String> = database_object_statements(schema, dialect);
-    for (_name, table) in schema.tables.iter().filter(|(_, table)| table.view.is_none()) {
+    for (_name, table) in schema.tables.iter().filter(|(_, table)| table.view.is_none() && !table.is_collection()) {
         let pg_defaults = if dialect == Dialect::Postgres {
             schema.postgres_default_expressions.get(&table.name)
         } else {
@@ -625,8 +625,11 @@ pub fn validate_schema_for_dialect(schema: &Schema, dialect: Dialect) -> Result<
         Dialect::Sqlite => crate::schema::generated::GeneratedExpressionDialect::Portable,
         Dialect::Postgres => crate::schema::generated::GeneratedExpressionDialect::Postgres,
     };
-    for table in schema.tables.values() {
+    for table in schema.tables.values().filter(|table| !table.is_collection()) {
         let table = &*table.as_in_database();
+        if let Some(column) = table.columns.iter().find(|c| c.col_type == ColumnType::ObjectId) {
+            return Err(format!("unsupported ObjectId column {}.{}: it has no SQL type", table.name, column.name));
+        }
         if let Some(column) = table.columns.iter().find(|c| c.primary_key && c.default_expression.is_some()) {
             return Err(format!("unsupported primary-key default on {}.{}", table.name, column.name));
         }
@@ -1730,6 +1733,8 @@ fn sqlite_type(ct: &ColumnType) -> &'static str {
         | ColumnType::Hstore
         | ColumnType::Uuid => "TEXT",
         ColumnType::Reference { .. } => "INTEGER",
+        // `validate_schema_for_dialect` refuses the table.
+        ColumnType::ObjectId => "TEXT",
     }
 }
 
@@ -1779,6 +1784,8 @@ fn postgres_type(ct: &ColumnType) -> String {
         ColumnType::Hstore => "hstore".into(),
         ColumnType::Uuid => "uuid".into(),
         ColumnType::Interval => "interval".into(),
+        // `validate_schema_for_dialect` refuses the table.
+        ColumnType::ObjectId => "text".into(),
     }
 }
 
@@ -1832,6 +1839,7 @@ mod tests {
             enum_input_kept: false,
             in_database: None,
             integer_limit: None,
+            stored_name: None,
             primary_key,
             generated: None,
             generated_text_compatible: None,

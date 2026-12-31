@@ -93,20 +93,22 @@ fn declared_type_value(col: &super::ir::ColRef, value: &Value, schema: &Schema) 
         Value::LiteralStr(value) => (Literal::Str { value: value.clone() }, matches!(column.col_type, ColumnType::String { .. })),
         Value::LiteralInt(value) => (Literal::Int { value: *value }, matches!(column.col_type, ColumnType::Integer)),
         Value::LiteralBool(value) => (Literal::Bool { value: *value }, column.col_type == ColumnType::Boolean),
-        Value::Runtime { expr, .. } => return Some(cast_value(column, expr.clone())),
+        Value::Runtime { expr, .. } => return cast_value(column, expr.clone()),
         Value::LiteralNull | Value::SqlDefault { .. } => return None,
     };
-    (!own).then(|| cast_value(column, Expr::new(crate::span::Span::synthetic(), ExprNode::Lit { value: literal })))
+    (!own).then(|| cast_value(column, Expr::new(crate::span::Span::synthetic(), ExprNode::Lit { value: literal }))).flatten()
 }
 
-fn cast_value(column: &crate::schema::Column, value: Expr) -> Value {
+/// `None` for an ObjectId, which no SQL bind is.
+fn cast_value(column: &crate::schema::Column, value: Expr) -> Option<Value> {
     let cast = crate::lower::model_to_library::schema::slot_cast(column, value);
-    match column.col_type {
+    Some(match column.col_type {
         ColumnType::Integer => Value::Runtime { expr: cast, ty: ValueType::IntOpt },
         ColumnType::Boolean => Value::Runtime { expr: cast, ty: ValueType::BoolOpt },
         ColumnType::Float | ColumnType::Decimal { .. } => Value::Runtime { expr: cast, ty: ValueType::FloatOpt },
+        ColumnType::ObjectId => return None,
         _ => Value::Runtime { expr: cast, ty: ValueType::StrOpt },
-    }
+    })
 }
 
 fn normalize_predicate(predicate: &mut Predicate, schema: &Schema, enums: ColumnEnums<'_>) {

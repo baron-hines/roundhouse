@@ -2418,7 +2418,7 @@ fn with_condition_guard(body: Expr, if_cond: &Option<Expr>, unless_cond: &Option
 /// `@<attr>` — direct ivar read passed as the `value` positional arg
 /// to every validates_* helper.
 /// The model's own file declares `attr` by `attr_accessor` / `attr_reader`, whose reader is the ivar itself.
-fn own_ivar_accessor(model: &Model, attr: &Symbol) -> bool {
+pub(crate) fn own_ivar_accessor(model: &Model, attr: &Symbol) -> bool {
     model.body.iter().any(|item| matches!(item, crate::dialect::ModelBodyItem::Unknown { expr, .. }
         if expr.span.file == model.span.file
             && matches!(&*expr.node, ExprNode::Send { recv: None, method, args, .. }

@@ -53,6 +53,22 @@ pub struct SelectAlias {
     pub source_method: bool,
 }
 
+/// Where a model's records are kept, which decides the persistence methods lowering writes for it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Storage {
+    /// Rows of a SQL table.
+    #[default]
+    Relational,
+    /// Documents of a MongoDB collection (`ingest::mongoid_model`): no SQL is written for one.
+    Document,
+}
+
+impl Storage {
+    pub fn is_relational(&self) -> bool {
+        *self == Storage::Relational
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Model {
     pub name: ClassId,
@@ -188,6 +204,9 @@ pub struct Model {
     /// Spans of the class-body calls `ingest::class_macros` refused and reported itself.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refused_class_macros: Vec<crate::span::Span>,
+
+    #[serde(default, skip_serializing_if = "Storage::is_relational")]
+    pub storage: Storage,
 
     /// Spans of `encrypts` calls in `body` that `lower::encrypts::stamp_declined_encrypts`
     /// declined because the model inherits/extends an app-defined `encrypts` or because a

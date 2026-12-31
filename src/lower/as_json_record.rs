@@ -88,7 +88,9 @@ pub(super) fn column_writer_with(
             | ColumnType::Hstore
             | ColumnType::Binary
             | ColumnType::Reference { .. }
-            | ColumnType::Interval => {
+            | ColumnType::Interval
+            // `as_json` writes one as `{"$oid": "..."}`.
+            | ColumnType::ObjectId => {
                 return Err("a column's JSON form is not the one written here");
             }
             _ => {

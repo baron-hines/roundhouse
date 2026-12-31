@@ -131,6 +131,10 @@ pub struct Column {
     /// An integer column's `limit:`, in bytes, below 8. Not a `smallint`'s: Rails' SQLite type reads none from that name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integer_limit: Option<u8>,
+    /// The name the database keeps the column under, where it is not `name`: a document's key is `id` here and `_id`
+    /// there, and a Mongoid field with `as:` goes by its alias. Only what reads or writes documents asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stored_name: Option<Symbol>,
     pub primary_key: bool,
     /// The SQL expression and storage mode of a generated column. The
     /// declared `col_type` remains the column's result type; generated
@@ -186,6 +190,12 @@ pub struct Column {
 }
 
 impl Table {
+    /// Whether this is a document model's collection, which has fields but no SQL table. Only `ingest::mongoid_model`
+    /// gives a key a stored name; a SQL table's key may itself be called `_id`.
+    pub fn is_collection(&self) -> bool {
+        self.columns.iter().any(|c| c.primary_key && c.stored_name.is_some())
+    }
+
     pub fn as_in_database(&self) -> std::borrow::Cow<'_, Table> {
         if self.columns.iter().all(|c| c.in_database.is_none()) {
             return std::borrow::Cow::Borrowed(self);
@@ -232,6 +242,11 @@ fn is_computed_sql_default(sql: &str) -> bool {
 }
 
 impl Column {
+    /// See [`Column::stored_name`].
+    pub fn name_in_database(&self) -> &Symbol {
+        self.stored_name.as_ref().unwrap_or(&self.name)
+    }
+
     /// The bytes Rails' integer type checks a value against: SQLite's takes the declared `limit:`, PostgreSQL's its own type's.
     pub fn integer_bytes(&self, postgres: bool) -> Option<i64> {
         match (&self.col_type, self.integer_limit) {
@@ -368,9 +383,38 @@ pub enum ColumnType {
     /// PostgreSQL DDL still say `interval`.
     Interval,
     Reference { table: TableRef },
+    /// A MongoDB ObjectId, read as a `BSON::ObjectId`. Only a document model's table has one: no SQL
+    /// type holds it, and it is no String, whose hex text a query finds nothing by.
+    ObjectId,
+}
+
+/// What a key column's values are, for the passes that load, look up or link a record by its key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyKind {
+    Integer,
+    Text,
+    ObjectId,
 }
 
 impl ColumnType {
+    /// `None` for a type that is no usual key (a Float, a Date), which each caller settles as it did.
+    pub fn key_kind(&self) -> Option<KeyKind> {
+        match self {
+            Self::Integer | Self::BigInt | Self::Reference { .. } => Some(KeyKind::Integer),
+            Self::String { .. } | Self::Text | Self::Uuid => Some(KeyKind::Text),
+            Self::ObjectId => Some(KeyKind::ObjectId),
+            _ => None,
+        }
+    }
+
+    /// The type an ObjectId reads as.
+    pub fn object_id_ty() -> crate::ty::Ty {
+        crate::ty::Ty::Class {
+            id: crate::ident::ClassId(Symbol::from("BSON::ObjectId")),
+            args: vec![].into(),
+        }
+    }
+
     pub(crate) fn stores_sql_literal_default_as_text(&self) -> bool {
         matches!(self, Self::String { .. } | Self::Text | Self::Json | Self::Jsonb | Self::Hstore | Self::Uuid)
     }

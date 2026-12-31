@@ -35,6 +35,12 @@ pub(super) struct Candidates {
     pub extenders: Vec<String>,
 }
 
+/// The gem's row in the fate table, but for Mongoid, which is never compiled: `ingest::mongoid_model` reads the documents
+/// themselves, and its own source is not Ruby this compiles. Not when a gem of its (`mongoid-slug`) needs it either.
+fn fate_of(gem: &str) -> GemFate {
+    if gem == "mongoid" { GemFate::Infrastructure } else { crate::gems::fate_of(gem) }
+}
+
 /// [`candidates`], and the gems the same search finds with a C extension that Spinel's C extension layer can build
 /// as they are installed (`c_extension_package`).
 pub(super) fn candidates_with_extensions<V: Vfs + ?Sized>(app: &App, vfs: &V, dir: &Path) -> Candidates {
@@ -84,7 +90,7 @@ pub(super) fn candidates_with_extensions<V: Vfs + ?Sized>(app: &App, vfs: &V, di
         let direct = direct_deps.contains(gem);
         // A dependency a sourced gem declares (typeid's uuid7) comes with it, whatever the table says of it.
         let needed_by_source = from_gem && sourced.iter().any(|s| lock.spec_deps.get(*s).is_some_and(|deps| deps.iter().any(|d| d == gem)));
-        match crate::gems::fate_of(gem) {
+        match fate_of(gem) {
             GemFate::Unknown if direct || needed_by_source => {}
             // Not left to its façade: raising façades like rotp's `ROTP` or marcel's `Marcel`
             // fail on Spinel while the installed gem is plain Ruby — admit both direct and
@@ -212,7 +218,7 @@ pub(super) fn candidates_with_extensions<V: Vfs + ?Sized>(app: &App, vfs: &V, di
                         || app.auto_source_gems.iter().any(|g| g == d)
                 };
                 let depends_on_sourced = lock.spec_deps.get(gem).is_some_and(|deps| deps.iter().any(|d| is_sourced(d)));
-                if !depends_on_sourced || is_sourced(gem) || !matches!(crate::gems::fate_of(gem), GemFate::Unknown) {
+                if !depends_on_sourced || is_sourced(gem) || !matches!(fate_of(gem), GemFate::Unknown) {
                     continue;
                 }
                 // Not a development tool or test helper: a deployed app's `Bundler.require` leaves it out, so it extends nothing (#2637).
@@ -304,7 +310,7 @@ pub(super) fn candidates_with_extensions<V: Vfs + ?Sized>(app: &App, vfs: &V, di
                     }
                     let direct = direct_deps.contains(gem);
                     let needed_by_owner = deps.iter().any(|d| d == gem);
-                    match crate::gems::fate_of(gem) {
+                    match fate_of(gem) {
                         GemFate::Unknown if direct || needed_by_owner => {}
                         GemFate::Modeled if (direct || needed_by_owner) && crate::gems::stub_facade_namespaces().contains(&crate::gems::namespace_of(gem)) => {}
                         _ => return,

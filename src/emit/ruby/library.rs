@@ -278,6 +278,7 @@ pub(super) fn emit_library_class_decls(app: &App) -> Vec<EmittedFile> {
 }
 
 pub(super) fn emit_library_class_decls_for_target(app: &App, cruby: bool) -> Vec<EmittedFile> {
+    crate::lower::documents::report_no_runtime(app, if cruby { "ruby" } else { "spinel" });
     let _indexes = install_lookup_indexes(app);
     let mut lcs: Vec<LibraryClass> = app.library_classes.clone();
     order_openings_by_load(&mut lcs, app);
@@ -20837,6 +20838,8 @@ pub(crate) fn apply_typed_writer_cast_lowering(lcs: &mut [LibraryClass], app: &A
                             crate::schema::ColumnType::Float => "cast_float",
                             crate::schema::ColumnType::Decimal { .. } => "cast_decimal",
                             crate::schema::ColumnType::Boolean => "cast_boolean",
+                            // Mongoid's cast of one is its own, none of ActiveModel's.
+                            crate::schema::ColumnType::ObjectId => return None,
                             _ => return None,
                         };
                         Some((c.name.clone(), cast))
@@ -22098,13 +22101,11 @@ fn string_primary_key(app: &App, model: &crate::dialect::Model) -> bool {
         .tables
         .get(&model.table.0)
         .and_then(|t| t.columns.iter().find(|c| c.primary_key))
-        .is_some_and(|c| {
-            matches!(
-                c.col_type,
-                crate::schema::ColumnType::Uuid
-                    | crate::schema::ColumnType::String { .. }
-                    | crate::schema::ColumnType::Text
-            )
+        .is_some_and(|c| match c.col_type.key_kind() {
+            Some(crate::schema::KeyKind::Text) => true,
+            // By its hex text, never `to_i`.
+            Some(crate::schema::KeyKind::ObjectId) => true,
+            Some(crate::schema::KeyKind::Integer) | None => false,
         })
 }
 

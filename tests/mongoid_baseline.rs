@@ -1,12 +1,13 @@
 //! `fixtures/tiny-mongoid`: a scaffold whose one model is a Mongoid
 //! document, and what Roundhouse makes of it today.
 //!
-//! Roundhouse doesn't read Mongoid models, so the fixture has errors. They
-//! are listed here in full, those `roundhouse-check` prints and those left
-//! after lowering, so a change that supports part of Mongoid
-//! removes the lines it answers, and one that breaks a diagnostic shows.
-//! A line leaves this list only with a test that runs what it was about
-//! (AGENTS.md, invariant 6).
+//! Roundhouse reads the model (`tests/mongoid_ingest.rs`) but keeps no
+//! documents yet, so the fixture has one error, which stands for every
+//! call on the model. The errors are listed here in full, those
+//! `roundhouse-check` prints and those left after lowering, so a change
+//! that breaks a diagnostic shows. A line leaves this list only for a
+//! narrower one, or with a test that runs what it was about (AGENTS.md,
+//! invariant 6).
 
 #[path = "support/mongo_probe.rs"]
 mod mongo_probe;
@@ -18,26 +19,7 @@ use roundhouse::diagnostic::Severity;
 use roundhouse::ingest::ingest_app;
 
 const ERRORS: &str = r"
-app/controllers/shipments_controller.rb:27:10: error[send_dispatch_failed]: no known method `save` on Shipment
-app/controllers/shipments_controller.rb:32:36: error[send_dispatch_failed]: no known method `errors` on Shipment
-app/controllers/shipments_controller.rb:40:10: error[send_dispatch_failed]: no known method `update` on Shipment
-app/controllers/shipments_controller.rb:45:36: error[send_dispatch_failed]: no known method `errors` on Shipment
-app/controllers/shipments_controller.rb:52:5: error[send_dispatch_failed]: no known method `destroy!` on Shipment
-app/controllers/shipments_controller.rb:63:19: error[send_dispatch_failed]: no known method `find` on Shipment
-app/controllers/shipments_controller.rb:6:18: error[send_dispatch_failed]: no known method `all` on Shipment
-app/models/shipment.rb:2:3: error[unsupported]: include not supported (all targets): Shipment includes unresolved Mongoid::Document
-app/models/shipment.rb:3:3: error[unsupported]: include not supported (all targets): Shipment includes unresolved Mongoid::Timestamps
-app/views/shipments/_form.html.erb:2:9: error[send_dispatch_failed]: no known method `errors` on Shipment
-app/views/shipments/_form.html.erb:4:25: error[send_dispatch_failed]: no known method `errors` on Shipment
-app/views/shipments/_form.html.erb:7:12: error[send_dispatch_failed]: no known method `errors` on Shipment
-app/views/shipments/_shipment.html.erb:14:9: error[send_dispatch_failed]: no known method `weight_tons` on Shipment
-app/views/shipments/_shipment.html.erb:19:9: error[send_dispatch_failed]: no known method `hazardous` on Shipment
-app/views/shipments/_shipment.html.erb:24:9: error[send_dispatch_failed]: no known method `rate` on Shipment
-app/views/shipments/_shipment.html.erb:9:9: error[send_dispatch_failed]: no known method `cargo` on Shipment
-app/views/shipments/edit.html.erb:10:37: error[ivar_unresolved]: @shipment has no known type
-app/views/shipments/edit.html.erb:5:30: error[ivar_unresolved]: @shipment has no known type
-app/views/shipments/index.html.erb:8:6: error[ivar_unresolved]: @shipments has no known type
-app/views/shipments/index.json.jbuilder:1:13: error[ivar_unresolved]: @shipments has no known type
+app/models/shipment.rb:1:1: error[unsupported]: Mongoid model not supported (all targets): no document runtime yet for Shipment
 ";
 
 #[test]

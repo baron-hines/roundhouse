@@ -245,6 +245,7 @@ mod scenic;
 pub mod schema;
 pub mod sequel_migration;
 pub mod sequel_model;
+pub(crate) mod mongoid_model;
 pub mod sorbet_sig;
 pub mod sources;
 pub mod spec;

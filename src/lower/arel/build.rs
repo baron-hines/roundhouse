@@ -185,7 +185,7 @@ pub fn try_build_arel_with_assocs(
         return None;
     }
     let table_ref = info.table.as_ref()?.clone();
-    let table = schema.tables.get(&table_ref.0)?;
+    let table = schema.tables.get(&table_ref.0).filter(|table| !table.is_collection())?;
 
     let op = match method.as_str() {
         "all" => Some(ArelOp::Select(build_all(&table_ref))),
@@ -225,7 +225,7 @@ fn try_chain_recv(
         return None;
     }
     let table_ref = info.table.as_ref()?.clone();
-    let _ = schema.tables.get(&table_ref.0)?;
+    let _ = schema.tables.get(&table_ref.0).filter(|table| !table.is_collection())?;
     Some((ArelOp::Select(build_all(&table_ref)), class_id))
 }
 
@@ -737,6 +737,7 @@ fn key_as_column_symbol(key: &Expr) -> Option<Symbol> {
 /// Relation on the Ruby target), which dispatches correctly. So is an
 /// ivar for an `hstore` column, where a Hash is written as its text.
 fn value_from_expr(expr: &Expr, col_type: &ColumnType) -> Option<Value> {
+    let ty = value_type_for(col_type)?;
     match expr.node.as_ref() {
         ExprNode::Lit { value: Literal::Int { value } } => Some(Value::LiteralInt(*value)),
         ExprNode::Lit { value: Literal::Str { value } } => Some(Value::LiteralStr(value.clone())),
@@ -744,21 +745,23 @@ fn value_from_expr(expr: &Expr, col_type: &ColumnType) -> Option<Value> {
         ExprNode::Lit { value: Literal::Nil } => Some(Value::LiteralNull),
         ExprNode::Ivar { .. } if *col_type != ColumnType::Hstore => Some(Value::Runtime {
             expr: expr.clone(),
-            ty: value_type_for(col_type),
+            ty,
         }),
         _ => None,
     }
 }
 
-fn value_type_for(col_type: &ColumnType) -> ValueType {
-    match col_type {
+/// `None` for an ObjectId, which no SQL condition holds: only a collection has one, and its queries are not SQL.
+fn value_type_for(col_type: &ColumnType) -> Option<ValueType> {
+    Some(match col_type {
         ColumnType::Integer
         | ColumnType::BigInt
         | ColumnType::Reference { .. } => ValueType::Int,
         ColumnType::Boolean => ValueType::Bool,
         ColumnType::Binary => ValueType::Binary,
+        ColumnType::ObjectId => return None,
         _ => ValueType::Str,
-    }
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -792,6 +795,7 @@ mod tests {
                         enum_input_kept: false,
                         in_database: None,
                         integer_limit: None,
+                        stored_name: None,
                         primary_key: true,
                         generated: None,
                         generated_text_compatible: None,
@@ -812,6 +816,7 @@ mod tests {
                         enum_input_kept: false,
                         in_database: None,
                         integer_limit: None,
+                        stored_name: None,
                         primary_key: false,
                         generated: None,
                         generated_text_compatible: None,
@@ -832,6 +837,7 @@ mod tests {
                         enum_input_kept: false,
                         in_database: None,
                         integer_limit: None,
+                        stored_name: None,
                         primary_key: false,
                         generated: None,
                         generated_text_compatible: None,

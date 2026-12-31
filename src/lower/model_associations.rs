@@ -304,6 +304,7 @@ mod tests {
             mixin_sends: Vec::new(),
             select_aliases: Vec::new(),
             refused_class_macros: Vec::new(),
+            storage: Default::default(),
             declined_encrypts: Vec::new(),
             i18n: Default::default(),
             span: crate::span::Span::synthetic(),

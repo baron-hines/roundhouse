@@ -491,7 +491,7 @@ fn plain_call_without_macros(statement: &crate::expr::Expr) -> bool {
 /// One error per unclaimed statement of every model.
 pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
     use crate::diagnostic::Severity;
-    let mut out = Vec::new();
+    let mut out = crate::lower::documents::diagnostics(app);
     let resolver = app.const_resolver.for_sources(&app.sources);
     for model in &app.models {
         let mut unclaimed = calls(model, &app.schema, Some((&resolver, &app.extensions)));
@@ -619,6 +619,7 @@ mod tests {
             mixin_sends: Default::default(),
             select_aliases: Default::default(),
             refused_class_macros: Vec::new(),
+            storage: Default::default(),
             declined_encrypts: Vec::new(),
         }
     }

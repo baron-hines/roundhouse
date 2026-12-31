@@ -487,7 +487,8 @@ pub(super) fn emit_type_hints(
                     | ColumnType::Jsonb
                     | ColumnType::Hstore
                     | ColumnType::Clock
-                    | ColumnType::Interval => None,
+                    | ColumnType::Interval
+                    | ColumnType::ObjectId => None,
                 };
                 if let Some(col_type) = mapped {
                     let col_type = if col.array_stored {
