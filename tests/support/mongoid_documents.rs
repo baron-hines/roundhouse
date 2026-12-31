@@ -138,11 +138,10 @@ pub fn documents_app() -> emit_and_run::Overlay {
     app.write("app/models/wagon.rb", WAGON)
 }
 
-/// The app's errors are the ones every document model has.
-fn unsaved_only(errors: &[String]) {
+/// The app's errors are the ones every document model has; an app with no model has none.
+pub fn unsaved_only(errors: &[String]) {
     let other: Vec<&String> = errors.iter().filter(|e| !e.contains("not saved or loaded yet")).collect();
     assert!(other.is_empty(), "{other:#?}");
-    assert!(!errors.is_empty(), "nothing says that a document isn't saved");
 }
 
 /// What `program` prints in the ruby tree `app` emits; none where this Ruby lacks a gem.
@@ -150,10 +149,18 @@ pub fn on_cruby(test: &str, app: emit_and_run::Overlay, program: &str) -> Option
     on_cruby_in(test, app, program, &[("RAILS_ENV", "test")])
 }
 
-pub fn on_cruby_in(test: &str, app: emit_and_run::Overlay, program: &str, env: &[(&str, &str)]) -> Option<String> {
+/// Whether this Ruby has the driver.
+pub fn mongo_gem(test: &str) -> bool {
     let gem = Command::new("ruby").args(["-e", "require 'mongo'"]).output();
-    if !gem.is_ok_and(|out| out.status.success()) {
+    let found = gem.is_ok_and(|out| out.status.success());
+    if !found {
         missing(test, "this Ruby can't require the mongo gem");
+    }
+    found
+}
+
+pub fn on_cruby_in(test: &str, app: emit_and_run::Overlay, program: &str, env: &[(&str, &str)]) -> Option<String> {
+    if !mongo_gem(test) {
         return None;
     }
     let (tree, errors) = app.emit(BuildTarget::Ruby);
@@ -301,7 +308,7 @@ fn printed(what: &str, out: &Output) -> String {
 }
 
 /// A checkout of spinel-mongo at SPINEL_MONGO_REF, beside the emitted tree.
-fn spinel_mongo(test: &str, tree: &Path) -> Option<PathBuf> {
+pub fn spinel_mongo(test: &str, tree: &Path) -> Option<PathBuf> {
     let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
     let (Some(repo), Some(version)) = (var("SPINEL_MONGO_REPO"), var("SPINEL_MONGO_REF")) else {
         missing(test, "SPINEL_MONGO_REPO and SPINEL_MONGO_REF don't name the driver");

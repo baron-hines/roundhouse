@@ -2565,7 +2565,7 @@ fn settle_clock_columns(files: &mut Vec<(String, String)>, app: &App) -> Result<
 fn inject_mongoid_codec_require(files: &mut [(String, String)], app: &App) -> Result<(), String> {
     const ANCHOR: &str = "require_relative \"runtime/json_column\"\n";
     const REQUIRE: &str = "require_relative \"runtime/mongoid/codec\"\n";
-    if app.models.iter().all(|m| m.storage.is_relational()) {
+    if !crate::lower::documents::is_document_app(app) {
         return Ok(());
     }
     let (_, boot) = files.iter_mut().rfind(|(path, _)| path == "boot.rb").ok_or("boot.rb missing for the mongoid/codec require")?;
@@ -5384,6 +5384,9 @@ fn target_files_inner(
         emit::diagnostics::push(d);
     }
     for d in crate::lower::relation_residue::default_scope_gaps_for_target(app, target) {
+        emit::diagnostics::push(d);
+    }
+    for d in crate::lower::documents::configuration_gaps_for_target(app, target) {
         emit::diagnostics::push(d);
     }
     for d in crate::lower::route_guards::route_default_gaps_for_target(app, target) {
@@ -8911,12 +8914,20 @@ fn apply_mongoid_tree(files: &mut Vec<(String, String)>, app: &App, target: Requ
     ] {
         files.push((to.to_string(), crate::runtime_files::read_to_string(from)?));
     }
+    if target == RequireTarget::Spinel {
+        files.push(("runtime/mongoid/spinel_uri.rb".to_string(), crate::runtime_files::read_to_string("runtime/ruby/mongoid/spinel_uri.rb")?));
+        files.push(("sig/runtime/mongoid/spinel_uri.rbs".to_string(), crate::runtime_files::read_to_string("runtime/ruby/mongoid/spinel_uri.rbs")?));
+    }
     let config = mongoid_config(app, target);
-    let escape = if config.contains("def self.escape(") { "  def self.escape: (String database) -> String\n" } else { "" };
+    let checks: String = ["host", "database"]
+        .iter()
+        .filter(|name| config.contains(&format!("def self.{name}(")))
+        .map(|name| format!("  def self.{name}: (String text) -> String\n"))
+        .collect();
     files.push(("config/mongoid.rb".to_string(), config));
     files.push((
         "sig/config/mongoid.rbs".to_string(),
-        format!("module MongoidConfig\n  def self.uri: (String env) -> String?\n  def self.configure: (String env) -> nil\n{escape}end\n"),
+        format!("module MongoidConfig\n  def self.uri: (String env) -> String?\n  def self.configure: (String env) -> nil\n{checks}end\n"),
     ));
 
     // Each cut runs from the first text to the second, which stays.
@@ -8970,7 +8981,7 @@ fn apply_mongoid_tree(files: &mut Vec<(String, String)>, app: &App, target: Requ
         "gem \"minitest\"\n",
         "# MongoDB, which the app's models are kept in (runtime/mongo_driver.rb). The\n\
          # driver and not the mongoid gem, whose part this tree has compiled in.\n\
-         gem \"mongo\", \"~> 2.26\"\n",
+         gem \"mongo\", \"2.26.0\"\n",
     )?;
     cut("Makefile", "# Populate storage/development.sqlite3", "# spinel AOT-compiles the app", "")?;
     cut("Makefile", " build seed test ", "lint", " build test ")?;
@@ -9045,37 +9056,44 @@ fn apply_mongoid_tree(files: &mut Vec<(String, String)>, app: &App, target: Requ
 /// here, as it has none in Mongoid, and the store says so when it is first asked for something.
 fn mongoid_config(app: &App, target: RequireTarget) -> String {
     use crate::app::{MongoidServer, RedisSetting};
+    // What has a meaning of its own in a URI, in a database's name: `%` first, which the others are written with.
+    const IN_A_URI: [(&str, &str); 6] = [("%", "%25"), ("?", "%3F"), ("#", "%23"), ("/", "%2F"), (":", "%3A"), ("@", "%40")];
     use crate::emit::ruby::expr::ruby_str_literal;
-    // What would end the database's name in a URI, where it is a name of its own in the file.
-    let escape = |text: &str| text.replace('%', "%25").replace('?', "%3F").replace('#', "%23");
-    let mut escapes = false;
-    let mut value = |parts: &[RedisSetting], database: bool, out: &mut Vec<String>| {
-        for part in parts {
-            let ruby = match part {
-                RedisSetting::Literal(text) if database => ruby_str_literal(&escape(text)),
-                RedisSetting::Literal(text) => ruby_str_literal(text),
-                RedisSetting::Env(name) => format!("ENV[{}].to_s", ruby_str_literal(name)),
-                RedisSetting::EnvFetch { name, default: None } => format!("ENV.fetch({})", ruby_str_literal(name)),
-                RedisSetting::EnvFetch { name, default: Some(default) } => format!("ENV.fetch({}, {})", ruby_str_literal(name), ruby_str_literal(default)),
-            };
-            let read = !matches!(part, RedisSetting::Literal(_));
-            escapes |= read && database;
-            out.push(if read && database { format!("escape({ruby})") } else { ruby });
-        }
+    let value = |parts: &[RedisSetting]| {
+        let ruby = parts.iter().map(|part| match part {
+            RedisSetting::Literal(text) => ruby_str_literal(text),
+            RedisSetting::Env(name) => format!("ENV[{}].to_s", ruby_str_literal(name)),
+            RedisSetting::EnvFetch { name, default: None } => format!("ENV.fetch({})", ruby_str_literal(name)),
+            RedisSetting::EnvFetch { name, default: Some(default) } => format!("ENV.fetch({}, {})", ruby_str_literal(name), ruby_str_literal(default)),
+        });
+        ruby.collect::<Vec<_>>().join(" + ")
     };
+    // Text the reader has checked, or a value that has a variable in it and is checked when the app boots.
+    let written = |parts: &[RedisSetting]| match parts {
+        [RedisSetting::Literal(text)] => Some(text.clone()),
+        _ => None,
+    };
+    let (mut any_host, mut any_database) = (false, false);
     let mut arms = String::new();
     for client in app.mongoid.iter().flat_map(|config| &config.clients) {
         let mut parts = Vec::new();
         match &client.server {
-            MongoidServer::Uri(uri) => value(uri, false, &mut parts),
+            MongoidServer::Uri(uri) => parts.push(value(uri)),
             MongoidServer::Hosts { hosts, database, max_pool_size } => {
                 for (i, host) in hosts.iter().enumerate() {
                     parts.push(ruby_str_literal(if i == 0 { "mongodb://" } else { "," }));
-                    value(host, false, &mut parts);
+                    any_host |= written(host).is_none();
+                    parts.push(written(host).map_or_else(|| format!("host({})", value(host)), |host| ruby_str_literal(&host)));
                 }
                 parts.push(ruby_str_literal("/"));
-                value(database, true, &mut parts);
-                parts.extend(max_pool_size.map(|n| ruby_str_literal(&format!("?maxPoolSize={n}"))));
+                any_database |= written(database).is_none();
+                parts.push(written(database).map_or_else(
+                    || format!("database({})", value(database)),
+                    |name| ruby_str_literal(&IN_A_URI.iter().fold(name, |name, (text, escaped)| name.replace(text, escaped))),
+                ));
+                // Spinel's driver has one connection, whatever the size (`ingest::mongoid_yml::spinel_gaps`).
+                let pool = max_pool_size.filter(|_| target == RequireTarget::RubyFamily);
+                parts.extend(pool.map(|n| ruby_str_literal(&format!("?maxPoolSize={n}"))));
             }
         }
         arms.push_str(&format!("    when {} then {}\n", ruby_str_literal(&client.env), parts.join(" + ")));
@@ -9089,17 +9107,38 @@ fn mongoid_config(app: &App, target: RequireTarget) -> String {
              Mongo::Logger.logger = ::Logger.new($stderr, level: ::Logger::WARN)\n"
         }
     };
-    let escape_method = if escapes {
-        "\n  # A database's name, as a URI holds it.\n  def self.escape(database)\n    database.gsub(\"%\", \"%25\").gsub(\"?\", \"%3F\").gsub(\"#\", \"%23\")\n  end\n"
-    } else {
-        ""
+    let mut checks = String::new();
+    if any_host {
+        checks.push_str(
+            "\n  # A host with a variable in it, as a URI can hold one.\n\
+             \x20 def self.host(text)\n\
+             \x20   if text.empty? || text.end_with?(\":\") || [\"/\", \"@\", \"?\", \"#\", \",\", \"%\"].any? { |c| text.include?(c) }\n\
+             \x20     raise \"config/mongoid.yml: `clients.default.hosts` has a host that is not a name or an address, with or without a port\"\n\
+             \x20   end\n\
+             \x20   text\n\
+             \x20 end\n",
+        );
+    }
+    if any_database {
+        let escapes: String = IN_A_URI.iter().map(|(text, escaped)| format!(".gsub(\"{text}\", \"{escaped}\")")).collect();
+        checks.push_str(&format!(
+            "\n  # A database's name with a variable in it, as a URI holds it.\n\
+             \x20 def self.database(text)\n\
+             \x20   raise \"config/mongoid.yml: `clients.default.database` is empty: is its environment variable set?\" if text.strip.empty?\n\
+             \x20   text{escapes}\n\
+             \x20 end\n"
+        ));
+    }
+    let (require, check) = match target {
+        RequireTarget::Spinel => ("require_relative \"../runtime/mongoid/spinel_uri\"\n", "    MongoidSpinelUri.check(uri)\n"),
+        RequireTarget::RubyFamily => ("", ""),
     };
     format!(
         "# frozen_string_literal: true\n\
          # config/mongoid.yml's default client for each environment, read when this\n\
          # tree was made; the variables it names are read when the app boots.\n\
          require_relative \"../runtime/mongoid/store\"\n\
-         {logger}\n\
+         {require}{logger}\n\
          module MongoidConfig\n\
          \x20 # nil for an environment config/mongoid.yml has no client for.\n\
          \x20 def self.uri(env)\n\
@@ -9108,10 +9147,12 @@ fn mongoid_config(app: &App, target: RequireTarget) -> String {
          \n\
          \x20 def self.configure(env)\n\
          \x20   uri = MongoidConfig.uri(env)\n\
-         \x20   Mongoid::Store.configure(uri) unless uri.nil?\n\
+         \x20   return nil if uri.nil?\n\
+         {check}\
+         \x20   Mongoid::Store.configure(uri)\n\
          \x20   nil\n\
          \x20 end\n\
-         {escape_method}\
+         {checks}\
          end\n"
     )
 }
@@ -15135,8 +15176,9 @@ fn spinel_files(app: &App, fixture: &Path, param_binds: bool, cruby: bool) -> Re
     files.retain(|(p, _)| p != "runtime/active_record_encryption.rbs");
     inject_active_record_encryption_require(&mut files, app)?;
 
-    // `Mongoid::Store` and the driver under it, only for an app with a Mongoid model.
-    if app.models.iter().any(|m| !m.storage.is_relational()) {
+    // `Mongoid::Store` and the driver under it, only for an app whose data is in MongoDB: `apply_mongoid_tree` configures
+    // them, a model or not.
+    if crate::lower::documents::is_document_app(app) {
         for (from, to) in [
             ("runtime/spinel/mongo_driver.rbs", "sig/runtime/mongo_driver.rbs"),
             ("runtime/ruby/mongoid/cast.rb", "runtime/mongoid/cast.rb"),
@@ -15154,7 +15196,7 @@ fn spinel_files(app: &App, fixture: &Path, param_binds: bool, cruby: bool) -> Re
     inject_mongoid_codec_require(&mut files, app)?;
 
     // `store :col, coder: JSON`'s indifferent Hash and codec, only for an app that declares one, or whose documents hold one.
-    if app.models.iter().any(|m| !m.storage.is_relational() || !crate::lower::serialize::json_store_columns(m).is_empty()) {
+    if crate::lower::documents::is_document_app(app) || app.models.iter().any(|m| !crate::lower::serialize::json_store_columns(m).is_empty()) {
         let rbs = crate::runtime_files::read_to_string("runtime/spinel/json_store.rbs")
             .map_err(|e| format!("read runtime/spinel/json_store.rbs: {e}"))?;
         files.push(("sig/runtime/json_store.rbs".to_string(), rbs));
@@ -24308,7 +24350,7 @@ mod tests {
         let fixture = Path::new("fixtures/tiny-mongoid");
         let app = crate::ingest::ingest_app(fixture).expect("ingest the fixture");
         for (target, list, driver, sigs) in [
-            (BuildTarget::Ruby, "Gemfile", "gem \"mongo\", \"~> 2.26\"", "sig/runtime"),
+            (BuildTarget::Ruby, "Gemfile", "gem \"mongo\", \"2.26.0\"", "sig/runtime"),
             (BuildTarget::Spinel, "spin.toml", SPINEL_MONGO, "runtime"),
         ] {
             let files = target_files(&app, fixture, target).expect("the tree");

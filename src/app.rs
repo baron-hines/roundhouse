@@ -2280,6 +2280,8 @@ pub struct MongoidConfig {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MongoidClient {
     pub env: String,
+    /// The environment's name in the file.
+    pub span: crate::span::Span,
     pub server: MongoidServer,
 }
 

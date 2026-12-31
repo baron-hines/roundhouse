@@ -18,7 +18,7 @@ mod mongoid_documents;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use mongoid_documents::{on_cruby_in, on_spin, tiny_mongoid};
+use mongoid_documents::{mongo_gem, on_cruby_in, on_spin, spinel_mongo, tiny_mongoid, unsaved_only};
 use roundhouse::project::BuildTarget;
 
 const TARGETS: [BuildTarget; 2] = [BuildTarget::Ruby, BuildTarget::Spinel];
@@ -66,6 +66,9 @@ fn neither_tree_has_a_sql_database() {
             let name = path.rsplit('/').next().unwrap();
             ["sqlite", "db_cruby", "db_jruby", "db_pg", "pg_driver", "pg_errors"].iter().any(|sql| name.starts_with(sql))
                 || matches!(path, "db/seed.sql" | "Gemfile.lock")
+                // The tests of the SQL runtime.
+                || name.starts_with("temporal_bind")
+                || name.starts_with("statement_cache")
                 || path.starts_with("e2e/")
         };
         let found: Vec<_> = files.iter().map(|(path, _)| path).filter(|path| sql(path)).collect();
@@ -90,7 +93,7 @@ fn each_tree_names_its_driver() {
     let (tree, _) = tiny_mongoid().emit(BuildTarget::Ruby);
     let ruby = files(&tree);
     let gems: Vec<&str> = text(&ruby, "Gemfile").lines().filter(|line| line.trim_start().starts_with("gem ")).collect();
-    assert!(gems.contains(&"gem \"mongo\", \"~> 2.26\""), "{gems:?}");
+    assert!(gems.contains(&"gem \"mongo\", \"2.26.0\""), "{gems:?}");
     // Its ActiveSupport would meet the tree's own.
     assert!(!gems.iter().any(|gem| gem.contains("mongoid")), "{gems:?}");
 
@@ -179,18 +182,156 @@ fn a_forked_worker_opens_its_own_client() {
     }
 }
 
+/// Puma's hooks as Puma runs them: the master closes its client before it forks, and a worker opens its own as it boots.
+#[test]
+fn puma_gives_each_worker_a_client() {
+    let (tree, _) = tiny_mongoid().emit(BuildTarget::Ruby);
+    let program = r##"
+HOOKS = Hash.new { |hooks, name| hooks[name] = [] }
+class Dsl
+  def method_missing(name, *, &block) = block ? HOOKS[name] << block : nil
+end
+module Rails; def self.env = "production"; end
+module Mongoid; module Store; def self.close = puts("  closed"); end; end
+module MongoidConfig; def self.configure(env) = puts("  configured for " + env); end
+Dsl.new.instance_eval(File.read("config/puma.rb"), "config/puma.rb")
+[:before_fork, :before_worker_boot, :before_worker_shutdown].each { |name| puts name; HOOKS[name].each(&:call) }
+"##;
+    let cluster = ruby_in(&tree, program, &[("WEB_CONCURRENCY", "2")]);
+    assert_eq!(cluster, "before_fork\n  closed\nbefore_worker_boot\n  configured for production\nbefore_worker_shutdown\n");
+    // One process serves with the client that boot.rb opened.
+    let single = ruby_in(&tree, program, &[("WEB_CONCURRENCY", "0")]);
+    assert!(!single.contains("closed"), "{single}");
+}
+
+/// What `ruby` prints for `program` in `tree`, which has to end well.
+fn ruby_in(tree: &Path, program: &str, env: &[(&str, &str)]) -> String {
+    let out = std::process::Command::new("ruby").args(["-e", program]).envs(env.iter().copied()).current_dir(tree).output().expect("ruby");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// The URI that the emitted config/mongoid.rb gives the store in production, or the error it boots with. The store and
+/// the driver are stand-ins, so any URI will do.
+fn configured(yml: &str, target: BuildTarget, env: &[(&str, &str)]) -> String {
+    let (tree, errors) = tiny_mongoid().write("config/mongoid.yml", yml).emit(target);
+    unsaved_only(&errors);
+    let store = "module Mongoid\n  module Store\n    def self.configure(uri) = puts(uri)\n  end\nend\nmodule Mongo\n  module Logger\n    class << self\n      attr_accessor :logger\n    end\n  end\nend\n";
+    std::fs::write(tree.join("runtime/mongoid/store.rb"), store).unwrap();
+    let program = "require 'logger'; require './config/mongoid'; begin; MongoidConfig.configure('production'); rescue => e; puts e.message; end";
+    ruby_in(&tree, program, env).trim_end().to_string()
+}
+
+fn default_client(settings: &str) -> String {
+    format!("production:\n  clients:\n    default:\n{settings}")
+}
+
+/// Mongoid takes any of these for what it is; in a URI some have a meaning of their own.
 #[test]
 fn hosts_and_a_database_become_a_uri() {
-    let yml = concat!(
-        "test:\n  clients:\n    default:\n      hosts:\n        - <%= ENV.fetch('MONGO_HOST') %>:27017\n        - db2\n",
-        "      database: a%b_<%= ENV['SUFFIX'] %>\n      options:\n        max_pool_size: 3\n",
-    );
-    let (tree, errors) = tiny_mongoid().write("config/mongoid.yml", yml).emit(BuildTarget::Ruby);
-    assert!(errors.iter().all(|e| e.contains("not saved or loaded yet")), "{errors:#?}");
-    let config = std::fs::read_to_string(tree.join("config/mongoid.rb")).unwrap();
-    let uri = r#"when "test" then "mongodb://" + ENV.fetch("MONGO_HOST") + ":27017" + "," + "db2" + "/" + "a%25b_" + escape(ENV["SUFFIX"].to_s) + "?maxPoolSize=3""#;
-    assert!(config.contains(uri), "{config}");
-    assert!(config.contains("  def self.escape(database)\n"), "{config}");
+    let hosts = "      hosts:\n        - <%= ENV.fetch('MONGO_HOST') %>:27017\n        - db2\n";
+    let written = default_client(&format!("{hosts}      database: 'a%b?c#d/e:f@g'\n      options:\n        max_pool_size: 3\n"));
+    let variable = default_client(&format!("{hosts}      database: x_<%= ENV['NAME'] %>\n"));
+    for target in TARGETS {
+        // The Spinel tree's driver has one connection, and says nothing of a pool.
+        let pool = if target == BuildTarget::Ruby { "?maxPoolSize=3" } else { "" };
+        assert_eq!(configured(&written, target, &[("MONGO_HOST", "db1")]), format!("mongodb://db1:27017,db2/a%25b%3Fc%23d%2Fe%3Af%40g{pool}"), "{target:?}");
+        let read = configured(&variable, target, &[("MONGO_HOST", "db1"), ("NAME", "a%b?c#d/e:f@g")]);
+        assert_eq!(read, "mongodb://db1:27017,db2/x_a%25b%3Fc%23d%2Fe%3Af%40g", "{target:?}");
+    }
+}
+
+/// With no name, the driver would use the `admin` database.
+#[test]
+fn a_database_with_no_name_is_an_error_at_boot() {
+    const EMPTY: &str = "config/mongoid.yml: `clients.default.database` is empty: is its environment variable set?";
+    for target in TARGETS {
+        for database in ["<%= ENV['NAME'] %>", "\"<%= ENV['NAME'] %>\"", "<%= ENV.fetch('NAME', '') %>", "'<%= ENV.fetch('NAME', '') %>'"] {
+            let yml = default_client(&format!("      hosts: [db]\n      database: {database}\n"));
+            for env in [&[][..], &[("NAME", "")], &[("NAME", " ")]] {
+                // `fetch` with its variable set to a blank gives the blank.
+                assert_eq!(configured(&yml, target, env), EMPTY, "{target:?}: {database} {env:?}");
+            }
+            assert_eq!(configured(&yml, target, &[("NAME", "app")]), "mongodb://db/app", "{target:?}: {database}");
+        }
+    }
+}
+
+/// A host from a variable is held to what one written out is.
+#[test]
+fn a_host_from_a_variable_is_only_a_host() {
+    let yml = default_client("      hosts: [\"<%= ENV['MONGO_HOST'] %>\"]\n      database: app\n");
+    for target in TARGETS {
+        for host in ["", "s3cret:p@db", "db/s3cret", "db?s3cret=1", "db#s3cret", "db,s3cret", "s3cret%31", "s3cret:"] {
+            let said = configured(&yml, target, &[("MONGO_HOST", host)]);
+            assert_eq!(said, "config/mongoid.yml: `clients.default.hosts` has a host that is not a name or an address, with or without a port", "{host}");
+        }
+        for host in ["db", "db:27018", "[::1]:27018"] {
+            assert_eq!(configured(&yml, target, &[("MONGO_HOST", host)]), format!("mongodb://{host}/app"));
+        }
+    }
+}
+
+/// What spinel-mongo would skip or can't do is an error on Spinel, for a URI written out when the tree is made and for
+/// one from a variable when it boots. On Ruby the gem does each.
+#[test]
+fn the_spinel_target_refuses_what_its_driver_does_not_do() {
+    let written = |uri: &str| default_client(&format!("      uri: {uri}\n"));
+    let variable = written("<%= ENV['MONGODB_URI'] %>");
+    for (uri, named) in [
+        ("mongodb+srv://u:s3cret@db/app", "mongodb+srv://"),
+        ("mongodb://u:s3cret@db/app?tls=true", "`tls`"),
+        ("mongodb://u:s3cret@db/app?SSL=true", "`ssl`"),
+        ("mongodb://db/app?tlsCAFile=s3cret", "`tlsCAFile`"),
+        ("mongodb://db/app?appName=a&readPreference=secondary", "`readPreference`"),
+        ("mongodb://db/app?w=s3cret", "`w`"),
+        ("mongodb://db/app?readConcernLevel=majority", "`readConcernLevel`"),
+        ("mongodb://db/app?journal=true", "`journal`"),
+        ("mongodb://db/app?compressors=zlib", "`compressors`"),
+        ("mongodb://db/app?authMechanism=PLAIN", "`authMechanism`"),
+        ("mongodb://db/app?loadBalanced=true", "`loadBalanced`"),
+        ("mongodb://db/app?s3cret=1", "an option that is none of the driver's"),
+    ] {
+        let (_, errors) = tiny_mongoid().write("config/mongoid.yml", &written(uri)).emit(BuildTarget::Spinel);
+        let found: Vec<_> = errors.iter().filter(|e| e.contains("Mongoid configuration not supported (spinel)")).collect();
+        assert!(found.len() == 1 && found[0].contains(named) && !found[0].contains("s3cret"), "{uri}: {errors:#?}");
+        let said = configured(&variable, BuildTarget::Spinel, &[("MONGODB_URI", uri)]);
+        assert!(said.starts_with("The MongoDB URI") && said.contains(named) && !said.contains("s3cret"), "{uri}: {said}");
+
+        assert_eq!(configured(&written(uri), BuildTarget::Ruby, &[]), uri);
+        assert_eq!(configured(&variable, BuildTarget::Ruby, &[("MONGODB_URI", uri)]), uri);
+    }
+    let kept = "mongodb://u:p@a,b:1/app?replicaSet=rs&authSource=admin&tls=false&readPreference=primary&authMechanism=SCRAM-SHA-256&connectTimeoutMS=1&maxPoolSize=5";
+    for (yml, env) in [(written(kept), &[][..]), (variable, &[("MONGODB_URI", kept)])] {
+        assert_eq!(configured(&yml, BuildTarget::Spinel, env), kept);
+    }
+    // Only a warning, as one connection is still right.
+    let warnings = tiny_mongoid().write("config/mongoid.yml", &written(kept)).emit_warnings(BuildTarget::Spinel);
+    let pool: Vec<_> = warnings.iter().filter(|d| d.message.contains("Mongoid configuration")).collect();
+    assert!(pool.len() == 1 && pool[0].message.contains("`maxPoolSize`"), "{pool:?}");
+}
+
+/// The options `MongoidSpinelUri` lets through are the ones the driver the tree names reads and acts on.
+#[test]
+fn the_options_let_through_are_the_drivers() {
+    let test = "the_options_let_through_are_the_drivers";
+    let (tree, _) = tiny_mongoid().emit(BuildTarget::Spinel);
+    let Some(driver) = spinel_mongo(test, &tree) else { return };
+    let uri = std::fs::read_to_string(driver.join("mongo/uri.rb")).expect("the driver's uri.rb");
+    let read: BTreeSet<&str> = uri.split("name == \"").skip(1).map(|rest| rest.split('"').next().unwrap()).collect();
+    let list = |name: &str| ruby_in(&tree, &format!("require './runtime/mongoid/spinel_uri'; puts MongoidSpinelUri::{name}.map(&:downcase)"), &[]);
+    let lists = [list("ACTED_ON"), list("TLS"), list("SKIPPED")];
+    let ours = |i: usize| lists[i].lines().collect::<BTreeSet<_>>();
+    // Of a mongodb+srv string only.
+    let srv = BTreeSet::from(["srvmaxhosts", "srvservicename"]);
+    assert!(ours(0).is_subset(&read), "{read:?}");
+    assert_eq!(read.difference(&ours(1)).copied().filter(|name| !srv.contains(name)).collect::<BTreeSet<_>>(), ours(0));
+    if !mongo_gem(test) {
+        return;
+    }
+    let gem = ruby_in(&tree, "require 'mongo'; puts Mongo::URI::OptionsMapper::URI_OPTION_MAP.keys", &[]);
+    let known: BTreeSet<&str> = ours(0).into_iter().chain(ours(1)).chain(ours(2)).collect();
+    assert_eq!(gem.lines().collect::<BTreeSet<_>>(), known);
 }
 
 /// A setting that no tree honors is an error by its name, and the password beside it is in none of them.
@@ -209,6 +350,18 @@ fn a_setting_that_is_not_read_is_an_error() {
         assert!(!errors.iter().any(|e| e.contains("s3cret")), "{errors:#?}");
         let config = std::fs::read_to_string(tree.join("config/mongoid.rb")).unwrap();
         assert!(!config.contains("mongodb://"), "a client without its options: {config}");
+    }
+}
+
+/// solid_cable keeps its messages in a SQL database, which this tree has not.
+#[test]
+fn solid_cable_is_an_error() {
+    for target in TARGETS {
+        let app = tiny_mongoid()
+            .write("config/cable.yml", "production:\n  adapter: solid_cable\n")
+            .write("config/database.yml", "production:\n  adapter: sqlite3\n  database: storage/production.sqlite3\n");
+        let (_, errors) = app.emit(target);
+        assert_eq!(errors.iter().filter(|e| e.contains("solid_cable beside Mongoid not supported")).count(), 1, "{target:?}: {errors:#?}");
     }
 }
 
@@ -267,13 +420,19 @@ puts refused { Mongoid::Store.count("wagons", {}) }
 MongoidConfig.configure(Rails.env.to_s)
 puts "count: " + Mongoid::Store.count("wagons", {}).to_s
 puts "leased: " + Db.with_connection { "yes" }
+puts "without foreign keys: " + Db.without_foreign_keys { "yes" }
+ran = "no"
+sql = Db.capture_sql { ran = "yes" }
+puts "captured: " + ran + ", " + sql.length.to_s + " statements"
 puts "adapter: " + Db.adapter_name + ", file " + Db.database_path.inspect
 puts refused { Db.exec("SELECT 1") }
 puts refused { ActiveRecord.adapter.select_rows("SELECT 1") }
-["mongod://admin:s3cret@db/app", "mongodb://admin:s3cret/x@db/app", "mongodb://admin:s3cret@db:99999/app", "", "db:27017"].each do |uri|
-  puts refused { Mongoid::Store.configure(uri) }.lines.first.to_s.strip
+[
+  "mongod://admin:s3cret@db/app", "mongodb://admin:s3cret/x@db/app", "mongodb://admin:s3cret@db:99999/app",
+  "mongodb://db/app?tlsCertificateKeyFilePassword=s3cret&bad", "admin:s3cret", "s3cret:27017", ""
+].each do |uri|
+  puts refused { Mongoid::Store.configure(uri) }
 end
-Rails.application.load_seed
 "##;
 
 const EXPECTED: &str = r##"configured: true
@@ -282,14 +441,18 @@ count: 1
 Mongoid::Store: not configured (config/mongoid.yml has no client for this environment, or Mongoid::Store.configure was not called)
 count: 1
 leased: yes
+without foreign keys: yes
+captured: yes, 0 statements
 adapter: mongodb, file ""
 Db.exec: this app keeps its data in MongoDB, through Mongoid, and has no SQL database
 MongoAdapter.select_rows: this app keeps its data in MongoDB, through Mongoid, and has no SQL database
-The MongoDB URI is not valid. It is not shown, as it may hold a password: check its scheme (mongodb://), and that the user, the password and the database are percent-encoded
-The MongoDB URI is not valid. It is not shown, as it may hold a password: check its scheme (mongodb://), and that the user, the password and the database are percent-encoded
-The MongoDB URI is not valid. It is not shown, as it may hold a password: check its scheme (mongodb://), and that the user, the password and the database are percent-encoded
-Bad URI:
-Bad URI: db:27017
+The MongoDB driver can't use the URI it was given (Mongo::Error::InvalidURI). The URI is not shown, as it may hold a password: check its scheme (mongodb://), its hosts and options, and that the user, the password and the database are percent-encoded
+The MongoDB driver can't use the URI it was given (Mongo::Error::InvalidURI). The URI is not shown, as it may hold a password: check its scheme (mongodb://), its hosts and options, and that the user, the password and the database are percent-encoded
+The MongoDB driver can't use the URI it was given (Mongo::Error::InvalidURI). The URI is not shown, as it may hold a password: check its scheme (mongodb://), its hosts and options, and that the user, the password and the database are percent-encoded
+The MongoDB driver can't use the URI it was given (Mongo::Error::InvalidURI). The URI is not shown, as it may hold a password: check its scheme (mongodb://), its hosts and options, and that the user, the password and the database are percent-encoded
+The MongoDB driver can't use the URI it was given (Mongo::Error::InvalidURI). The URI is not shown, as it may hold a password: check its scheme (mongodb://), its hosts and options, and that the user, the password and the database are percent-encoded
+The MongoDB driver can't use the URI it was given (Mongo::Error::InvalidURI). The URI is not shown, as it may hold a password: check its scheme (mongodb://), its hosts and options, and that the user, the password and the database are percent-encoded
+The MongoDB driver can't use the URI it was given (Mongo::Error::InvalidURI). The URI is not shown, as it may hold a password: check its scheme (mongodb://), its hosts and options, and that the user, the password and the database are percent-encoded
 seeded
 "##;
 
@@ -306,22 +469,101 @@ impl Drop for Database {
     }
 }
 
-fn runs(test: &str, run: fn(&str, emit_and_run::Overlay, &str, &[(&str, &str)]) -> Option<String>, main: &str) {
+type Run = fn(&str, emit_and_run::Overlay, &str, &[(&str, &str)]) -> Option<String>;
+
+/// `last` is how each tree is asked to seed.
+fn runs(test: &str, app: emit_and_run::Overlay, run: Run, main: &str, last: &str) {
     let Some(db) = mongo_probe::mongo_test_db(test) else { return };
     let uri = format!("{}/{}", db.url, db.database);
     let _dropped = Database(uri.clone());
-    let app = tiny_mongoid().write("db/seeds.rb", "puts \"seeded\"\n");
-    if let Some(printed) = run(test, app, &format!("require_relative \"{main}\"\n{PROGRAM}"), &[("MONGODB_URI", &uri), ("RAILS_ENV", "production"), ("SECRET_KEY_BASE", "tree")]) {
+    let app = app.write("db/seeds.rb", "puts \"seeded\"\n");
+    let program = format!("require_relative \"{main}\"\n{PROGRAM}{last}\n");
+    if let Some(printed) = run(test, app, &program, &[("MONGODB_URI", &uri), ("RAILS_ENV", "production"), ("SECRET_KEY_BASE", "tree")]) {
         assert_eq!(printed, EXPECTED, "{test}");
     }
 }
 
+/// Mongoid's configuration and no model yet, as `rails generate mongoid:config` leaves a new app.
+fn no_document() -> emit_and_run::Overlay {
+    let app = emit_and_run::empty_app();
+    let app = app.write("Gemfile", include_str!("../fixtures/tiny-mongoid/Gemfile"));
+    app.write("config/mongoid.yml", include_str!("../fixtures/tiny-mongoid/config/mongoid.yml")).write("config/routes.rb", "Rails.application.routes.draw do\nend\n")
+}
+
+/// It with the base class that `rails new` writes.
+fn no_document_but_a_base_class() -> emit_and_run::Overlay {
+    no_document().write("app/models/application_record.rb", "class ApplicationRecord < ActiveRecord::Base\n  primary_abstract_class\nend\n")
+}
+
+const RUBY_SEED: &str = "Rails.application.load_seed";
+/// The executable's own command, which ends the process, after what its compiled check of a URI refuses.
+const SPINEL_SEED: &str = r##"
+{
+  "mongodb+srv://u:s3cret@db/app" => "The MongoDB URI is mongodb+srv://, which is not supported on the spinel target yet",
+  "mongodb://db/app?appName=a&TLS=true" => "The MongoDB URI's `tls`: TLS is not supported on the spinel target yet",
+  "mongodb://db/app?w=s3cret" => "The MongoDB URI's `w` is not supported on the spinel target, whose driver would skip it"
+}.each do |uri, message|
+  ENV["MONGODB_URI"] = uri
+  said = refused { MongoidConfig.configure("production") }.to_s
+  raise "refused with: " + said unless said == message
+end
+Main.start(["db:seed"])
+puts "not reached"
+"##;
+
 #[test]
 fn the_ruby_tree_boots_and_connects() {
-    runs("the_ruby_tree_boots_and_connects", on_cruby_in, "main");
+    runs("the_ruby_tree_boots_and_connects", tiny_mongoid(), on_cruby_in, "main", RUBY_SEED);
 }
 
 #[test]
+fn the_ruby_tree_of_an_app_with_no_document_boots_and_connects() {
+    let test = "the_ruby_tree_of_an_app_with_no_document_boots_and_connects";
+    for app in [no_document(), no_document_but_a_base_class()] {
+        runs(test, app, on_cruby_in, "main", RUBY_SEED);
+    }
+}
+
+/// A compile of a whole app takes gigabytes: one at a time.
+static SPINEL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[test]
 fn the_spinel_tree_builds_and_connects() {
-    runs("the_spinel_tree_builds_and_connects", on_spin, "../main");
+    let _one = SPINEL.lock().unwrap_or_else(|held| held.into_inner());
+    runs("the_spinel_tree_builds_and_connects", tiny_mongoid(), on_spin, "../main", SPINEL_SEED);
+}
+
+#[test]
+fn the_spinel_tree_of_an_app_with_no_document_builds_and_connects() {
+    let _one = SPINEL.lock().unwrap_or_else(|held| held.into_inner());
+    let test = "the_spinel_tree_of_an_app_with_no_document_builds_and_connects";
+    runs(test, no_document_but_a_base_class(), on_spin, "../main", SPINEL_SEED);
+}
+
+/// `rake db:seed` runs db/seeds.rb. Bundler's part is left out: the gems are this Ruby's.
+#[cfg(unix)]
+#[test]
+fn rake_seeds() {
+    use std::os::unix::fs::PermissionsExt;
+    let test = "rake_seeds";
+    if !mongo_gem(test) {
+        return;
+    }
+    let (tree, _) = tiny_mongoid().write("db/seeds.rb", "puts \"seeded with \" + ActiveRecord.adapter.to_s\n").emit(BuildTarget::Ruby);
+    let bundle = tree.join("stand-in/bundle");
+    std::fs::create_dir(tree.join("stand-in")).unwrap();
+    std::fs::write(&bundle, "#!/bin/sh\nshift\nexec \"$@\"\n").unwrap();
+    std::fs::set_permissions(&bundle, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", tree.join("stand-in").display(), std::env::var("PATH").unwrap());
+    let env = [("PATH", path.as_str()), ("RAILS_ENV", "production"), ("SECRET_KEY_BASE", "tree")];
+    assert_eq!(ruby_in(&tree, "exec('rake', '--silent', 'db:seed')", &env), "seeded with MongoAdapter\n");
+}
+
+/// The adapter of a test is the one that says there is no SQL.
+#[test]
+fn a_test_has_the_mongo_adapter() {
+    let program = "require_relative \"test/test_helper\"\nputs ActiveRecord.adapter.to_s\n";
+    if let Some(printed) = on_cruby_in("a_test_has_the_mongo_adapter", tiny_mongoid(), program, &[("RAILS_ENV", "test")]) {
+        assert_eq!(printed, "MongoAdapter\n");
+    }
 }

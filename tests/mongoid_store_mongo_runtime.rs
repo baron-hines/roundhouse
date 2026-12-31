@@ -320,7 +320,7 @@ Mongoid::Store.count(NAME, {})
 begin
   Mongoid::Store.configure("nonsense://127.0.0.1")
   puts "a bad URI passed"
-rescue Mongo::Error::InvalidURI
+rescue RuntimeError
   puts "a bad URI is refused, and the store still counts " + Mongoid::Store.count(NAME, {}).to_s
 end
 Mongoid::Store.configure(uri + "?appName=" + second.sub(" ", "%20"))

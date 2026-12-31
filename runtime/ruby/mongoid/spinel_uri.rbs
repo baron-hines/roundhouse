@@ -1,0 +1,9 @@
+module MongoidSpinelUri
+  ACTED_ON: Array[String]
+  TLS: Array[String]
+  SKIPPED: Array[String]
+
+  def self.check: (String uri) -> nil
+  def self.check_option: (String name, String value) -> nil
+  def self.known: (Array[String] names, String name) -> String
+end

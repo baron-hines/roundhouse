@@ -86,6 +86,22 @@ const RUNTIME_METHODS: &[&str] = &[
     "validation_context", "values_at", "will_save_change_to_attribute", "with_lock", "write_attribute",
 ];
 
+/// What config/mongoid.yml asks for that the Spinel tree's driver would not do (`ingest::mongoid_yml::spinel_gaps`). The
+/// Ruby tree's is the driver the file was written for.
+pub(crate) fn configuration_gaps_for_target(app: &App, target: crate::build_target::BuildTarget) -> Vec<Diagnostic> {
+    let config = app.mongoid.as_ref().filter(|_| target == crate::build_target::BuildTarget::Spinel && is_document_app(app));
+    let gaps = config.map(crate::ingest::mongoid_yml::spinel_gaps).unwrap_or_default();
+    gaps.into_iter()
+        .map(|(span, warning, detail)| {
+            let mut diagnostic = Diagnostic::unsupported(span, Some(crate::ident::Symbol::from(target.as_str())), "Mongoid configuration", detail);
+            if warning {
+                diagnostic.severity = crate::diagnostic::Severity::Warning;
+            }
+            diagnostic
+        })
+        .collect()
+}
+
 pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
     if !is_document_app(app) {
         return Vec::new();

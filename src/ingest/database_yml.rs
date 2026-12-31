@@ -95,7 +95,7 @@ fn has_merge_key(value: &serde_yaml_ng::Value) -> bool {
 /// Apply YAML merge keys (`<<:`) to a fixed point so transitive merges
 /// (e.g. `test.circles` merging `*circles` which itself merges `*default`)
 /// inherit keys from all ancestor anchors.
-pub(super) fn apply_merges_deep(doc: &mut serde_yaml_ng::Value) -> Result<(), serde_yaml_ng::Error> {
+fn apply_merges_deep(doc: &mut serde_yaml_ng::Value) -> Result<(), serde_yaml_ng::Error> {
     for _ in 0..16 {
         doc.apply_merge()?;
         if !has_merge_key(doc) {
