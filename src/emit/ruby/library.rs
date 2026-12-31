@@ -13755,7 +13755,7 @@ fn arg_record_model(arg: &Expr, sig: &RecordSignals<'_>) -> Option<String> {
 /// Date/DateTime/Time columns (the blog) and for schema-synthesized
 /// models (the plain-ivar-read gate below).
 pub(crate) fn apply_datetime_lowering(lcs: &mut [LibraryClass], app: &App) {
-    for model in &app.models {
+    for model in app.models.iter().filter(|m| m.storage.is_relational()) {
         let Some(table) = app.schema.tables.get(&model.table.0) else {
             continue;
         };
@@ -14252,7 +14252,7 @@ pub(crate) fn apply_loaded_row_seeds(lcs: &mut [LibraryClass], app: &App) {
     };
     let mut bases = crate::lower::sti_bases(app);
     bases.extend(crate::lower::plain_subclass_bases(app));
-    for model in &app.models {
+    for model in app.models.iter().filter(|m| m.storage.is_relational()) {
         let Some(table) = app.schema.tables.get(&model.table.0) else { continue };
         let runs = runs_app_code(&model.name)
             || crate::analyze::model_prepends(model).iter().any(defines)
@@ -14327,7 +14327,7 @@ fn is_parse_db_time_body(body: &Expr) -> bool {
 /// placement: strict targets keep the defaulted non-nilable slots
 /// until the nullable-column typing workstream lands.
 pub(crate) fn apply_hydration_nil_lowering(lcs: &mut [LibraryClass], app: &App) {
-    for model in &app.models {
+    for model in app.models.iter().filter(|m| m.storage.is_relational()) {
         let Some(table) = app.schema.tables.get(&model.table.0) else {
             continue;
         };
@@ -20751,7 +20751,7 @@ fn ivar_read(name: &Symbol) -> Expr {
 /// the shared synthesized shape. Only plain `@col`-read bodies are rewritten
 /// (idempotent; custom bodies win).
 pub(crate) fn apply_boolean_lowering(lcs: &mut [LibraryClass], app: &App) {
-    for model in &app.models {
+    for model in app.models.iter().filter(|m| m.storage.is_relational()) {
         let Some(table) = app.schema.tables.get(&model.table.0) else {
             continue;
         };
@@ -20821,7 +20821,7 @@ pub(crate) fn apply_typed_writer_cast_lowering(lcs: &mut [LibraryClass], app: &A
     apply_datetime_text_cast_lowering(lcs, app);
     apply_dynamic_human_attribute_name(lcs, app);
     apply_model_filter_attributes(lcs, app);
-    for model in &app.models {
+    for model in app.models.iter().filter(|m| m.storage.is_relational()) {
         let table = app.schema.tables.get(&model.table.0);
         let mut casts: HashMap<Symbol, &'static str> = table
             .map(|table| {
@@ -21006,7 +21006,7 @@ fn cast_to_scale(e: &mut Expr, scale: i64) {
 
 /// Not in the shared lowering: a strict target's writer takes no String.
 fn apply_datetime_text_cast_lowering(lcs: &mut [LibraryClass], app: &App) {
-    for model in &app.models {
+    for model in app.models.iter().filter(|m| m.storage.is_relational()) {
         let Some(table) = app.schema.tables.get(&model.table.0) else { continue };
         let columns: BTreeMap<Symbol, &'static str> = table
             .columns

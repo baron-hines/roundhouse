@@ -2879,6 +2879,9 @@ fn build_methods_with_finder_inputs(
         let relational = model.storage.is_relational();
         if !relational {
             methods.retain(|m| !schema::HYDRATION_METHODS.contains(&m.name.as_str()));
+            if runtime_relation == RuntimeRelation::Present {
+                crate::lower::document_accessors::replace(&mut methods, model, table, &schema::virtual_writer_fields(model, table));
+            }
         }
         // Per-model Level-3 adapter primitives (`_adapter_find_by_id`, etc.)
         // — typed methods that go directly from SQL composition to typed
@@ -3080,7 +3083,10 @@ fn build_methods_with_finder_inputs(
     self::markers::push_dom_record_key_method(&mut methods, model);
     // After push_user_methods too: a model that writes its own
     // `cache_key` keeps it.
-    self::markers::push_cache_key_methods(&mut methods, model, schema);
+    // Not a document's, whose timestamp is no text to key by.
+    if model.storage.is_relational() {
+        self::markers::push_cache_key_methods(&mut methods, model, schema);
+    }
     push_broadcasts_methods(&mut methods, model, partial_stems);
     // `has_secure_token` — the token default folds into the
     // `before_create` hook, so it runs BEFORE `push_callback_methods`:

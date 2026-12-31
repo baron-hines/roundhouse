@@ -7,6 +7,15 @@
 require "mongo"
 
 module MongoDriver
+  # Whether the text is an id's 24 hex digits.
+  def self.id?(text)
+    BSON::ObjectId.legal?(text)
+  end
+
+  def self.id(text)
+    BSON::ObjectId.from_string(text)
+  end
+
   # Connects on first use, so a server that is down shows there.
   def self.open(uri)
     Mongo::Client.new(uri)

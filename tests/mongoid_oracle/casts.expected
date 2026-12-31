@@ -1,0 +1,500 @@
+Recorded by script/mongoid-oracle. Don't edit.
+
+== String
+input -> attribute | stored | read back
+nil -> nil | null | nil
+"" -> "" | string "" | ""
+" " -> " " | string " " | " "
+"abc" -> "abc" | string "abc" | "abc"
+"12" -> "12" | string "12" | "12"
+" 12 " -> " 12 " | string " 12 " | " 12 "
+"+12" -> "+12" | string "+12" | "+12"
+"-12" -> "-12" | string "-12" | "-12"
+"12abc" -> "12abc" | string "12abc" | "12abc"
+"abc12" -> "abc12" | string "abc12" | "abc12"
+"12.7" -> "12.7" | string "12.7" | "12.7"
+"-12.7" -> "-12.7" | string "-12.7" | "-12.7"
+".5" -> ".5" | string ".5" | ".5"
+"5." -> "5." | string "5." | "5."
+"1e3" -> "1e3" | string "1e3" | "1e3"
+"0x1f" -> "0x1f" | string "0x1f" | "0x1f"
+"010" -> "010" | string "010" | "010"
+"1_000" -> "1_000" | string "1_000" | "1_000"
+"1,000" -> "1,000" | string "1,000" | "1,000"
+"true" -> "true" | string "true" | "true"
+"TRUE" -> "TRUE" | string "TRUE" | "TRUE"
+"True" -> "True" | string "True" | "True"
+" true " -> " true " | string " true " | " true "
+"false" -> "false" | string "false" | "false"
+"FALSE" -> "FALSE" | string "FALSE" | "FALSE"
+"yes" -> "yes" | string "yes" | "yes"
+"no" -> "no" | string "no" | "no"
+"on" -> "on" | string "on" | "on"
+"off" -> "off" | string "off" | "off"
+"t" -> "t" | string "t" | "t"
+"f" -> "f" | string "f" | "f"
+"y" -> "y" | string "y" | "y"
+"n" -> "n" | string "n" | "n"
+"1" -> "1" | string "1" | "1"
+"0" -> "0" | string "0" | "0"
+"1.0" -> "1.0" | string "1.0" | "1.0"
+"NaN" -> "NaN" | string "NaN" | "NaN"
+"Infinity" -> "Infinity" | string "Infinity" | "Infinity"
+0 -> "0" | string "0" | "0"
+1 -> "1" | string "1" | "1"
+2 -> "2" | string "2" | "2"
+-1 -> "-1" | string "-1" | "-1"
+12 -> "12" | string "12" | "12"
+12.7 -> "12.7" | string "12.7" | "12.7"
+-12.7 -> "-12.7" | string "-12.7" | "-12.7"
+0.0 -> "0.0" | string "0.0" | "0.0"
+1.0 -> "1.0" | string "1.0" | "1.0"
+1.0e+20 -> "1.0e+20" | string "1.0e+20" | "1.0e+20"
+NaN -> "NaN" | string "NaN" | "NaN"
+Infinity -> "Infinity" | string "Infinity" | "Infinity"
+BigDecimal 12.75 -> "12.75" | string "12.75" | "12.75"
+2147483647 -> "2147483647" | string "2147483647" | "2147483647"
+2147483648 -> "2147483648" | string "2147483648" | "2147483648"
+-2147483648 -> "-2147483648" | string "-2147483648" | "-2147483648"
+-2147483649 -> "-2147483649" | string "-2147483649" | "-2147483649"
+9007199254740993 -> "9007199254740993" | string "9007199254740993" | "9007199254740993"
+9223372036854775807 -> "9223372036854775807" | string "9223372036854775807" | "9223372036854775807"
+9223372036854775808 -> "9223372036854775808" | string "9223372036854775808" | "9223372036854775808"
+true -> "true" | string "true" | "true"
+false -> "false" | string "false" | "false"
+:sym -> "sym" | string "sym" | "sym"
+[] -> "[]" | string "[]" | "[]"
+[1, "a"] -> "[1, \"a\"]" | string "[1, \"a\"]" | "[1, \"a\"]"
+{} -> "{}" | string "{}" | "{}"
+{"a" => 1} -> "{\"a\" => 1}" | string "{\"a\" => 1}" | "{\"a\" => 1}"
+{:b => :c} -> "{b: :c}" | string "{b: :c}" | "{b: :c}"
+Time 2026-12-30T10:20:30.123456Z -> "2026-12-30 10:20:30 UTC" | string "2026-12-30 10:20:30 UTC" | "2026-12-30 10:20:30 UTC"
+Time 2026-12-30T10:20:30.000000+02:00 -> "2026-12-30 10:20:30 +0200" | string "2026-12-30 10:20:30 +0200" | "2026-12-30 10:20:30 +0200"
+DateTime 2026-12-30T10:20:30.500000+02:00 -> "2026-12-30T10:20:30+02:00" | string "2026-12-30T10:20:30+02:00" | "2026-12-30T10:20:30+02:00"
+Date 2026-12-30 -> "2026-12-30" | string "2026-12-30" | "2026-12-30"
+ActiveSupport::TimeWithZone 2026-12-30T22:20:30.000000-06:00 -> "2026-12-30 22:20:30 -0600" | string "2026-12-30 22:20:30 -0600" | "2026-12-30 22:20:30 -0600"
+ObjectId 64b7f0c2a1d3e4f5a6b7c8d9 -> "64b7f0c2a1d3e4f5a6b7c8d9" | string "64b7f0c2a1d3e4f5a6b7c8d9" | "64b7f0c2a1d3e4f5a6b7c8d9"
+
+== Integer
+input -> attribute | stored | read back
+nil -> nil | null | nil
+"" -> nil | null | nil
+" " -> nil | null | nil
+"abc" -> nil | null | nil
+"12" -> 12 | int32 12 | 12
+" 12 " -> 12 | int32 12 | 12
+"+12" -> 12 | int32 12 | 12
+"-12" -> -12 | int32 -12 | -12
+"12abc" -> nil | null | nil
+"abc12" -> nil | null | nil
+"12.7" -> 12 | int32 12 | 12
+"-12.7" -> -12 | int32 -12 | -12
+".5" -> 0 | int32 0 | 0
+"5." -> 5 | int32 5 | 5
+"1e3" -> 1 | int32 1 | 1
+"0x1f" -> 0 | int32 0 | 0
+"010" -> 10 | int32 10 | 10
+"1_000" -> 1000 | int32 1000 | 1000
+"1,000" -> nil | null | nil
+"true" -> nil | null | nil
+"TRUE" -> nil | null | nil
+"True" -> nil | null | nil
+" true " -> nil | null | nil
+"false" -> nil | null | nil
+"FALSE" -> nil | null | nil
+"yes" -> nil | null | nil
+"no" -> nil | null | nil
+"on" -> nil | null | nil
+"off" -> nil | null | nil
+"t" -> nil | null | nil
+"f" -> nil | null | nil
+"y" -> nil | null | nil
+"n" -> nil | null | nil
+"1" -> 1 | int32 1 | 1
+"0" -> 0 | int32 0 | 0
+"1.0" -> 1 | int32 1 | 1
+"NaN" -> 0 | int32 0 | 0
+"Infinity" -> 0 | int32 0 | 0
+0 -> 0 | int32 0 | 0
+1 -> 1 | int32 1 | 1
+2 -> 2 | int32 2 | 2
+-1 -> -1 | int32 -1 | -1
+12 -> 12 | int32 12 | 12
+12.7 -> 12 | int32 12 | 12
+-12.7 -> -12 | int32 -12 | -12
+0.0 -> 0 | int32 0 | 0
+1.0 -> 1 | int32 1 | 1
+1.0e+20 -> 100000000000000000000 | raises RangeError
+NaN -> raises FloatDomainError
+Infinity -> raises FloatDomainError
+BigDecimal 12.75 -> 12 | int32 12 | 12
+2147483647 -> 2147483647 | int32 2147483647 | 2147483647
+2147483648 -> 2147483648 | int64 2147483648 | 2147483648
+-2147483648 -> -2147483648 | int32 -2147483648 | -2147483648
+-2147483649 -> -2147483649 | int64 -2147483649 | -2147483649
+9007199254740993 -> 9007199254740993 | int64 9007199254740993 | 9007199254740993
+9223372036854775807 -> 9223372036854775807 | int64 9223372036854775807 | 9223372036854775807
+9223372036854775808 -> 9223372036854775808 | raises RangeError
+true -> nil | null | nil
+false -> nil | null | nil
+:sym -> nil | null | nil
+[] -> nil | null | nil
+[1, "a"] -> nil | null | nil
+{} -> nil | null | nil
+{"a" => 1} -> nil | null | nil
+{:b => :c} -> nil | null | nil
+Time 2026-12-30T10:20:30.123456Z -> 1798626030 | int32 1798626030 | 1798626030
+Time 2026-12-30T10:20:30.000000+02:00 -> 1798618830 | int32 1798618830 | 1798618830
+DateTime 2026-12-30T10:20:30.500000+02:00 -> 1798618830 | int32 1798618830 | 1798618830
+Date 2026-12-30 -> nil | null | nil
+ActiveSupport::TimeWithZone 2026-12-30T22:20:30.000000-06:00 -> 1798690830 | int32 1798690830 | 1798690830
+
+== Float
+input -> attribute | stored | read back
+nil -> nil | null | nil
+"" -> nil | null | nil
+" " -> nil | null | nil
+"abc" -> nil | null | nil
+"12" -> 12.0 | double 12.0 | 12.0
+" 12 " -> 12.0 | double 12.0 | 12.0
+"+12" -> 12.0 | double 12.0 | 12.0
+"-12" -> -12.0 | double -12.0 | -12.0
+"12abc" -> nil | null | nil
+"abc12" -> nil | null | nil
+"12.7" -> 12.7 | double 12.7 | 12.7
+"-12.7" -> -12.7 | double -12.7 | -12.7
+".5" -> 0.5 | double 0.5 | 0.5
+"5." -> 5.0 | double 5.0 | 5.0
+"1e3" -> 1000.0 | double 1000.0 | 1000.0
+"0x1f" -> 0.0 | double 0.0 | 0.0
+"010" -> 10.0 | double 10.0 | 10.0
+"1_000" -> 1000.0 | double 1000.0 | 1000.0
+"1,000" -> nil | null | nil
+"true" -> nil | null | nil
+"TRUE" -> nil | null | nil
+"True" -> nil | null | nil
+" true " -> nil | null | nil
+"false" -> nil | null | nil
+"FALSE" -> nil | null | nil
+"yes" -> nil | null | nil
+"no" -> nil | null | nil
+"on" -> nil | null | nil
+"off" -> nil | null | nil
+"t" -> nil | null | nil
+"f" -> nil | null | nil
+"y" -> nil | null | nil
+"n" -> nil | null | nil
+"1" -> 1.0 | double 1.0 | 1.0
+"0" -> 0.0 | double 0.0 | 0.0
+"1.0" -> 1.0 | double 1.0 | 1.0
+"NaN" -> 0.0 | double 0.0 | 0.0
+"Infinity" -> 0.0 | double 0.0 | 0.0
+0 -> 0.0 | double 0.0 | 0.0
+1 -> 1.0 | double 1.0 | 1.0
+2 -> 2.0 | double 2.0 | 2.0
+-1 -> -1.0 | double -1.0 | -1.0
+12 -> 12.0 | double 12.0 | 12.0
+12.7 -> 12.7 | double 12.7 | 12.7
+-12.7 -> -12.7 | double -12.7 | -12.7
+0.0 -> 0.0 | double 0.0 | 0.0
+1.0 -> 1.0 | double 1.0 | 1.0
+1.0e+20 -> 1.0e+20 | double 1.0e+20 | 1.0e+20
+NaN -> NaN | double NaN | NaN
+Infinity -> Infinity | double Infinity | Infinity
+BigDecimal 12.75 -> 12.75 | double 12.75 | 12.75
+2147483647 -> 2147483647.0 | double 2147483647.0 | 2147483647.0
+2147483648 -> 2147483648.0 | double 2147483648.0 | 2147483648.0
+-2147483648 -> -2147483648.0 | double -2147483648.0 | -2147483648.0
+-2147483649 -> -2147483649.0 | double -2147483649.0 | -2147483649.0
+9007199254740993 -> 9.007199254740992e+15 | double 9.007199254740992e+15 | 9.007199254740992e+15
+9223372036854775807 -> 9.223372036854776e+18 | double 9.223372036854776e+18 | 9.223372036854776e+18
+9223372036854775808 -> 9.223372036854776e+18 | double 9.223372036854776e+18 | 9.223372036854776e+18
+true -> nil | null | nil
+false -> nil | null | nil
+:sym -> nil | null | nil
+[] -> nil | null | nil
+[1, "a"] -> nil | null | nil
+{} -> nil | null | nil
+{"a" => 1} -> nil | null | nil
+{:b => :c} -> nil | null | nil
+Time 2026-12-30T10:20:30.123456Z -> 1798626030.123456 | double 1798626030.123456 | 1798626030.123456
+Time 2026-12-30T10:20:30.000000+02:00 -> 1798618830.0 | double 1798618830.0 | 1798618830.0
+DateTime 2026-12-30T10:20:30.500000+02:00 -> 1798618830.5 | double 1798618830.5 | 1798618830.5
+Date 2026-12-30 -> nil | null | nil
+ActiveSupport::TimeWithZone 2026-12-30T22:20:30.000000-06:00 -> 1798690830.0 | double 1798690830.0 | 1798690830.0
+
+== BigDecimal
+input -> attribute | stored | read back
+nil -> nil | null | nil
+"" -> nil | null | nil
+" " -> nil | null | nil
+"abc" -> nil | null | nil
+"12" -> BigDecimal 12.0 | decimal 12 | BigDecimal 12.0
+" 12 " -> raises BSON::Error::InvalidDecimal128String
+"+12" -> BigDecimal 12.0 | decimal 12 | BigDecimal 12.0
+"-12" -> BigDecimal -12.0 | decimal -12 | BigDecimal -12.0
+"12abc" -> nil | null | nil
+"abc12" -> nil | null | nil
+"12.7" -> BigDecimal 12.7 | decimal 12.7 | BigDecimal 12.7
+"-12.7" -> BigDecimal -12.7 | decimal -12.7 | BigDecimal -12.7
+".5" -> BigDecimal 0.5 | decimal 0.5 | BigDecimal 0.5
+"5." -> BigDecimal 5.0 | decimal 5 | BigDecimal 5.0
+"1e3" -> BigDecimal 1000.0 | decimal 1E+3 | BigDecimal 1000.0
+"0x1f" -> raises BSON::Error::InvalidDecimal128String
+"010" -> BigDecimal 10.0 | decimal 10 | BigDecimal 10.0
+"1_000" -> raises BSON::Error::InvalidDecimal128String
+"1,000" -> nil | null | nil
+"true" -> nil | null | nil
+"TRUE" -> nil | null | nil
+"True" -> nil | null | nil
+" true " -> nil | null | nil
+"false" -> nil | null | nil
+"FALSE" -> nil | null | nil
+"yes" -> nil | null | nil
+"no" -> nil | null | nil
+"on" -> nil | null | nil
+"off" -> nil | null | nil
+"t" -> nil | null | nil
+"f" -> nil | null | nil
+"y" -> nil | null | nil
+"n" -> nil | null | nil
+"1" -> BigDecimal 1.0 | decimal 1 | BigDecimal 1.0
+"0" -> BigDecimal 0.0 | decimal 0 | BigDecimal 0.0
+"1.0" -> BigDecimal 1.0 | decimal 1.0 | BigDecimal 1.0
+"NaN" -> BigDecimal NaN | decimal NaN | BigDecimal NaN
+"Infinity" -> BigDecimal Infinity | decimal Infinity | BigDecimal Infinity
+0 -> BigDecimal 0.0 | decimal 0 | BigDecimal 0.0
+1 -> BigDecimal 1.0 | decimal 1 | BigDecimal 1.0
+2 -> BigDecimal 2.0 | decimal 2 | BigDecimal 2.0
+-1 -> BigDecimal -1.0 | decimal -1 | BigDecimal -1.0
+12 -> BigDecimal 12.0 | decimal 12 | BigDecimal 12.0
+12.7 -> BigDecimal 12.7 | decimal 12.7 | BigDecimal 12.7
+-12.7 -> BigDecimal -12.7 | decimal -12.7 | BigDecimal -12.7
+0.0 -> BigDecimal 0.0 | decimal 0.0 | BigDecimal 0.0
+1.0 -> BigDecimal 1.0 | decimal 1.0 | BigDecimal 1.0
+1.0e+20 -> BigDecimal 100000000000000000000.0 | decimal 1.0E+20 | BigDecimal 100000000000000000000.0
+NaN -> BigDecimal NaN | decimal NaN | BigDecimal NaN
+Infinity -> BigDecimal Infinity | decimal Infinity | BigDecimal Infinity
+BigDecimal 12.75 -> BigDecimal 12.75 | decimal 12.75 | BigDecimal 12.75
+2147483647 -> BigDecimal 2147483647.0 | decimal 2147483647 | BigDecimal 2147483647.0
+2147483648 -> BigDecimal 2147483648.0 | decimal 2147483648 | BigDecimal 2147483648.0
+-2147483648 -> BigDecimal -2147483648.0 | decimal -2147483648 | BigDecimal -2147483648.0
+-2147483649 -> BigDecimal -2147483649.0 | decimal -2147483649 | BigDecimal -2147483649.0
+9007199254740993 -> BigDecimal 9007199254740993.0 | decimal 9007199254740993 | BigDecimal 9007199254740993.0
+9223372036854775807 -> BigDecimal 9223372036854775807.0 | decimal 9223372036854775807 | BigDecimal 9223372036854775807.0
+9223372036854775808 -> BigDecimal 9223372036854775808.0 | decimal 9223372036854775808 | BigDecimal 9223372036854775808.0
+true -> nil | null | nil
+false -> nil | null | nil
+:sym -> nil | null | nil
+[] -> nil | null | nil
+[1, "a"] -> nil | null | nil
+{} -> nil | null | nil
+{"a" => 1} -> nil | null | nil
+{:b => :c} -> nil | null | nil
+
+== Mongoid::Boolean
+input -> attribute | stored | read back
+nil -> nil | null | nil
+"" -> nil | null | nil
+" " -> nil | null | nil
+"abc" -> nil | null | nil
+"12" -> nil | null | nil
+" 12 " -> nil | null | nil
+"+12" -> nil | null | nil
+"-12" -> nil | null | nil
+"12abc" -> nil | null | nil
+"abc12" -> nil | null | nil
+"12.7" -> nil | null | nil
+"-12.7" -> nil | null | nil
+".5" -> nil | null | nil
+"5." -> nil | null | nil
+"1e3" -> nil | null | nil
+"0x1f" -> nil | null | nil
+"010" -> false | bool false | false
+"1_000" -> nil | null | nil
+"1,000" -> nil | null | nil
+"true" -> true | bool true | true
+"TRUE" -> true | bool true | true
+"True" -> true | bool true | true
+" true " -> nil | null | nil
+"false" -> false | bool false | false
+"FALSE" -> false | bool false | false
+"yes" -> true | bool true | true
+"no" -> false | bool false | false
+"on" -> true | bool true | true
+"off" -> false | bool false | false
+"t" -> true | bool true | true
+"f" -> false | bool false | false
+"y" -> true | bool true | true
+"n" -> false | bool false | false
+"1" -> true | bool true | true
+"0" -> false | bool false | false
+"1.0" -> true | bool true | true
+"NaN" -> nil | null | nil
+"Infinity" -> nil | null | nil
+0 -> false | bool false | false
+1 -> true | bool true | true
+2 -> nil | null | nil
+-1 -> nil | null | nil
+12 -> nil | null | nil
+12.7 -> nil | null | nil
+-12.7 -> nil | null | nil
+0.0 -> false | bool false | false
+1.0 -> true | bool true | true
+1.0e+20 -> nil | null | nil
+NaN -> nil | null | nil
+Infinity -> nil | null | nil
+BigDecimal 12.75 -> nil | null | nil
+2147483647 -> nil | null | nil
+2147483648 -> nil | null | nil
+-2147483648 -> nil | null | nil
+-2147483649 -> nil | null | nil
+9007199254740993 -> nil | null | nil
+9223372036854775807 -> nil | null | nil
+9223372036854775808 -> nil | null | nil
+true -> true | bool true | true
+false -> false | bool false | false
+:sym -> nil | null | nil
+[] -> nil | null | nil
+[1, "a"] -> nil | null | nil
+{} -> nil | null | nil
+{"a" => 1} -> nil | null | nil
+{:b => :c} -> nil | null | nil
+
+== Time
+input -> attribute | stored | read back
+nil -> nil | null | nil
+"" -> nil | null | nil
+" " -> nil | null | nil
+"abc" -> nil | null | nil
+0 -> ActiveSupport::TimeWithZone 1970-01-01T00:00:00.000000Z | date 1970-01-01T00:00:00.000000Z | ActiveSupport::TimeWithZone 1970-01-01T00:00:00.000000Z
+1798626030 -> ActiveSupport::TimeWithZone 2026-12-30T10:20:30.000000Z | date 2026-12-30T10:20:30.000000Z | ActiveSupport::TimeWithZone 2026-12-30T10:20:30.000000Z
+1798626030.5 -> ActiveSupport::TimeWithZone 2026-12-30T10:20:30.500000Z | date 2026-12-30T10:20:30.500000Z | ActiveSupport::TimeWithZone 2026-12-30T10:20:30.500000Z
+true -> nil | null | nil
+:sym -> nil | null | nil
+[] -> nil | null | nil
+[2026, 12, 30, 10, 20, 30] -> ActiveSupport::TimeWithZone 2026-12-30T10:20:30.000000Z | date 2026-12-30T10:20:30.000000Z | ActiveSupport::TimeWithZone 2026-12-30T10:20:30.000000Z
+{} -> nil | null | nil
+"2026-12-30" -> ActiveSupport::TimeWithZone 2026-12-30T00:00:00.000000Z | date 2026-12-30T00:00:00.000000Z | ActiveSupport::TimeWithZone 2026-12-30T00:00:00.000000Z
+"2026-12-30 10:20:30" -> ActiveSupport::TimeWithZone 2026-12-30T10:20:30.000000Z | date 2026-12-30T10:20:30.000000Z | ActiveSupport::TimeWithZone 2026-12-30T10:20:30.000000Z
+"2026-12-30T10:20:30Z" -> ActiveSupport::TimeWithZone 2026-12-30T10:20:30.000000Z | date 2026-12-30T10:20:30.000000Z | ActiveSupport::TimeWithZone 2026-12-30T10:20:30.000000Z
+"2026-12-30T10:20:30.123456Z" -> ActiveSupport::TimeWithZone 2026-12-30T10:20:30.123456Z | date 2026-12-30T10:20:30.123000Z | ActiveSupport::TimeWithZone 2026-12-30T10:20:30.123000Z
+"2026-12-30T10:20:30.999999Z" -> ActiveSupport::TimeWithZone 2026-12-30T10:20:30.999999Z | date 2026-12-30T10:20:30.999000Z | ActiveSupport::TimeWithZone 2026-12-30T10:20:30.999000Z
+"2026-12-30T10:20:30+02:00" -> ActiveSupport::TimeWithZone 2026-12-30T08:20:30.000000Z | date 2026-12-30T08:20:30.000000Z | ActiveSupport::TimeWithZone 2026-12-30T08:20:30.000000Z
+"30/12/2026" -> ActiveSupport::TimeWithZone 2026-12-30T00:00:00.000000Z | date 2026-12-30T00:00:00.000000Z | ActiveSupport::TimeWithZone 2026-12-30T00:00:00.000000Z
+"12/30/2026" -> nil | null | nil
+"2026-13-45" -> nil | null | nil
+"December 30, 2026" -> ActiveSupport::TimeWithZone 2026-12-30T00:00:00.000000Z | date 2026-12-30T00:00:00.000000Z | ActiveSupport::TimeWithZone 2026-12-30T00:00:00.000000Z
+Time 2026-12-30T10:20:30.999999Z -> ActiveSupport::TimeWithZone 2026-12-30T10:20:30.999999Z | date 2026-12-30T10:20:30.999000Z | ActiveSupport::TimeWithZone 2026-12-30T10:20:30.999000Z
+Time 1960-01-02T03:04:05.123999Z -> ActiveSupport::TimeWithZone 1960-01-02T03:04:05.123999Z | date 1960-01-02T03:04:05.123000Z | ActiveSupport::TimeWithZone 1960-01-02T03:04:05.123000Z
+Time 2026-12-30T10:20:30.123456Z -> ActiveSupport::TimeWithZone 2026-12-30T10:20:30.123456Z | date 2026-12-30T10:20:30.123000Z | ActiveSupport::TimeWithZone 2026-12-30T10:20:30.123000Z
+Time 2026-12-30T10:20:30.000000+02:00 -> ActiveSupport::TimeWithZone 2026-12-30T08:20:30.000000Z | date 2026-12-30T08:20:30.000000Z | ActiveSupport::TimeWithZone 2026-12-30T08:20:30.000000Z
+DateTime 2026-12-30T10:20:30.500000+02:00 -> ActiveSupport::TimeWithZone 2026-12-30T08:20:30.500000Z | date 2026-12-30T08:20:30.500000Z | ActiveSupport::TimeWithZone 2026-12-30T08:20:30.500000Z
+Date 2026-12-30 -> ActiveSupport::TimeWithZone 2026-12-30T00:00:00.000000Z | date 2026-12-30T00:00:00.000000Z | ActiveSupport::TimeWithZone 2026-12-30T00:00:00.000000Z
+ActiveSupport::TimeWithZone 2026-12-30T22:20:30.000000-06:00 -> ActiveSupport::TimeWithZone 2026-12-31T04:20:30.000000Z | date 2026-12-31T04:20:30.000000Z | ActiveSupport::TimeWithZone 2026-12-31T04:20:30.000000Z
+
+== DateTime
+input -> attribute | stored | read back
+nil -> nil | null | nil
+"" -> nil | null | nil
+" " -> nil | null | nil
+"abc" -> nil | null | nil
+0 -> DateTime 1970-01-01T00:00:00.000000+00:00 | date 1970-01-01T00:00:00.000000Z | DateTime 1970-01-01T00:00:00.000000+00:00
+1798626030 -> DateTime 2026-12-30T10:20:30.000000+00:00 | date 2026-12-30T10:20:30.000000Z | DateTime 2026-12-30T10:20:30.000000+00:00
+1798626030.5 -> DateTime 2026-12-30T10:20:30.500000+00:00 | date 2026-12-30T10:20:30.500000Z | DateTime 2026-12-30T10:20:30.500000+00:00
+true -> nil | null | nil
+:sym -> nil | null | nil
+[] -> nil | null | nil
+[2026, 12, 30, 10, 20, 30] -> DateTime 2026-12-30T10:20:30.000000+00:00 | date 2026-12-30T10:20:30.000000Z | DateTime 2026-12-30T10:20:30.000000+00:00
+{} -> nil | null | nil
+"2026-12-30" -> DateTime 2026-12-30T00:00:00.000000+00:00 | date 2026-12-30T00:00:00.000000Z | DateTime 2026-12-30T00:00:00.000000+00:00
+"2026-12-30 10:20:30" -> DateTime 2026-12-30T10:20:30.000000+00:00 | date 2026-12-30T10:20:30.000000Z | DateTime 2026-12-30T10:20:30.000000+00:00
+"2026-12-30T10:20:30Z" -> DateTime 2026-12-30T10:20:30.000000+00:00 | date 2026-12-30T10:20:30.000000Z | DateTime 2026-12-30T10:20:30.000000+00:00
+"2026-12-30T10:20:30.123456Z" -> DateTime 2026-12-30T10:20:30.123456+00:00 | date 2026-12-30T10:20:30.123000Z | DateTime 2026-12-30T10:20:30.123000+00:00
+"2026-12-30T10:20:30.999999Z" -> DateTime 2026-12-30T10:20:30.999999+00:00 | date 2026-12-30T10:20:30.999000Z | DateTime 2026-12-30T10:20:30.999000+00:00
+"2026-12-30T10:20:30+02:00" -> DateTime 2026-12-30T08:20:30.000000+00:00 | date 2026-12-30T08:20:30.000000Z | DateTime 2026-12-30T08:20:30.000000+00:00
+"30/12/2026" -> DateTime 2026-12-30T00:00:00.000000+00:00 | date 2026-12-30T00:00:00.000000Z | DateTime 2026-12-30T00:00:00.000000+00:00
+"12/30/2026" -> nil | null | nil
+"2026-13-45" -> nil | null | nil
+"December 30, 2026" -> DateTime 2026-12-30T00:00:00.000000+00:00 | date 2026-12-30T00:00:00.000000Z | DateTime 2026-12-30T00:00:00.000000+00:00
+Time 2026-12-30T10:20:30.999999Z -> DateTime 2026-12-30T10:20:30.999999+00:00 | date 2026-12-30T10:20:30.999000Z | DateTime 2026-12-30T10:20:30.999000+00:00
+Time 1960-01-02T03:04:05.123999Z -> DateTime 1960-01-02T03:04:05.123999+00:00 | date 1960-01-02T03:04:05.123000Z | DateTime 1960-01-02T03:04:05.123000+00:00
+Time 2026-12-30T10:20:30.123456Z -> DateTime 2026-12-30T10:20:30.123456+00:00 | date 2026-12-30T10:20:30.123000Z | DateTime 2026-12-30T10:20:30.123000+00:00
+Time 2026-12-30T10:20:30.000000+02:00 -> DateTime 2026-12-30T08:20:30.000000+00:00 | date 2026-12-30T08:20:30.000000Z | DateTime 2026-12-30T08:20:30.000000+00:00
+DateTime 2026-12-30T10:20:30.500000+02:00 -> DateTime 2026-12-30T08:20:30.500000+00:00 | date 2026-12-30T08:20:30.500000Z | DateTime 2026-12-30T08:20:30.500000+00:00
+Date 2026-12-30 -> DateTime 2026-12-30T00:00:00.000000+00:00 | date 2026-12-30T00:00:00.000000Z | DateTime 2026-12-30T00:00:00.000000+00:00
+ActiveSupport::TimeWithZone 2026-12-30T22:20:30.000000-06:00 -> DateTime 2026-12-31T04:20:30.000000+00:00 | date 2026-12-31T04:20:30.000000Z | DateTime 2026-12-31T04:20:30.000000+00:00
+
+== Date
+input -> attribute | stored | read back
+nil -> nil | null | nil
+"" -> nil | null | nil
+" " -> nil | null | nil
+"abc" -> nil | null | nil
+0 -> Date 1970-01-01 | date 1970-01-01T00:00:00.000000Z | Date 1970-01-01
+1798626030 -> Date 2026-12-30 | date 2026-12-30T00:00:00.000000Z | Date 2026-12-30
+1798626030.5 -> Date 2026-12-30 | date 2026-12-30T00:00:00.000000Z | Date 2026-12-30
+true -> nil | null | nil
+:sym -> nil | null | nil
+[] -> nil | null | nil
+[2026, 12, 30, 10, 20, 30] -> Date 2026-12-30 | date 2026-12-30T00:00:00.000000Z | Date 2026-12-30
+{} -> nil | null | nil
+"2026-12-30" -> Date 2026-12-30 | date 2026-12-30T00:00:00.000000Z | Date 2026-12-30
+"2026-12-30 10:20:30" -> Date 2026-12-30 | date 2026-12-30T00:00:00.000000Z | Date 2026-12-30
+"2026-12-30T10:20:30Z" -> Date 2026-12-30 | date 2026-12-30T00:00:00.000000Z | Date 2026-12-30
+"2026-12-30T10:20:30.123456Z" -> Date 2026-12-30 | date 2026-12-30T00:00:00.000000Z | Date 2026-12-30
+"2026-12-30T10:20:30.999999Z" -> Date 2026-12-30 | date 2026-12-30T00:00:00.000000Z | Date 2026-12-30
+"2026-12-30T10:20:30+02:00" -> Date 2026-12-30 | date 2026-12-30T00:00:00.000000Z | Date 2026-12-30
+"30/12/2026" -> Date 2026-12-30 | date 2026-12-30T00:00:00.000000Z | Date 2026-12-30
+"12/30/2026" -> nil | null | nil
+"2026-13-45" -> nil | null | nil
+"December 30, 2026" -> Date 2026-12-30 | date 2026-12-30T00:00:00.000000Z | Date 2026-12-30
+Time 2026-12-30T10:20:30.999999Z -> Date 2026-12-30 | date 2026-12-30T00:00:00.000000Z | Date 2026-12-30
+Time 1960-01-02T03:04:05.123999Z -> Date 1960-01-02 | date 1960-01-02T00:00:00.000000Z | Date 1960-01-02
+Time 2026-12-30T10:20:30.123456Z -> Date 2026-12-30 | date 2026-12-30T00:00:00.000000Z | Date 2026-12-30
+Time 2026-12-30T10:20:30.000000+02:00 -> Date 2026-12-30 | date 2026-12-30T00:00:00.000000Z | Date 2026-12-30
+DateTime 2026-12-30T10:20:30.500000+02:00 -> Date 2026-12-30 | date 2026-12-30T00:00:00.000000Z | Date 2026-12-30
+Date 2026-12-30 -> Date 2026-12-30 | date 2026-12-30T00:00:00.000000Z | Date 2026-12-30
+ActiveSupport::TimeWithZone 2026-12-30T22:20:30.000000-06:00 -> Date 2026-12-30 | date 2026-12-30T00:00:00.000000Z | Date 2026-12-30
+
+== BSON::ObjectId
+input -> attribute | stored | read back
+nil -> nil | null | nil
+"" -> nil | null | nil
+" " -> nil | null | nil
+"abc" -> "abc" | string "abc" | "abc"
+12 -> 12 | int32 12 | 12
+true -> true | bool true | true
+[] -> [] | [] | []
+[ObjectId 64b7f0c2a1d3e4f5a6b7c8d9] -> [ObjectId 64b7f0c2a1d3e4f5a6b7c8d9] | [objectId 64b7f0c2a1d3e4f5a6b7c8d9] | [ObjectId 64b7f0c2a1d3e4f5a6b7c8d9]
+{} -> {} | {} | {}
+"64b7f0c2a1d3e4f5a6b7c8d9" -> ObjectId 64b7f0c2a1d3e4f5a6b7c8d9 | objectId 64b7f0c2a1d3e4f5a6b7c8d9 | ObjectId 64b7f0c2a1d3e4f5a6b7c8d9
+"64B7F0C2A1D3E4F5A6B7C8D9" -> ObjectId 64b7f0c2a1d3e4f5a6b7c8d9 | objectId 64b7f0c2a1d3e4f5a6b7c8d9 | ObjectId 64b7f0c2a1d3e4f5a6b7c8d9
+"64b7f0c2a1d3e4f5a6b7c8d90" -> "64b7f0c2a1d3e4f5a6b7c8d90" | string "64b7f0c2a1d3e4f5a6b7c8d90" | "64b7f0c2a1d3e4f5a6b7c8d90"
+"64b7f0c2a1d3e4f5a6b7c8d" -> "64b7f0c2a1d3e4f5a6b7c8d" | string "64b7f0c2a1d3e4f5a6b7c8d" | "64b7f0c2a1d3e4f5a6b7c8d"
+"zzzzzzzzzzzzzzzzzzzzzzzz" -> "zzzzzzzzzzzzzzzzzzzzzzzz" | string "zzzzzzzzzzzzzzzzzzzzzzzz" | "zzzzzzzzzzzzzzzzzzzzzzzz"
+ObjectId 64b7f0c2a1d3e4f5a6b7c8d9 -> ObjectId 64b7f0c2a1d3e4f5a6b7c8d9 | objectId 64b7f0c2a1d3e4f5a6b7c8d9 | ObjectId 64b7f0c2a1d3e4f5a6b7c8d9
+
+== Array
+input -> attribute | stored | read back
+nil -> nil | null | nil
+"" -> nil | null | nil
+"abc" -> nil | null | nil
+12 -> nil | null | nil
+true -> nil | null | nil
+[] -> [] | [] | []
+[1, 1099511627776, 1.5, nil, "a", :b, [Date 2026-12-30]] -> [1, 1099511627776, 1.5, nil, "a", :b, [Time 2026-12-30T00:00:00.000000Z]] | [int32 1, int64 1099511627776, double 1.5, null, string "a", symbol :b, [date 2026-12-30T00:00:00.000000Z]] | [1, 1099511627776, 1.5, nil, "a", :b, [Time 2026-12-30T00:00:00.000000Z]]
+{} -> nil | null | nil
+{"a" => 1} -> nil | null | nil
+
+== Hash
+input -> attribute | stored | read back
+nil -> nil | null | nil
+"" -> nil | null | nil
+"abc" -> nil | null | nil
+12 -> nil | null | nil
+[] -> nil | null | nil
+[["a", 1]] -> nil | null | nil
+{} -> {} | {} | {}
+{"a" => 1, :b => {:c => :d}} -> {"a" => 1, "b" => {"c" => :d}} | {a: int32 1, b: {c: symbol :d}} | {"a" => 1, "b" => {"c" => :d}}
+

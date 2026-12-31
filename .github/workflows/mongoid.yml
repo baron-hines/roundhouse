@@ -73,7 +73,7 @@ jobs:
       - name: Baseline, ingest and MongoDB tests
         run: |
           spinel --version
-          tests="--test mongoid_baseline --test mongoid_ingest"
+          tests="--test mongoid_baseline --test mongoid_ingest --test mongoid_cast_runtime"
           for file in tests/*_mongo_runtime.rs; do
             tests="$tests --test $(basename "$file" .rs)"
           done

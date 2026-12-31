@@ -3,6 +3,8 @@
 # the driver and to the mongo gem. tests/mongoid_store_mongo_runtime.rs fails
 # when the two differ.
 module MongoDriver
+  def self.id?: (String text) -> bool
+  def self.id: (String text) -> BSON::ObjectId
   def self.open: (String uri) -> Mongo::Client
   def self.collection: (Mongo::Client client, String name) -> Mongo::Collection
   def self.insert: (Mongo::Collection collection, BSON::Document doc) -> void

@@ -21,7 +21,7 @@ use indexmap::IndexMap;
 use ruby_prism::{CallNode, ClassNode, Node};
 
 use crate::diagnostic::DiagnosticKind;
-use crate::dialect::ModelBodyItem;
+use crate::dialect::{FieldType, ModelBodyItem};
 use crate::expr::{Expr, ExprNode, Literal};
 use crate::schema::{Column, ColumnType, Schema, Table};
 use crate::vfs::Vfs;
@@ -215,6 +215,7 @@ fn column(name: &str, col_type: ColumnType) -> Column {
 
 struct Field<'pr> {
     column: Column,
+    declared: FieldType,
     /// `default: -> { … }`, which Mongoid runs on each new document. A literal one is the column's own.
     default: Option<Node<'pr>>,
 }
@@ -238,21 +239,21 @@ fn read_field<'pr>(call: &CallNode<'pr>) -> Result<Field<'pr>, String> {
     if matches!(stored.as_str(), "id" | "_id") {
         return Err("a declared key is not modeled: every document's is an ObjectId".to_string());
     }
-    let (mut col_type, mut default, mut alias) = (None, None, None);
+    let (mut declared, mut default, mut alias) = (None, None, None);
     for (key, value) in options {
         match key.as_str() {
-            "type" => col_type = Some(field_type(&value).ok_or_else(|| format!("the type of `{stored}` is not modeled"))?),
+            "type" => declared = Some(field_type(&value).ok_or_else(|| format!("the type of `{stored}` is not modeled"))?),
             "default" => default = Some(value),
             "as" => alias = Some(symbol_or_string_value(&value).ok_or_else(|| format!("the alias of `{stored}` is not a literal"))?),
             other => return Err(format!("`{other}:` of `{stored}` is not modeled")),
         }
     }
-    let col_type = col_type.ok_or_else(|| format!("`{stored}` has no `type:`, so what it holds is not known"))?;
+    let declared = declared.ok_or_else(|| format!("`{stored}` has no `type:`, so what it holds is not known"))?;
     let name = alias.as_deref().unwrap_or(&stored);
     if !super::is_ident(name) || name == "id" {
         return Err(format!("`{name}` can't be an attribute's name"));
     }
-    let mut column = column(name, col_type);
+    let mut column = column(name, column_type(declared));
     if alias.is_some() {
         column.stored_name = Some(Symbol::from(stored.as_str()));
     }
@@ -268,25 +269,48 @@ fn read_field<'pr>(call: &CallNode<'pr>) -> Result<Field<'pr>, String> {
             None
         }
     };
-    Ok(Field { column, default })
+    Ok(Field { column, declared, default })
+}
+
+fn field_type(node: &Node<'_>) -> Option<FieldType> {
+    let path = constant_path_of(node)?.join("::");
+    Some(match path.trim_start_matches("::") {
+        "String" => FieldType::String,
+        "Integer" => FieldType::Integer,
+        "Float" => FieldType::Float,
+        "BigDecimal" => FieldType::BigDecimal,
+        "Mongoid::Boolean" | "Boolean" => FieldType::Boolean,
+        "Date" => FieldType::Date,
+        "Time" => FieldType::Time,
+        "DateTime" => FieldType::DateTime,
+        "BSON::ObjectId" => FieldType::ObjectId,
+        "Array" => FieldType::Array,
+        "Hash" => FieldType::Hash,
+        _ => return None,
+    })
 }
 
 /// `Array` and `Hash` are both what Rails' `json` column is to the compiler: a value of no known shape.
-fn field_type(node: &Node<'_>) -> Option<ColumnType> {
-    let path = constant_path_of(node)?.join("::");
-    Some(match path.trim_start_matches("::") {
-        "String" => ColumnType::String { limit: None },
+fn column_type(declared: FieldType) -> ColumnType {
+    match declared {
+        FieldType::String => ColumnType::String { limit: None },
         // Mongoid stores an int64 where a value needs one.
-        "Integer" => ColumnType::BigInt,
-        "Float" => ColumnType::Float,
-        "BigDecimal" => ColumnType::Decimal { precision: None, scale: None },
-        "Mongoid::Boolean" | "Boolean" => ColumnType::Boolean,
-        "Date" => ColumnType::Date,
-        "Time" | "DateTime" => ColumnType::DateTime,
-        "BSON::ObjectId" => ColumnType::ObjectId,
-        "Array" | "Hash" => ColumnType::Json,
-        _ => return None,
-    })
+        FieldType::Integer => ColumnType::BigInt,
+        FieldType::Float => ColumnType::Float,
+        FieldType::BigDecimal => ColumnType::Decimal { precision: None, scale: None },
+        FieldType::Boolean => ColumnType::Boolean,
+        FieldType::Date => ColumnType::Date,
+        FieldType::Time | FieldType::DateTime => ColumnType::DateTime,
+        FieldType::ObjectId => ColumnType::ObjectId,
+        FieldType::Array | FieldType::Hash => ColumnType::Json,
+    }
+}
+
+/// The type each declared field of `class` was given, by column. The key and the timestamps, which
+/// no `field` declares, are not in it.
+pub(super) fn declared_types(class: &ClassNode<'_>) -> IndexMap<Symbol, FieldType> {
+    let fields = statements(class).into_iter().filter_map(|stmt| own_call(&stmt).and_then(|call| field(&call)?.ok().map(|f| (f.column.name, f.declared))));
+    fields.collect()
 }
 
 /// A literal default as `Column::default` spells one, when it is of the field's own type.
@@ -417,7 +441,7 @@ fn includes_document(text: &str, name: &str) -> bool {
 pub(super) fn lambda_defaults(class: &ClassNode<'_>, file: &str) -> IngestResult<IndexMap<Symbol, Expr>> {
     let mut defaults = IndexMap::new();
     for stmt in statements(class) {
-        let Some(Ok(Field { column, default })) = own_call(&stmt).and_then(|call| field(&call)) else { continue };
+        let Some(Ok(Field { column, default, .. })) = own_call(&stmt).and_then(|call| field(&call)) else { continue };
         defaults.shift_remove(&column.name);
         let Some(default) = default else { continue };
         let lambda = ingest_expr(&default, file)?;

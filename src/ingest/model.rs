@@ -717,7 +717,10 @@ fn ingest_registered_model(
         mixin_sends: Vec::new(),
         select_aliases: Vec::new(),
         refused_class_macros: Vec::new(),
-        storage: if document.is_some() { crate::dialect::Storage::Document } else { crate::dialect::Storage::Relational },
+        storage: match document {
+            Some(_) => crate::dialect::Storage::Document { types: super::mongoid_model::declared_types(&class) },
+            None => crate::dialect::Storage::Relational,
+        },
         declined_encrypts: Vec::new(),
         i18n: Default::default(),
         table: TableRef(Symbol::from(table_name)),
