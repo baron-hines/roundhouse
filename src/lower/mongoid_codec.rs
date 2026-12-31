@@ -17,6 +17,10 @@
 //! they are written as they came until the field is assigned.
 //!
 //! A record and a document share no Array or Hash, either way.
+//!
+//! With them come the three reads of `Mongoid::Store` the runtime can't make without knowing the model:
+//! `self._adapter_all`, `self._adapter_find_by_id(id)` and `self._adapter_count`. `runtime/ruby/mongoid/document.rb` calls
+//! them where a row's model has those that send SQL.
 
 use std::fmt::Write;
 
@@ -31,6 +35,9 @@ use crate::ty::Ty;
 const ENCODE: &str = "__to_bson_document";
 const DECODE: &str = "__from_bson_document";
 const LOAD: &str = "__load_bson_document";
+const ALL: &str = "_adapter_all";
+const FIND: &str = "_adapter_find_by_id";
+const COUNT: &str = "_adapter_count";
 
 /// Whether a document has a generated method or instance variable of this name, which the app then can't give it.
 pub(crate) fn is_generated(name: &str) -> bool {
@@ -69,11 +76,16 @@ fn source(model: &Model, table: &Table) -> String {
         line!("when {:?}\n{}", col.name_in_database().as_str(), load(model, col));
     }
     line!("else @__kept[name] = MongoidCodec.kept(value)\nend\n@__written.push(name)\nend");
-    line!("{APPLY_FIXED_DEFAULTS}\n{APPLY_LATE_DEFAULTS}\nmark_persisted!");
+    line!("{APPLY_FIXED_DEFAULTS}\n{APPLY_LATE_DEFAULTS}\nmark_persisted!\n_note_hydrated");
     if model_declares_after_initialize(model) {
         line!("after_initialize");
     }
-    line!("nil\nend\nend");
+    line!("nil\nend");
+    // Mongoid's commands: neither a sort nor a limit is sent.
+    let collection = table.name.as_str();
+    line!("def self.{ALL}\nfound = []\nMongoid::Store.each({collection:?}, {{}}, {{}}, 0, 0) {{ |doc| found.push({DECODE}(doc)) }}\nfound\nend");
+    line!("def self.{FIND}(id)\ndoc = Mongoid::Store.find_one({collection:?}, {{ \"_id\" => id }})\ndoc.nil? ? nil : {DECODE}(doc)\nend");
+    line!("def self.{COUNT}\nMongoid::Store.count({collection:?}, {{}})\nend\nend");
     src
 }
 
@@ -83,6 +95,9 @@ fn signature(model: &Model, name: &str) -> Ty {
     match name {
         ENCODE => fn_sig(vec![], document()),
         DECODE => fn_sig(vec![(Symbol::from("doc"), document())], class(model.name.clone())),
+        ALL => fn_sig(vec![], Ty::Array { elem: class(model.name.clone()).into() }),
+        FIND => fn_sig(vec![(Symbol::from("id"), Ty::Untyped)], Ty::Union { variants: vec![class(model.name.clone()), Ty::Nil].into() }),
+        COUNT => fn_sig(vec![], Ty::Int),
         _ => fn_sig(vec![(Symbol::from("doc"), document())], Ty::Nil),
     }
 }

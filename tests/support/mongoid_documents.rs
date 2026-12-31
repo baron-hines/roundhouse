@@ -140,7 +140,7 @@ pub fn documents_app() -> emit_and_run::Overlay {
 
 /// The app's errors are the ones every document model has; an app with no model has none.
 pub fn unsaved_only(errors: &[String]) {
-    let other: Vec<&String> = errors.iter().filter(|e| !e.contains("not saved or loaded yet")).collect();
+    let other: Vec<&String> = errors.iter().filter(|e| !e.contains("not updated, deleted or queried yet")).collect();
     assert!(other.is_empty(), "{other:#?}");
 }
 
@@ -203,11 +203,19 @@ pub fn on_spinel(test: &str, app: emit_and_run::Overlay, program: &str) -> Optio
     Some(printed("./contract", &ran.expect("run the compiled program")))
 }
 
+/// Whether `spin` can be run.
+pub fn spin(test: &str) -> bool {
+    let found = Command::new("spin").arg("--help").output().is_ok_and(|out| out.status.success());
+    if !found {
+        missing(test, "spin can't be run");
+    }
+    found
+}
+
 /// What `program` prints as an executable that `spin` builds in the Spinel tree of `app`, from its own bin/ and with the
 /// packages the tree's spin.toml lists.
 pub fn on_spin(test: &str, app: emit_and_run::Overlay, program: &str, env: &[(&str, &str)]) -> Option<String> {
-    if !Command::new("spin").arg("--help").output().is_ok_and(|out| out.status.success()) {
-        missing(test, "spin can't be run");
+    if !spin(test) {
         return None;
     }
     let (tree, errors) = app.emit(BuildTarget::Spinel);

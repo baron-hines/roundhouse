@@ -169,7 +169,7 @@ fn a_document_is_read_as_one_only_in_a_document_app() {
 #[test]
 fn every_document_model_is_refused_until_a_runtime_keeps_documents() {
     let found: Vec<String> = errors(document_app(&[("app/models/shipment.rb", SHIPMENT)])).into_iter().map(|d| d.message).collect();
-    assert_eq!(found, ["Mongoid model not supported (all targets): Shipment is not saved or loaded yet"]);
+    assert_eq!(found, ["Mongoid model not supported (all targets): Shipment is not updated, deleted or queried yet, and only the ruby and spinel targets create and load one"]);
 }
 
 #[test]
@@ -293,7 +293,7 @@ fn two_documents_in_one_collection_are_refused() {
     assert_eq!(
         found,
         [
-            "Mongoid model not supported (all targets): Parcel is not saved or loaded yet",
+            "Mongoid model not supported (all targets): Parcel is not updated, deleted or queried yet, and only the ruby and spinel targets create and load one",
             "Mongoid collection not supported (all targets): Shipment and Parcel are both kept in `shipments`: one collection has one model",
         ]
     );
@@ -433,7 +433,7 @@ fn mongoids_own_source_is_never_compiled() {
                   def missing\n    head :not_found\n  end\nend\n";
     let configure = "Mongoid.configure do |config|\n  config.raise_not_found_error = false\nend\n";
     let service = "class Setup\n  def run\n    Mongoid.configure { |config| config.raise_not_found_error = false }\n  end\nend\n";
-    let no_runtime = "Shipment is not saved or loaded yet";
+    let no_runtime = "Shipment is not updated, deleted or queried yet, and only the ruby and spinel targets create and load one";
     for (name, files, says) in [
         ("rescue", vec![("app/controllers/application_controller.rb", rescue)], "`Mongoid::Errors::DocumentNotFound` belongs to the mongoid gem"),
         ("initializer", vec![PLAIN_CONTROLLER, ("config/initializers/mongoid.rb", configure)], no_runtime),

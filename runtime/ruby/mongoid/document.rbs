@@ -1,0 +1,62 @@
+# Saving and loading a document (document.rb). What is declared of the two
+# ActiveRecord classes takes the place of a row's in base.rbs, connection.rbs
+# and relation.rbs, which the tree then has no more (src/project.rs::
+# apply_mongoid_tree).
+module MongoidDocument
+  def self.refuse: (String what) -> nil
+  def self.message: (String problem, String summary, String resolution) -> String
+end
+
+module Mongoid
+  module Errors
+    class DocumentNotFound < ActiveRecord::RecordNotFound
+      def initialize: (String name, String text) -> void
+    end
+
+    class InvalidFind < StandardError
+      def initialize: () -> void
+    end
+
+    class Validations < ActiveRecord::RecordInvalid
+      @text: String
+      def initialize: (ActiveRecord::Base document) -> void
+      def message: () -> String
+      def document: () -> ActiveRecord::Base
+    end
+
+    class Callback < ActiveRecord::RecordNotSaved
+      def initialize: (ActiveRecord::Base document, String method) -> void
+    end
+  end
+end
+
+module ActiveRecord
+  class Base
+    def self.find: (untyped id) -> Base
+    def self.create!: (?Hash[Symbol, untyped] attrs) -> Base
+    def self._adapter_find_by_id: (untyped id) -> Base?
+    def self._adapter_all: () -> Array[Base]
+    def self._adapter_count: () -> Integer
+    def self._adapter_last: () -> Base?
+    def save: (?validate: bool, ?context: Symbol?) -> bool
+    def save!: (?validate: bool, ?context: Symbol?) -> bool
+    def save_after_validation: () -> bool
+    def save_after_validation!: () -> bool
+    def _raise_unsaved: (String method) -> void
+    def _perform_create_or_update: () -> bool
+    def fill_timestamps: (bool creating) -> void
+    def __to_bson_document: () -> BSON::Document
+    def _adapter_update: () -> void
+    def _adapter_touch: () -> void
+    def _adapter_delete: () -> void
+    def _adapter_reload: () -> Base?
+  end
+
+  class Relation
+    def _every_document?: () -> bool
+    def _refuse_a_query: () -> nil
+    def load_records: () -> Array[Base]
+    def count: () ?{ (Base) -> bool } -> Integer
+    def find_primary_key: (untyped id) -> Base
+  end
+end

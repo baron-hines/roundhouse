@@ -11,10 +11,48 @@ module Mongoid
     # raises before that.
     def self.configure(uri)
       opened = MongoDriver.open(uri)
+      own = @own_name
+      opened = MongoDriver.use(opened, own) unless own.nil?
       replaced = @client
       @client = opened
       MongoDriver.close(replaced) unless replaced.nil? || @closed
       @closed = false
+      nil
+    end
+
+    # Gives a test file, `file`, a database to itself on the same server (test/test_helper.rb): named for the app's
+    # and the file, with an id of its own, so that no other run has it, within MongoDB's 63 bytes. The server creates
+    # it on the first write, and a later `configure` stays in it. Returns its name.
+    def self.isolate(file)
+      client = @client
+      raise "Mongoid::Store: not configured (config/mongoid.yml has no client for this environment)" if client.nil? || @closed
+      raise "Mongoid::Store: this process has a test database already" unless @own_name.nil?
+      name = name_part(MongoDriver.database_name(client), 16) + "_" + name_part(file, 21) + "_" + MongoDriver.new_id
+      @client = MongoDriver.use(client, name)
+      @used = false
+      @own_name = name
+      @own_process = Process.pid
+      name
+    end
+
+    def self.name_part(text, most)
+      text.downcase.gsub(/[^a-z0-9_]/, "_")[0, most].to_s
+    end
+
+    # Empties the collections of the database `isolate` gave, between two tests. Never the app's.
+    def self.clear
+      client = @client
+      raise "Mongoid::Store: only a test's own database is cleared" if client.nil? || @own_name.nil?
+      MongoDriver.clear(client)
+      nil
+    end
+
+    # Drops the database `isolate` gave, and nothing where it gave none. Not from a process the test forked. A file that
+    # asked for no document has none to drop, and may have no server.
+    def self.drop_own
+      client = @client
+      return nil if client.nil? || @closed || !@used || @own_name.nil? || @own_process != Process.pid
+      MongoDriver.drop(client)
       nil
     end
 
@@ -31,6 +69,7 @@ module Mongoid
     def self.collection(name)
       client = @client
       raise "Mongoid::Store: not configured (config/mongoid.yml has no client for this environment, or Mongoid::Store.configure was not called)" if client.nil? || @closed
+      @used = true
       MongoDriver.collection(client, name)
     end
 
