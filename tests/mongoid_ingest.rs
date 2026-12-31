@@ -206,6 +206,7 @@ fn what_no_document_runtime_will_answer_is_refused_by_name() {
         "  field :lock, type: String\n  def held = self.lock",
         "  def connection = name\n  def held = connection",
         "  attr_accessor :connection\n  def held = connection",
+        "  scope :insert, -> { where(name: \"x\") }\n  def self.add = insert",
         "  def self.insert(name) = new(name: name)\n  def self.add = insert(\"x\")",
     ] {
         let found = in_model(own);
@@ -299,6 +300,15 @@ fn a_second_document_in_a_file_is_refused_as_that() {
         assert!(found.iter().any(|m| m.contains("one document per file")), "{found:?}");
         assert!(!found.iter().any(|m| m.contains("unresolved")), "{found:?}");
     }
+}
+
+#[test]
+fn a_document_declared_through_a_concern_is_refused_as_that() {
+    let concern = "module BaseDocument\n  extend ActiveSupport::Concern\n\n  included do\n    include Mongoid::Document\n  end\nend\n";
+    let files = [("app/models/concerns/base_document.rb", concern), ("app/models/shipment.rb", "class Shipment\n  include BaseDocument\nend\n")];
+    let found: Vec<String> = errors(document_app(&files)).into_iter().map(|d| d.message).collect();
+    assert!(found.iter().any(|m| m.contains("`Mongoid::Document` must be included in the class itself, and Shipment")), "{found:?}");
+    assert!(!found.iter().any(|m| m.contains("one document per file")), "{found:?}");
 }
 
 #[test]
@@ -453,4 +463,25 @@ fn a_documents_default_scope_is_not_written_as_sql() {
     let lowered = roundhouse::lower::lower_models_to_library_classes(&app.models, &app.schema, Vec::new());
     let scopes: Vec<&str> = lowered[0].methods().map(|m| m.name.as_str()).filter(|name| name.contains("default_scope")).collect();
     assert!(scopes.is_empty(), "{scopes:?}");
+}
+
+/// The batch that preloads an association lists the owners' keys: `escape_int_list` would read an ObjectId as a number.
+#[test]
+fn a_documents_keys_are_listed_as_text() {
+    let [gemfile, config, routes, base] = APP;
+    let files = [
+        gemfile,
+        config,
+        routes,
+        base,
+        ("app/models/port.rb", "class Port\n  include Mongoid::Document\n  has_many :shipments\nend\n"),
+        ("app/models/shipment.rb", "class Shipment\n  include Mongoid::Document\n  belongs_to :port\n  has_many :lines\nend\n"),
+        ("app/models/line.rb", "class Line\n  include Mongoid::Document\n  belongs_to :shipment\nend\n"),
+        (
+            "app/controllers/shipments_controller.rb",
+            "class ShipmentsController < ApplicationController\n  def index\n    @shipments = Shipment.includes(:lines, :port).to_a\n    head :ok\n  end\nend\n",
+        ),
+    ];
+    let line = &emitted("keys", "ruby", &files)["app/models/line.rb"];
+    assert!(line.contains("escape_string_list") && !line.contains("escape_int_list"), "{line}");
 }

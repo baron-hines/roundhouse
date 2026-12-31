@@ -124,9 +124,12 @@ fn uncovered(app: &App, expr: &Expr, own: Option<On<'_>>, documents: &[&Model], 
     expr.node.for_each_child(&mut |child| uncovered(app, child, own, documents, out));
 }
 
-/// Whether the model itself says what `name` is: a method, an accessor or a field.
+/// Whether the model itself says what `name` is: a method, a scope, an accessor or a field.
 fn declares(app: &App, (model, side): On<'_>, name: &Symbol) -> bool {
     if model.methods().any(|m| &m.name == name && side.is_none_or(|side| m.receiver == side)) {
+        return true;
+    }
+    if side != Some(MethodReceiver::Instance) && model.scopes().any(|s| &s.name == name) {
         return true;
     }
     let field = || app.schema.tables.get(&model.table.0).is_some_and(|t| t.columns.iter().any(|c| &c.name == name));

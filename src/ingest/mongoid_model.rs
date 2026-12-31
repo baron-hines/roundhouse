@@ -29,7 +29,7 @@ use crate::{App, Symbol};
 
 use super::expr::ingest_expr;
 use super::util::{
-    bool_value, class_name_path, constant_id_str, constant_path_of, flatten_statements,
+    bool_value, class_name_path, constant_id_str, constant_path_of, find_all_classes_with_nesting, flatten_statements,
     integer_value, primary_class_with_nesting, string_value, symbol_or_string_value, symbol_value,
 };
 use super::IngestResult;
@@ -375,8 +375,8 @@ fn is_folded(mixin: &str) -> bool {
     FOLDED_MIXINS.contains(&mixin.trim_start_matches("::"))
 }
 
-/// Refuses each document that is not its file's first class, which was read as a class like any other: its mixins are
-/// not missing, so that is what the error says.
+/// Refuses each document [`claims`] did not take, which was read as a class like any other: one that is not its file's
+/// first class, or that a concern makes one. Its mixins are not missing, so the error says which.
 pub(super) fn refuse_beside(app: &mut App) {
     for class in &mut app.library_classes {
         if class.is_module || class.parent.is_some() {
@@ -385,15 +385,31 @@ pub(super) fn refuse_beside(app: &mut App) {
         let Some(span) = class.include_entries().find(|i| i.module.0.as_str().trim_start_matches("::") == "Mongoid::Document").map(|i| i.span) else {
             continue;
         };
+        let name = class.name.0.as_str();
+        let own = (span.file.0 as usize).checked_sub(1).and_then(|i| app.sources.get(i)).is_some_and(|s| includes_document(&s.text, name));
+        let detail = if own {
+            format!("one document per file, its first class, which {name} is not")
+        } else {
+            format!("`Mongoid::Document` must be included in the class itself, and {name} has it from a concern")
+        };
         class.retain_includes(|module| !is_folded(module.0.as_str()));
         let mut refusal = Expr::new(span, ExprNode::Lit { value: Literal::Nil });
         refusal.set_diagnostic(Some(DiagnosticKind::Unsupported {
             target: None,
             construct: Symbol::from("Mongoid model"),
-            detail: format!("one document per file, its first class, which {} is not", class.name.0),
+            detail,
         }));
         class.add_call(refusal);
     }
+}
+
+/// Whether `text` has the class `name` including `Mongoid::Document` in its own body.
+fn includes_document(text: &str, name: &str) -> bool {
+    let result = super::prism::parse_silent(text.as_bytes());
+    find_all_classes_with_nesting(&result.node()).into_iter().any(|(scope, _, class)| {
+        is_document(&class)
+            && class_name_path(&class).is_some_and(|path| scope.into_iter().chain(path).collect::<Vec<_>>().join("::") == name)
+    })
 }
 
 /// The lambda defaults, by attribute. Not `ingest::column_attribute_defaults`' reading of `self` as the class:

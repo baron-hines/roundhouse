@@ -22103,7 +22103,7 @@ fn string_primary_key(app: &App, model: &crate::dialect::Model) -> bool {
         .and_then(|t| t.columns.iter().find(|c| c.primary_key))
         .is_some_and(|c| match c.col_type.key_kind() {
             Some(crate::schema::KeyKind::Text) => true,
-            // By its hex text, never `to_i`. A document model has no associations to preload yet.
+            // By its hex text, never `to_i`.
             Some(crate::schema::KeyKind::ObjectId) => true,
             Some(crate::schema::KeyKind::Integer) | None => false,
         })
