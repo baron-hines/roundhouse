@@ -1,0 +1,62 @@
+# frozen_string_literal: true
+# What Mongoid::Store (runtime/ruby/mongoid/store.rb) asks of the MongoDB
+# driver: spinel-mongo (https://github.com/baron-hines/spinel-mongo) under
+# Spinel, and the mongo gem it is a port of under CRuby. Both are
+# `require "mongo"` and answer the same calls. The driver's own objects are
+# called here only, so that the store's bodies are typed without its classes.
+require "mongo"
+
+module MongoDriver
+  # Connects on first use, so a server that is down shows there.
+  def self.open(uri)
+    Mongo::Client.new(uri)
+  end
+
+  def self.close(client)
+    client.close
+    nil
+  end
+
+  def self.collection(client, name)
+    client[name]
+  end
+
+  def self.insert(collection, doc)
+    collection.insert_one(doc)
+    nil
+  end
+
+  # Sends no limit, as Mongoid's find and find_by send none.
+  def self.first(collection, filter)
+    collection.find(filter).first
+  end
+
+  # Yields every document found, however many batches they come in. An empty
+  # sort, a skip of 0 and a limit of 0 ask for nothing.
+  def self.each(collection, filter, sort, skip, limit)
+    view = collection.find(filter)
+    view = view.sort(sort) if sort.length > 0
+    view = view.skip(skip) if skip > 0
+    view = view.limit(limit) if limit > 0
+    view.each { |doc| yield doc }
+    nil
+  end
+
+  def self.update(collection, filter, change)
+    collection.update_one(filter, change)
+    nil
+  end
+
+  def self.delete(collection, filter)
+    collection.delete_one(filter)
+    nil
+  end
+
+  def self.count(collection, filter)
+    collection.count_documents(filter)
+  end
+
+  def self.distinct(collection, field, filter)
+    collection.distinct(field, filter)
+  end
+end

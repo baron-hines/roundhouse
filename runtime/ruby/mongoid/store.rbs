@@ -1,0 +1,42 @@
+# Where a document model keeps its records (store.rb).
+module Mongoid
+  module Store
+    def self.configure: (String uri) -> void
+    def self.collection: (String name) -> Mongo::Collection
+    def self.insert: (String name, BSON::Document doc) -> void
+    def self.find_one: (String name, Hash[String, untyped] filter) -> BSON::Document?
+    def self.each: (String name, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, Integer limit) { (BSON::Document) -> void } -> void
+    def self.update: (String name, BSON::ObjectId id, Hash[String, untyped] set, Hash[String, untyped] unset) -> void
+    def self.push: (String name, BSON::ObjectId id, String field, Hash[String, untyped] added, Hash[String, untyped] set) -> void
+    def self.delete: (String name, BSON::ObjectId id) -> void
+    def self.count: (String name, Hash[String, untyped] filter) -> Integer
+    def self.distinct: (String name, String field, Hash[String, untyped] filter) -> Array[untyped]
+  end
+end
+
+# The driver as mongo_driver.rbs types it, repeated because store.rb's bodies
+# are typed from the signatures under runtime/ruby. No class of the driver is
+# declared here: an instance method in one would count among those every app's
+# runtime answers.
+module MongoDriver
+  %a{abstract}
+  def self.open: (String uri) -> Mongo::Client
+  %a{abstract}
+  def self.close: (Mongo::Client client) -> void
+  %a{abstract}
+  def self.collection: (Mongo::Client client, String name) -> Mongo::Collection
+  %a{abstract}
+  def self.insert: (Mongo::Collection collection, BSON::Document doc) -> void
+  %a{abstract}
+  def self.first: (Mongo::Collection collection, Hash[String, untyped] filter) -> BSON::Document?
+  %a{abstract}
+  def self.each: (Mongo::Collection collection, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, Integer limit) { (BSON::Document) -> void } -> void
+  %a{abstract}
+  def self.update: (Mongo::Collection collection, Hash[String, untyped] filter, Hash[String, untyped] change) -> void
+  %a{abstract}
+  def self.delete: (Mongo::Collection collection, Hash[String, untyped] filter) -> void
+  %a{abstract}
+  def self.count: (Mongo::Collection collection, Hash[String, untyped] filter) -> Integer
+  %a{abstract}
+  def self.distinct: (Mongo::Collection collection, String field, Hash[String, untyped] filter) -> Array[untyped]
+end
