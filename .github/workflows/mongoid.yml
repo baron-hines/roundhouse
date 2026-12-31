@@ -86,7 +86,7 @@ jobs:
       - if: endsWith(matrix.part, 'tree') || matrix.part == 'create-find' || matrix.part == 'persistence' || matrix.part == 'shipped-tests'
         run: scripts/ci-apt-install libjemalloc-dev
       # The emitted test_helper.rb reads HTML with it.
-      - if: matrix.part == 'tree' || matrix.part == 'shipped-tests'
+      - if: matrix.part == 'tree' || matrix.part == 'create-find' || matrix.part == 'shipped-tests'
         run: gem install --no-document nokogiri -v 1.20.0
       - name: Test the casts
         if: matrix.part == 'casts'
