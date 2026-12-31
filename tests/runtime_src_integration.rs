@@ -1697,7 +1697,9 @@ fn every_runtime_method_body_concretely_typed() {
     // (`Thread.current[...]`) is of any class, and so is a row's value.
     // MEASURED 1954 with saving and finding a document (mongoid/document.rb), +10: an id is given as any class, as its text or
     // itself.
-    const CEILING: usize = 1954;
+    // MEASURED 1990 with updating a document (mongoid/codec.rb, mongoid/document.rb), +36: what a field held is compared with
+    // what it holds, each of any class, a list's and a document's elements too.
+    const CEILING: usize = 1990;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"
