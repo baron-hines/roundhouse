@@ -361,10 +361,9 @@ fn a_field_with_an_alias_answers_both_names() {
 /// Each query and each write that ActiveRecord's lowering would make SQL of, or cast to text.
 #[test]
 fn nothing_emitted_for_a_document_is_sql_or_makes_text_of_an_object_id() {
-    let model = "class Shipment\n  include Mongoid::Document\n  field :name, type: String\n  field :port_id, type: BSON::ObjectId\n  \
-                 default_scope -> { where(name: \"x\") }\nend\n";
+    let model = "class Shipment\n  include Mongoid::Document\n  field :name, type: String\n  field :port_id, type: BSON::ObjectId\nend\n";
     let controller = "class ShipmentsController < ApplicationController\n  def index\n    @port = params[:port]\n    \
-                      @shipments = Shipment.where(name: \"x\")\n    @other = Shipment.where(port_id: @port)\n    @all = Shipment.all\n    \
+                      @shipments = Shipment.where(name: \"x\")\n    @other = Shipment.where(port_id: @port)\n    @all = Shipment.all\n    @two = Shipment.limit(2)\n    \
                       @one = Shipment.new(port_id: @port)\n    head :ok\n  end\nend\n";
     let [gemfile, config, routes, base] = APP;
     let files = [gemfile, config, routes, base, ("app/models/shipment.rb", model), ("app/controllers/shipments_controller.rb", controller)];
@@ -374,7 +373,6 @@ fn nothing_emitted_for_a_document_is_sql_or_makes_text_of_an_object_id() {
     for (path, text) in [("the model", shipment), ("the controller", controller)] {
         assert!(!text.contains("SELECT") && !text.contains("Db."), "{path}:\n{text}");
     }
-    assert!(!shipment.contains("default_scope"), "{shipment}");
     let writes: Vec<&str> = shipment.lines().filter(|line| line.contains("port_id")).collect();
     assert!(!writes.is_empty() && !writes.iter().any(|line| line.contains("cast_string")), "{writes:?}");
 
@@ -445,4 +443,14 @@ fn a_gem_beside_mongoid_is_compiled_without_it() {
     };
     assert_eq!(sourced("Shelf.missing"), ["shelf"], "Mongoid is what it needs");
     assert_eq!(sourced("Tray.size"), ["tray"], "Mongoid is what needs it");
+}
+
+/// In a model of its own: a default scope alone keeps a model's queries from being folded into SQL.
+#[test]
+fn a_documents_default_scope_is_not_written_as_sql() {
+    let model = "class Shipment\n  include Mongoid::Document\n  field :name, type: String\n  default_scope -> { where(name: \"x\") }\nend\n";
+    let app = document_app(&[("app/models/shipment.rb", model)]);
+    let lowered = roundhouse::lower::lower_models_to_library_classes(&app.models, &app.schema, Vec::new());
+    let scopes: Vec<&str> = lowered[0].methods().map(|m| m.name.as_str()).filter(|name| name.contains("default_scope")).collect();
+    assert!(scopes.is_empty(), "{scopes:?}");
 }
