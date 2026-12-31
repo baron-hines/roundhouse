@@ -13,6 +13,8 @@
 //! has, and one that is not of its field's type, which the field reads as
 //! Mongoid's reader does (`runtime/ruby/mongoid/codec.rb`). `@__kept` holds
 //! both as they came, and they are written so until the field is assigned.
+//!
+//! A record and a document share no Array or Hash, either way.
 
 use std::fmt::Write;
 
@@ -50,14 +52,14 @@ fn load(model: &Model, col: &Column) -> String {
         FieldType::Array => return format!("@{} = MongoidCodec.list(value, \"{}#{}\")\n", col.name, model.name.0, col.name),
         FieldType::Hash => return format!("@{} = MongoidCodec.document(value, \"{}#{}\")\n", col.name, model.name.0, col.name),
     };
-    format!("@{} = MongoidCodec.{reader}(value)\n@__kept[name] = value unless value.nil? || {own}\n", col.name)
+    format!("@{} = MongoidCodec.{reader}(value)\n@__kept[name] = MongoidCast.copy(value) unless value.nil? || {own}\n", col.name)
 }
 
 fn source(model: &Model, table: &Table) -> String {
     let mut src = String::from("class Document\n");
     macro_rules! line { ($($arg:tt)*) => { writeln!(src, $($arg)*).expect("write to a String") } }
 
-    line!("def {ENCODE}\ndoc = BSON::Document.new\n@__written.each {{ |name| doc[name] = {STORED}(name) }}\ndoc\nend");
+    line!("def {ENCODE}\ndoc = BSON::Document.new\n@__written.each {{ |name| doc[name] = MongoidCast.copy({STORED}(name)) }}\ndoc\nend");
     // `HYDRATE_ATTRS`, as a row's: `new` then leaves the fields, their defaults and `after_initialize` alone.
     line!("def self.{DECODE}(doc)\nrecord = new(ActiveRecord::Base::HYDRATE_ATTRS)\nrecord.{LOAD}(doc)\nrecord\nend");
 
@@ -65,7 +67,7 @@ fn source(model: &Model, table: &Table) -> String {
     for col in &table.columns {
         line!("when {:?}\n{}", col.name_in_database().as_str(), load(model, col));
     }
-    line!("else @__kept[name] = value\nend\n@__written.push(name)\nend");
+    line!("else @__kept[name] = MongoidCast.copy(value)\nend\n@__written.push(name)\nend");
     line!("{APPLY_FIXED_DEFAULTS}\n{APPLY_LATE_DEFAULTS}\nmark_persisted!");
     if model_declares_after_initialize(model) {
         line!("after_initialize");

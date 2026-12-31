@@ -158,6 +158,16 @@ puts "times: " + shown(g.v) + " " + shown(h.v) + " " + shown(i.v)
   m = Barrel.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "w" => stored_weight })))
   puts "checked as stored: " + [m.weight, m.valid?, m.errors.to_a].inspect
 end
+source = BSON::Document.new({ "_id" => 1, "w" => [[1]], "tags" => [[1]], "extra" => { "a" => [1] }, "legacy" => { "x" => [1] } })
+n = Barrel.__from_bson_document(source)
+sent = n.__to_bson_document
+[source, sent].each do |document|
+  document["w"][0].push(2)
+  document["tags"][0].push(2)
+  document["extra"]["a"].push(2)
+  document["legacy"]["x"].push(2)
+end
+puts "nothing shared: " + hex(n)
 cost = BSON::Decimal128.new("1.50")
 [cost, [cost, [cost]], { "a" => { "b" => cost } }].each do |held|
   j = Barrel.__from_bson_document(BSON::Document.new({ "_id" => held, "old" => cost }))
@@ -170,8 +180,8 @@ puts "a BigDecimal on either runtime: " + shown(l.price) + " " + hex(l)
 "#;
 
 /// Mongoid 9.1.1 prints the same for this program, with `instantiate` and `as_document` for the two methods, down to
-/// `checked as stored`. The gem never reads a Decimal128 and spinel-mongo no
-/// BigDecimal, so what follows is this codec's own.
+/// `checked as stored`. What follows is this codec's own: the gem never reads a
+/// Decimal128, nor spinel-mongo a BigDecimal.
 const LOADED_PRINTS: &str = r#"read: ["low", 7, 7, 7, "A", "low!", false, ["new"]]
 of no field: {"x" => [1, nil]} BigDecimal 3.5 nil
 state: [true, false, "64b7f0c2a1d3e4f5a6b7c8d9", "low true;"]
@@ -188,6 +198,7 @@ an id of another type: "sku-1" true
 times: Time 2026-12-30T03:00:00.000000Z Time 2026-12-30T00:00:00.000000Z Date 2026-12-30
 checked as stored: [7, true, []]
 checked as stored: [nil, false, ["Weight is not a number"]]
+nothing shared: {_id: int32 1, w: [[int32 1]], tags: [[int32 1]], extra: {a: [int32 1]}, legacy: {x: [int32 1]}, grade: string "A", label: string "!", sealed: bool false}
 a Decimal128 on either runtime: BigDecimal 1.5 BigDecimal 1.5 {_id: decimal 1.50, old: decimal 1.50, w: int32 3, grade: string "A", tags: [string "new"], label: string "!", sealed: bool false}
 a Decimal128 on either runtime: [BigDecimal 1.5, [BigDecimal 1.5]] BigDecimal 1.5 {_id: [decimal 1.5, [decimal 1.5]], old: decimal 1.50, w: int32 3, grade: string "A", tags: [string "new"], label: string "!", sealed: bool false}
 a Decimal128 on either runtime: {"a" => {"b" => BigDecimal 1.5}} BigDecimal 1.5 {_id: {a: {b: decimal 1.5}}, old: decimal 1.50, w: int32 3, grade: string "A", tags: [string "new"], label: string "!", sealed: bool false}
