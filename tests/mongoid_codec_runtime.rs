@@ -133,6 +133,13 @@ const BARRELS: &str = r#"class Barrels
     rest = barrel.extra.reject { |key, value| value == 1 }
     [some, rest, some["a"], rest["c"]["d"], barrel.extra]
   end
+
+  # Mongoid's answers a plain Hash here, so this is Roundhouse's own.
+  def self.by_symbol(barrel)
+    some = barrel.extra.select { |_, value| value == 1 }
+    rest = barrel.extra.reject { |_, value| value == 1 }
+    [some[:a], rest[:c][:d]]
+  end
 end
 "#;
 
@@ -179,6 +186,7 @@ sent = n.__to_bson_document
   document["legacy"]["x"].push(2)
 end
 puts "nothing shared: " + hex(n)
+puts "filtered, by a Symbol: " + Barrels.by_symbol(Barrel.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "extra" => { "a" => 1, "c" => { "d" => 2 } } })))).inspect
 cost = BSON::Decimal128.new("1.50")
 [cost, [cost, [cost]], { "a" => { "b" => cost } }].each do |held|
   j = Barrel.__from_bson_document(BSON::Document.new({ "_id" => held, "old" => cost }))
@@ -211,6 +219,7 @@ times: Time 2026-12-30T03:00:00.000000Z Time 2026-12-30T00:00:00.000000Z Date 20
 checked as stored: [7, true, []]
 checked as stored: [nil, false, ["Weight is not a number"]]
 nothing shared: {_id: int32 1, w: [[int32 1]], tags: [[int32 1]], extra: {a: [int32 1]}, legacy: {x: [int32 1]}, grade: string "A", label: string "!", sealed: bool false}
+filtered, by a Symbol: [1, 2]
 a Decimal128 on either runtime: BigDecimal 1.5 BigDecimal 1.5 {_id: decimal 1.50, old: decimal 1.50, w: int32 3, grade: string "A", tags: [string "new"], label: string "!", sealed: bool false}
 a Decimal128 on either runtime: [BigDecimal 1.5, [BigDecimal 1.5]] BigDecimal 1.5 {_id: [decimal 1.5, [decimal 1.5]], old: decimal 1.50, w: int32 3, grade: string "A", tags: [string "new"], label: string "!", sealed: bool false}
 a Decimal128 on either runtime: {"a" => {"b" => BigDecimal 1.5}} BigDecimal 1.5 {_id: {a: {b: decimal 1.5}}, old: decimal 1.50, w: int32 3, grade: string "A", tags: [string "new"], label: string "!", sealed: bool false}

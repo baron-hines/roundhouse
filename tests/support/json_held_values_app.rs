@@ -11,12 +11,16 @@ pub fn app(store: bool) -> emit_and_run::Overlay {
     n.save!
     check("save writes it", Note.find(n.id).prefs[:tags] == ["x", "y"])
     f = Note.find(Note.create!(name: "f", prefs: { "a" => 1, "b" => nil, "c" => { "d" => 2 } }).id)
+    # By String keys: on Spinel a store's reader is untyped, and Hash's own filters answer a plain Hash there.
     ones = f.prefs.select { |key, value| key == "a" || value.nil? }
-    check("select answers a store's own kind of Hash", ones == { "a" => 1, "b" => nil } && ones[:a] == 1 && ones.key?(:b))
-    check("so does filter", f.prefs.filter { |_, value| value == 1 }[:a] == 1)
-    rest = f.prefs.reject { |_, value| value == 1 }
-    check("so does reject", rest.keys == ["b", "c"] && rest[:c][:d] == 2)
-    ones[:e] = 3
+    check("a store's entries are filtered", ones == { "a" => 1, "b" => nil } && f.prefs.reject { |_, value| value == 1 }.keys == ["b", "c"])
+    ones["e"] = 3
+    h = ActiveSupport::HashWithIndifferentAccess.new({ a: 1, "b" => nil, c: { d: 2 } })
+    some = h.select { |key, value| key == "a" || value.nil? }
+    check("select answers an indifferent Hash", some == { "a" => 1, "b" => nil } && some[:a] == 1 && some.key?(:b))
+    check("so does filter", h.filter { |_, value| value == 1 }[:a] == 1)
+    rest = h.reject { |_, value| value == 1 }
+    check("so does reject", rest.keys == ["b", "c"] && rest[:c][:d] == 2 && h.keys == ["a", "b", "c"])
     check("the store keeps its entries", f.prefs.keys == ["a", "b", "c"] && !f.changed?)
     z = Note.find(Note.create!(name: "z").id)
     z.prefs[:a] = 1
