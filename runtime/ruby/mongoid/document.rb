@@ -118,6 +118,18 @@ module Mongoid
       end
     end
 
+    class DeleteRestriction < ActiveRecord::DeleteRestrictionError
+      def initialize(name, relation)
+        super(
+          MongoidDocument.message(
+            "Cannot destroy " + name + " because of dependent '" + relation + "'.",
+            "When defining '" + relation + "' with a :dependent => :restrict_with_error, Mongoid will raise an error when attempting to destroy the " + name + " when the child '" + relation + "' still has documents in it.",
+            "Don't attempt to delete the parent " + name + " when it has children, or change the dependent option on the association."
+          )
+        )
+      end
+    end
+
     class ReadonlyDocument < ActiveRecord::ReadOnlyRecord
       def initialize(name)
         super(
@@ -188,6 +200,18 @@ module ActiveRecord
 
     # Saves the documents `create` was given for a has_many, which Mongoid does ahead of their owner.
     def __save_given
+      nil
+    end
+
+    # What `destroy` does to the documents that depend on this one, by each relation's `dependent:`. False when one of them
+    # keeps it from going.
+    def __release_dependents
+      true
+    end
+
+    # It was deleted with others.
+    def __note_gone
+      @destroyed = true
       nil
     end
 
@@ -340,8 +364,10 @@ module ActiveRecord
       _raise_readonly_record_error if readonly?
       done = false
       unless _halted_by_abort { before_destroy }
-        done = delete
-        after_destroy
+        if __release_dependents
+          done = delete
+          after_destroy
+        end
       end
       _run_commit
       done
