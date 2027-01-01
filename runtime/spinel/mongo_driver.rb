@@ -57,6 +57,12 @@ module MongoDriver
     nil
   end
 
+  # Drops each collection of the client's database.
+  def self.purge(client)
+    client.database.collection_names.each { |name| client[name].drop }
+    nil
+  end
+
   # Drops the client's database.
   def self.drop(client)
     client.database.command({ "dropDatabase" => 1 })

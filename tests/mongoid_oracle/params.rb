@@ -53,12 +53,27 @@ Rails.application.routes.draw do
   get "pages/cached", to: "pages#cached"
   get "pages/looked_for/:id", to: "pages#looked_for"
   get "pages/:id", to: "pages#show"
+  get "lost/:id", to: "lost#show"
 end
 # == app/models/plain.rb
 class Plain
   include Mongoid::Document
   field :name, type: String
   field :wt, as: :weight, type: Integer
+end
+# == app/controllers/lost_controller.rb
+class LostController < ApplicationController
+  rescue_from Mongoid::Errors::DocumentNotFound, with: :lost
+
+  def show
+    render plain: Shipment.find(params[:id]).name
+  end
+
+  private
+
+  def lost
+    render plain: "lost", status: :gone
+  end
 end
 # == app/controllers/pages_controller.rb
 class PagesController < ApplicationController
@@ -287,5 +302,27 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
     assert_redirected_to "/shipments"
     get "/shipments/#{@shipment.id}"
     assert_response :not_found
+  end
+
+  test "a document not found, rescued by its error" do
+    get "/lost/#{@shipment.id}"
+    assert_equal "Coal", response.body
+    get "/lost/ffffffffffffffffffffffff"
+    assert_response :gone
+    assert_equal "lost", response.body
+  end
+
+  test "its collection, emptied and dropped" do
+    stored = Shipment.collection.find(_id: @shipment.id).first
+    assert_equal ["_id", "name", "cargo", "updated_at", "created_at"], stored.keys
+    assert_equal "anthracite", stored["cargo"]
+    assert_kind_of Time, stored["created_at"]
+    assert_equal 1, Shipment.collection.count_documents(_id: @shipment.id)
+    Plain.create!(name: "a")
+    assert Mongoid.truncate!
+    assert_equal [0, 0], [Shipment.count, Plain.count]
+    Shipment.create!(name: "Ore", cargo: "iron")
+    assert Mongoid.purge!
+    assert_equal 0, Shipment.count
   end
 end

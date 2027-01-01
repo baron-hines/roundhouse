@@ -6,6 +6,18 @@
 require_relative "../mongo_driver"
 
 module Mongoid
+  # Drops every collection of the database, with its indexes: a test's own where it has one (`Store.isolate`).
+  def self.purge!
+    Store.purge
+    true
+  end
+
+  # `purge!`, but for the collections themselves and their indexes.
+  def self.truncate!
+    Store.truncate
+    true
+  end
+
   module Store
     # Called again, it replaces the client it had. A URI the driver refuses
     # raises before that.
@@ -47,6 +59,16 @@ module Mongoid
       nil
     end
 
+    def self.purge
+      MongoDriver.purge(opened)
+      nil
+    end
+
+    def self.truncate
+      MongoDriver.clear(opened)
+      nil
+    end
+
     # Drops the database `isolate` gave, and nothing where it gave none. Not from a process the test forked. A file that
     # asked for no document has none to drop, and may have no server.
     def self.drop_own
@@ -66,11 +88,16 @@ module Mongoid
       nil
     end
 
-    def self.collection(name)
+    # The client, for what is about to be asked of the server.
+    def self.opened
       client = @client
       raise "Mongoid::Store: not configured (config/mongoid.yml has no client for this environment, or Mongoid::Store.configure was not called)" if client.nil? || @closed
       @used = true
-      MongoDriver.collection(client, name)
+      client
+    end
+
+    def self.collection(name)
+      MongoDriver.collection(opened, name)
     end
 
     # `doc` has its _id already.

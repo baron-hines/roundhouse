@@ -4528,9 +4528,11 @@ fn report_spinel_unknown_gem_constants(app: &App, target: BuildTarget) {
     }
     // The longest-matching gem across the whole lockfile, so `Rack::Utils` stays rack's while `Rack::MiniProfiler` is rack-mini-profiler's
     let ported = crate::gems::spinel_carried_constants();
+    // The document runtime's errors. Not `Mongoid` itself, whose settings it has none of.
+    let errors = crate::lower::documents::is_document_app(app).then(crate::gems::mongoid_runtime_constants);
     let ownership = crate::gems::LockGemIndex::new(lock);
     let owner = |path: &str| -> Option<String> {
-        if ported.contains(path) {
+        if ported.contains(path) || path.starts_with("Mongoid::Errors::") && errors.is_some_and(|errors| errors.contains(path)) {
             return None;
         }
         let owners = ownership.owners(path);
@@ -18055,6 +18057,9 @@ fn apply_makefile_test_list_stems(files: &mut [(String, String)], stems: &[Strin
 ///     dead weight when no model declares broadcasts (the paired
 ///     overlay wiring is dropped by `apply_cable_strip`).
 ///
+/// `nokogiri` came with the first, and is named in its place: the CRuby
+/// tests read a response's elements with it (`test_support_cruby.rb`).
+///
 /// When either block is dropped, the committed `Gemfile.lock` (which
 /// pins the full closure) is dropped with it — the emitted tree's
 /// `bundle install` resolves the reduced Gemfile fresh, the same way
@@ -18078,10 +18083,13 @@ fn apply_gemfile_trim(files: &mut Vec<(String, String)>, app: &App, fixture: &Pa
 fn trim_gemfile(content: &str, has_js: bool, has_cable: bool) -> String {
     let kept: Vec<&str> = content
         .split("\n\n")
-        .filter(|para| {
+        .map(|para| {
             if !has_js && para.contains("group :assets") {
-                return false;
+                return "# The tests' css_select (test/test_support_cruby.rb).\ngem \"nokogiri\"";
             }
+            para
+        })
+        .filter(|para| {
             if !has_cable && para.contains("gem \"websocket-driver\"") {
                 return false;
             }
@@ -22712,6 +22720,7 @@ mod tests {
         assert!(!out.contains("turbo-rails"), "assets group should be gone");
         assert!(!out.contains("stimulus-rails"));
         assert!(!out.contains("group :assets"));
+        assert!(out.contains("gem \"nokogiri\""), "which came with turbo-rails");
         assert!(!out.contains("websocket-driver"));
         // The unconditional core survives.
         assert!(out.contains("gem \"sqlite3\""));

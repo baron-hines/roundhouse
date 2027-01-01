@@ -302,6 +302,7 @@ fn leave_rows_whole(expr: &mut crate::expr::Expr) {
 pub fn drop_answered_by_target(app: &App, target: crate::build_target::BuildTarget, diags: &mut Vec<Diagnostic>) {
     use crate::build_target::BuildTarget;
     drop_runtime_answered(target, diags);
+    crate::lower::documents::drop_answered_by_target(target, diags);
     // CRuby can carry an external include only when the lockfile uniquely
     // identifies its gem and the defining source has a matching literal
     // top-level require. Keep check's source diagnostic and all strict-target

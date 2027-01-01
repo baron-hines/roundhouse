@@ -11,6 +11,7 @@ module MongoDriver
   def self.database_name: (Mongo::Client client) -> String
   def self.use: (Mongo::Client client, String name) -> Mongo::Client
   def self.clear: (Mongo::Client client) -> void
+  def self.purge: (Mongo::Client client) -> void
   def self.drop: (Mongo::Client client) -> void
   def self.collection: (Mongo::Client client, String name) -> Mongo::Collection
   def self.insert: (Mongo::Collection collection, BSON::Document doc) -> void

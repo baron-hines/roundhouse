@@ -800,6 +800,8 @@ fn transpile(
     // materialized `files` are deferred to after the gate (below) so a
     // gate failure reports every diagnostic before the run aborts.
     diags.splice(0..0, parse_diags);
+    // The emitter's own of these, which it makes for a futamura tree too.
+    roundhouse::lower::documents::drop_answered_by_target(target, &mut diags);
     // A gem's code the app does not reach is no error of the emitted program (`source_gem_shake`).
     match &unreached_gem_code {
         Some(unreached) => {
