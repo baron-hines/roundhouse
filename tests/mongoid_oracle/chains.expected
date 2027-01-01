@@ -15,8 +15,16 @@ then where: ["a", "d"]
 after where: ["a", "d"]
   find {tons: {$gt: 10}, $and: [{tons: {$gt: 20}}]}
 on one field: ["c", "d"]
+  find {tons: {$gt: 10, $lt: 28}}
+between: ["a", "d"]
+  find {tons: {$gt: 10, $lt: 28}, $and: [{tons: {$gt: 20}}], name: "d"}
+between and more: ["d"]
+  find {tons: {$gt: 10}, $and: [{tons: 25}]}
+operator and value: ["d"]
   find {name: "a", $and: [{name: "b"}]}
 equal twice: []
+  find {name: "a", $and: [{name: "b"}, {name: "c"}]}
+equal three times: []
   find {} sort {rank: 1}
 nothing asked: ["b", "c", "a", "d"]
   find {sealed: true} sort {rank: 1}
@@ -76,6 +84,9 @@ to_a: ["c", "a", "d"]
   find {tons: {$gt: 10}, sealed: true}
   find {tons: {$gt: 10}, sealed: false}
 forked: [["a", "c", "d"], ["a", "d"], ["c"]]
+  find {tons: {$gt: 10, $lt: 28}}
+  find {tons: {$gt: 10}}
+narrowed apart: [["a", "d"], ["a", "c", "d"]]
   find {tons: {$gt: 10}} sort {rank: 1}
   find {tons: {$gt: 10}} sort {rank: 1}
   count {tons: {$gt: 10}}
@@ -133,6 +144,8 @@ a scope: ["b"]
 reordered: ["b", "a"]
   find {sunk: true} sort {rank: 1}
 contrary: ["c"]
+  find {sunk: true, $and: [{sunk: false}]} sort {rank: 1}
+contrary twice: []
   count {sunk: false}
 count: 2
   find {sunk: false} sort {rank: 1} limit 1

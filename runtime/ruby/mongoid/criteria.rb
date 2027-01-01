@@ -43,12 +43,13 @@ module MongoidCriteria
   end
 
   def self.add(found, field, value)
+    had = found[field]
     if !found.key?(field)
       found[field] = value
-    elsif apart?(found[field], value)
+    elsif apart?(had, value)
       both = {}
-      found[field].each { |operator, operand| both[operator] = operand }
-      value.each { |operator, operand| both[operator] = operand }
+      had.keys.each { |operator| both[operator.to_s] = had[operator] }
+      value.keys.each { |operator| both[operator.to_s] = value[operator] }
       found[field] = both
     elsif found.key?("$and")
       found["$and"].push({ field => value })

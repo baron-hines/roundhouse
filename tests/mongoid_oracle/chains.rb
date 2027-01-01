@@ -61,6 +61,7 @@ class Barge
 
   scope :heavy, -> { where(:tons.gt => 10) }
   scope :over, ->(tons) { where(:tons.gt => tons) }
+  scope :under, ->(tons) { where(:tons.lt => tons) }
   scope :named, ->(name) { where(name: name) if name.present? }
   scope :ranked, -> { order(rank: :asc) }
   scope :heaviest, -> { heavy.order(tons: :desc) }
@@ -105,7 +106,11 @@ class Chains
   def self.then_where = names(Barge.heavy.where(sealed: true))
   def self.after_where = names(Barge.where(sealed: true).heavy)
   def self.on_one_field = names(Barge.heavy.over(20))
+  def self.between = names(Barge.heavy.under(28))
+  def self.between_and_more = names(Barge.heavy.under(28).over(20).named("d"))
+  def self.operator_and_value = names(Barge.heavy.where(tons: 25))
   def self.equal_twice = names(Barge.named("a").named("b"))
+  def self.equal_three_times = names(Barge.named("a").named("b").named("c"))
   def self.nothing_asked = names(Barge.named(nil).ranked)
   def self.class_method = names(Barge.sealed_ones.ranked)
   def self.class_method_last = names(Barge.ranked.sealed_ones)
@@ -136,6 +141,12 @@ class Chains
     sealed = base.where(sealed: true)
     open = base.where(sealed: false)
     [names(base), names(sealed), names(open)]
+  end
+
+  def self.narrowed_apart
+    base = Barge.heavy
+    light = base.under(28)
+    [names(light), names(base)]
   end
 
   def self.loaded
@@ -176,6 +187,7 @@ class Defaults
   def self.scope = names(Lighter.called("b"))
   def self.reordered = names(Lighter.order(name: :desc))
   def self.contrary = names(Lighter.where(sunk: true))
+  def self.contrary_twice = names(Lighter.where(sunk: true).where(sunk: false))
   def self.count = Lighter.count
   def self.first = Lighter.first.name
   def self.exists = Lighter.where(name: "c").exists?
@@ -220,7 +232,11 @@ asked("of a scope") { Chains.of_a_scope }
 asked("then where") { Chains.then_where }
 asked("after where") { Chains.after_where }
 asked("on one field") { Chains.on_one_field }
+asked("between") { Chains.between }
+asked("between and more") { Chains.between_and_more }
+asked("operator and value") { Chains.operator_and_value }
 asked("equal twice") { Chains.equal_twice }
+asked("equal three times") { Chains.equal_three_times }
 asked("nothing asked") { Chains.nothing_asked }
 asked("a class method") { Chains.class_method }
 asked("a class method last") { Chains.class_method_last }
@@ -251,6 +267,7 @@ asked("to_a") { Chains.to_a }
 
 puts "", "== kept in a variable"
 asked("forked") { Chains.forked }
+asked("narrowed apart") { Chains.narrowed_apart }
 asked("loaded") { Chains.loaded }
 
 puts "", "== a search"
@@ -282,6 +299,7 @@ asked("where") { Defaults.where }
 asked("a scope") { Defaults.scope }
 asked("reordered") { Defaults.reordered }
 asked("contrary") { Defaults.contrary }
+asked("contrary twice") { Defaults.contrary_twice }
 asked("count") { Defaults.count }
 asked("first") { Defaults.first }
 asked("exists?") { Defaults.exists }
