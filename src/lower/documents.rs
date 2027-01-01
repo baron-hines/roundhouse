@@ -52,13 +52,13 @@ pub(crate) fn is_document_app(app: &App) -> bool {
 /// their place: `error_details` is where a validation puts what it finds. `tests/mongoid_codec_runtime.rs` compares them
 /// with the emitted trees'.
 const RUNTIME_METHODS: &[&str] = &[
-    "__apply_fixed_defaults", "__apply_late_defaults", "__call_runtime_callback", "__inspected", "__keep", "__load_bson_document", "__run_runtime_callbacks",
+    "__apply_fixed_defaults", "__apply_late_defaults", "__call_runtime_callback", "__database_name", "__inspected", "__keep", "__load_bson_document", "__run_runtime_callbacks",
     "__run_runtime_callbacks_once", "__runtime_callback_condition", "__stored", "__to_bson_document", "__track_saved_changes", "__written",
     "_adapter_delete", "_adapter_delete_row", "_adapter_insert", "_adapter_reload", "_adapter_touch", "_adapter_update", "_adapter_update_row",
     "_add_in_list", "_adjust_loaded_parent_counter_caches", "_around_exits", "_as_json_include_pairs", "_as_json_only", "_as_json_only_without_dates",
     "_as_json_value", "_assign_attributes_hash", "_assign_mass_attribute", "_assign_undeclared_attribute", "_assign_unlisted_attribute",
     "_attribute_api_read", "_attributes_given", "_attributes_snapshot", "_autosave_belongs_to", "_before_commit", "_before_commits",
-    "_before_last_save", "_cast_dirty_pairs", "_cast_dirty_temporal", "_clear_for_dup", "_clear_key_for_dup", "_clear_lazy_dirty",
+    "_before_last_save", "_before_that", "_cast_dirty_pairs", "_cast_dirty_temporal", "_clear_for_dup", "_clear_key_for_dup", "_clear_lazy_dirty",
     "_columns_to_write", "_create_document", "_delete_row_at_lock", "_destroy_committed", "_detach_for_dup", "_direct_write_landed", "_direct_write_value",
     "_dirty_baseline", "_each_attribute_given", "_each_attribute_in_turn", "_eager_row", "_enlist_direct_write", "_enlist_or_run", "_enlist_write",
     "_equality_key", "_forget_before_last_save", "_forget_forced_change", "_forget_rollback_state", "_halted_by_abort", "_has_dirty_baseline",
@@ -71,7 +71,7 @@ const RUNTIME_METHODS: &[&str] = &[
     "_run_commit", "_run_commit_callbacks", "_save_committed", "_save_in_list", "_save_updated", "_seat_inverse_has_many", "_serializable_columns", "_serialized_attributes",
     "_serialized_record", "_set_inverse_from_queries", "_settle_held_columns", "_shared_assign_attributes_hash", "_shared_attribute_previously_was",
     "_shared_attributes_snapshot", "_shared_initialize", "_shared_saved_change_to_attribute", "_take_unchanged_attributes", "_touch_unnoted",
-    "_typed_store_stored", "_unknown_mass_attribute", "_update_document", "_verify_readonly_attribute", "after_commit", "after_create", "after_create_commit",
+    "_typed_store_stored", "_unknown_mass_attribute", "_update_document", "_verify_readonly_attribute", "_within_bounds", "after_commit", "after_create", "after_create_commit",
     "after_destroy", "after_destroy_commit", "after_initialize", "after_rollback", "after_save", "after_save_commit", "after_touch", "after_update",
     "after_update_commit", "after_validation", "as_json", "assign_attributes", "assign_from_row", "association", "attribute_before_last_save",
     "attribute_change", "attribute_change_to_be_saved", "attribute_changed", "attribute_in_database", "attribute_names", "attribute_previous_change",

@@ -56,6 +56,7 @@ pub(super) const HELD: &str = "__held";
 pub(super) const SETTLE: &str = "__settle";
 /// What `inspect` answers, which a model or a module it includes may define itself.
 const INSPECTED: &str = "__inspected";
+const DATABASE_NAME: &str = "__database_name";
 const SERIALIZED: &str = crate::ingest::own_serializable_hash::COLUMNS;
 /// Takes a stored value that no field has.
 pub(super) const KEEP: &str = "__keep";
@@ -344,6 +345,17 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
         line!("when {:?} then {} = nil", col.name_in_database().as_str(), ivar(col));
     }
     line!("end\n@__kept.delete(stored)\n@__written.delete(stored)\nremoved\nend");
+    line!("def {DATABASE_NAME}(name)\ncase name.to_s");
+    for col in columns().filter(|c| c.name != *c.name_in_database()) {
+        line!("when {:?} then {:?}", col.name.as_str(), col.name_in_database().as_str());
+    }
+    line!("else name.to_s\nend\nend");
+    // The columns' own look among the saved changes for the field's name, which is not the stored one.
+    for col in columns().filter(|c| c.name != *c.name_in_database() && !c.primary_key) {
+        let (name, stored) = (&col.name, col.name_in_database().as_str());
+        line!("def {name}_previously_changed?\n!self.saved_changes[{stored:?}].nil?\nend");
+        line!("def saved_change_to_{name}?\n!self.saved_changes[{stored:?}].nil?\nend");
+    }
     line!("def attributes\nfound = {{}}\n@__written.each {{ |name| found[name] = __stored(name) }}\nfound\nend");
     // The runtime's own looks for the variable `@name`, which here is the app's.
     line!("def read_attribute_before_type_cast(name)\nreturn @__given[name.to_s] if @__given.key?(name.to_s)\ncase name.to_s");
@@ -451,6 +463,9 @@ fn signature(model: &Model, table: &Table, name: &str) -> Ty {
     if name.strip_suffix('?').and_then(column).is_some() {
         return fn_sig(vec![], Ty::Bool);
     }
+    if name.ends_with("_previously_changed?") || name.starts_with("saved_change_to_") {
+        return fn_sig(vec![], Ty::Bool);
+    }
     let name_or_symbol = || Ty::Union { variants: vec![Ty::Sym, Ty::Str].into() };
     match name {
         "initialize" => Ty::Fn(Box::new(FnTy {
@@ -474,6 +489,7 @@ fn signature(model: &Model, table: &Table, name: &str) -> Ty {
         "read_attribute_before_type_cast" => fn_sig(vec![(sym("name"), name_or_symbol())], Ty::Untyped),
         "_new_record_defaults_snapshot" => fn_sig(vec![], Ty::Hash { key: Ty::Str.into(), value: Ty::Untyped.into() }),
         INSPECTED => fn_sig(vec![], Ty::Str),
+        DATABASE_NAME => fn_sig(vec![(sym("name"), name_or_symbol())], Ty::Str),
         SERIALIZED => fn_sig(vec![], Ty::Hash { key: Ty::Str.into(), value: Ty::Untyped.into() }),
         "has_attribute?" => fn_sig(vec![(sym("name"), name_or_symbol())], Ty::Bool),
         "attribute_names" => fn_sig(vec![], Ty::Array { elem: Ty::Str.into() }),

@@ -1702,7 +1702,8 @@ fn every_runtime_method_body_concretely_typed() {
     // MEASURED 2159 with querying a document (mongoid/query.rb), +166: a value looked for is of any class before its cast and
     // after it, as one of another type is looked for as it is, and so is a stored value that is read.
     // MEASURED 2171 with a document's JSON and `cache_version` (mongoid/document.rb), +12: a field's value is of any class.
-    const CEILING: usize = 2171;
+    // MEASURED 2178 with what a document's field was before a change (mongoid/document.rb), +7: the same.
+    const CEILING: usize = 2178;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"

@@ -322,7 +322,7 @@ module ActiveRecord
 
     # What the field `name` held before its first change is kept, a list or a Hash as a copy.
     def attribute_will_change!(name)
-      key = name.to_s
+      key = __database_name(name)
       before = __changed
       before[key] = MongoidCast.copy(__held(key)) unless before.key?(key)
       nil
@@ -356,13 +356,60 @@ module ActiveRecord
     end
 
     def clear_attribute_change(name)
-      __changed.delete(name)
+      __changed.delete(__database_name(name))
       nil
+    end
+
+    # The changes have a field by its stored name, and these take either. A model with an `as:` field has its own.
+    def __database_name(name)
+      name.to_s
+    end
+
+    def attribute_changed?(name)
+      changes_to_save.key?(__database_name(name))
+    end
+
+    def attribute_was(name)
+      key = __database_name(name)
+      pair = changes_to_save[key]
+      pair.nil? ? __held(key) : pair[0]
+    end
+
+    def attribute_change(name)
+      changes_to_save[__database_name(name)]
+    end
+
+    def saved_change_to_attribute?(name)
+      saved_changes.key?(__database_name(name))
+    end
+
+    def saved_change_to_attribute(name)
+      saved_changes[__database_name(name)]
+    end
+
+    # What it was before the last save, and what it is where that did not change it.
+    def attribute_previously_was(name)
+      key = __database_name(name)
+      pair = saved_changes[key]
+      return pair[0] unless pair.nil?
+      before = _before_last_save
+      before.nil? ? nil : before[key]
+    end
+
+    # Mongoid's is what the save before the last one left, which a change since then is not in.
+    def attribute_before_last_save(name)
+      before = _before_that
+      before.nil? ? nil : before[__database_name(name)]
+    end
+
+    def _before_that
+      @__before_that
     end
 
     # What the document holds now is what is stored: nothing is pending, and the last save's changes are what was.
     def __track_saved_changes(was_new)
       @saved_changes = changes_to_save
+      @__before_that = @__before_last_save
       @__before_last_save = attributes
       __settle
       @id_previously_changed = was_new

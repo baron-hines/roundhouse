@@ -8919,6 +8919,8 @@ fn apply_mongoid_tree(files: &mut Vec<(String, String)>, app: &App, target: Requ
     if target == RequireTarget::Spinel {
         files.push(("runtime/mongoid/spinel_uri.rb".to_string(), crate::runtime_files::read_to_string("runtime/ruby/mongoid/spinel_uri.rb")?));
         files.push(("sig/runtime/mongoid/spinel_uri.rbs".to_string(), crate::runtime_files::read_to_string("runtime/ruby/mongoid/spinel_uri.rbs")?));
+    } else {
+        files.push(("runtime/mongoid/document_cruby.rb".to_string(), crate::runtime_files::read_to_string("runtime/spinel/mongoid/document_cruby.rb")?));
     }
     document_signatures(files, target)?;
     let config = mongoid_config(app, target);
@@ -8945,7 +8947,8 @@ fn apply_mongoid_tree(files: &mut Vec<(String, String)>, app: &App, target: Requ
     cut("boot.rb", "require_relative \"runtime/sqlite_adapter\"\n", "", "require_relative \"runtime/mongoid/adapter\"\n")?;
     // Before the models, whose class bodies may ask for the store, and after the runtime that knows `Rails.env`.
     const MODELS: &str = "require_relative \"app/models\"\n";
-    cut("boot.rb", MODELS, "", &format!("require_relative \"runtime/mongoid/document\"\nrequire_relative \"config/mongoid\"\nMongoidConfig.configure(Rails.env.to_s)\n{MODELS}"))?;
+    let on_ruby = if target == RequireTarget::Spinel { "" } else { "require_relative \"runtime/mongoid/document_cruby\"\n" };
+    cut("boot.rb", MODELS, "", &format!("require_relative \"runtime/mongoid/document\"\n{on_ruby}require_relative \"config/mongoid\"\nMongoidConfig.configure(Rails.env.to_s)\n{MODELS}"))?;
     cut(
         "main.rb",
         "  # First-time setup. Idempotent:",
@@ -24360,8 +24363,13 @@ mod tests {
     #[test]
     fn only_a_mongoid_app_ships_the_document_runtime() {
         // The adapter comes with `apply_mongoid_tree`, which the Ruby tree has here and the Spinel one gets later.
-        const ADAPTER: [&str; 4] =
-            ["runtime/mongoid/adapter.rb", "runtime/mongoid/document.rb", "sig/runtime/mongoid/adapter.rbs", "sig/runtime/mongoid/document.rbs"];
+        const ADAPTER: [&str; 5] = [
+            "runtime/mongoid/adapter.rb",
+            "runtime/mongoid/document.rb",
+            "runtime/mongoid/document_cruby.rb",
+            "sig/runtime/mongoid/adapter.rbs",
+            "sig/runtime/mongoid/document.rbs",
+        ];
         const SHIPPED: [&str; 10] = [
             "runtime/mongo_driver.rb",
             "runtime/mongoid/cast.rb",
