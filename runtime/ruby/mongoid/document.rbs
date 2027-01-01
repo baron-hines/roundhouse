@@ -76,7 +76,16 @@ module ActiveRecord
     def _update_document: () -> bool
     def _run_commit: () -> nil
     def attribute_will_change!: (String | Symbol name) -> nil
-    def clear_attribute_change: (String name) -> nil
+    def clear_attribute_change: (String | Symbol name) -> nil
+    def __database_name: (String | Symbol name) -> String
+    def attribute_changed?: (String | Symbol name) -> bool
+    def attribute_was: (String | Symbol name) -> untyped
+    def attribute_change: (String | Symbol name) -> untyped
+    def saved_change_to_attribute?: (String | Symbol name) -> bool
+    def saved_change_to_attribute: (String | Symbol name) -> untyped
+    def attribute_previously_was: (String | Symbol name) -> untyped
+    def attribute_before_last_save: (String | Symbol name) -> untyped
+    def _before_that: () -> Hash[String, untyped]?
     def _note_written: (String name, untyped value) -> nil
     def _note_read: (String name, untyped value) -> nil
     def _note_removed: (String name) -> nil

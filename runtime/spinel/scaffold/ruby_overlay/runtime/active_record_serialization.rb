@@ -29,14 +29,6 @@ module ActiveRecord
       hash.as_json
     end
 
-    # A document's `methods:`. Prepended, as runtime/mongoid/document.rb loads later and has Spinel's.
-    module DocumentJson
-      def _json_methods(given)
-        Array(given).select { |name| respond_to?(name) }.to_h { |name| [name.to_s, send(name)] }
-      end
-    end
-    prepend DocumentJson
-
     # Rails' `serializable_hash`: a model's own calls super here (`ingest::own_serializable_hash`).
     def serializable_hash(options = nil)
       if options.nil? || options.empty?

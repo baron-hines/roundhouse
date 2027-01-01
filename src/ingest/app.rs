@@ -2090,7 +2090,8 @@ fn ingest_rails_app<V: Vfs + ?Sized>(vfs: &V, dir: &Path, auto_source_gems: &[St
     let commit_callbacks_reversed = vfs.exists(&dir.join("config/application.rb"))
         && !read_framework_default(vfs, dir, "active_record.run_after_transaction_callbacks_in_order_defined", 7.1);
     for model in &mut app.models {
-        model.commit_callbacks_reversed = commit_callbacks_reversed;
+        // Mongoid's run last declared first, whatever Rails is told.
+        model.commit_callbacks_reversed = commit_callbacks_reversed || !model.storage.is_relational();
     }
     app.active_job_retry_jitter = read_active_job_retry_jitter(vfs, dir);
     app.yjit = read_yjit(vfs, dir);

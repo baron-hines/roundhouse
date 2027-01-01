@@ -1,0 +1,822 @@
+Recorded by behavior.rb. Don't edit.
+
+== validations
+  valid: true []
+  nothing given: false ["Cargo can't be blank", "Name can't be blank"]
+  blanks: false ["Cargo can't be blank", "Name can't be blank"]
+  name nil: false ["Name can't be blank"]
+  tons 0: false ["Tons must be greater than 0"]
+  tons 'abc': false ["Tons is not a number"]
+  tons '': false ["Tons is not a number"]
+  tons '5x': false ["Tons is not a number"]
+  tons '1.5': true []
+  tons -1.5: false ["Tons must be greater than 0"]
+  rate 'abc': false ["Rate is not a number"]
+  state: false ["State is not included in the list"]
+  state nil: false ["State is not included in the list"]
+  code too long, and small: false ["Code is too long (maximum is 3 characters)", "Code needs capitals"]
+  sealed false: true []
+  sealed nil: false ["Sealed can't be blank"]
+  one tag: false ["Tags is too short (minimum is 2 characters)"]
+  name on create: false ["Name is reserved"]
+  name on update: true []
+  base: false ["No coal on Sundays"]
+  many at once: false ["Cargo can't be blank", "Name can't be blank", "Tons must be greater than 0", "Rate is not a number", "State is not included in the list", "Code is too long (maximum is 3 characters)", "Code needs capitals", "Sealed can't be blank"]
+  sends insert {_id: an id, state: "empty", sealed: true, name: "a", cargo: "b", tons: 1, updated_at: now, created_at: now}
+  stored, name on create: true []
+  stored, name on update: false ["Name is reserved"]
+
+== the errors object
+  before valid?: false 0
+  invalid?: true
+  count: 5
+  attribute_names: [:cargo, :name, :tons, :code]
+  [:name]: ["can't be blank"]
+  full_messages_for: ["Code is too long (maximum is 3 characters)", "Code needs capitals"]
+  include?: true false
+  to_hash: {cargo: ["can't be blank"], name: ["can't be blank"], tons: ["must be greater than 0"], code: ["is too long (maximum is 3 characters)", "needs capitals"]}
+  added by hand: By hand
+  made valid, before valid?: 6
+  after: true 0
+
+== saving an invalid document
+ save
+  -> false
+  => new_record? true, persisted? false, destroyed? false, changed ["_id", "state", "sealed", "name", "tons"], errors ["Cargo can't be blank", "Name can't be blank"]
+ save!
+  raises Mongoid::Errors::Validations
+  => new_record? true, persisted? false, destroyed? false, changed ["_id", "state", "sealed", "name", "tons"], errors ["Cargo can't be blank", "Name can't be blank"]
+ without validating
+  sends insert {_id: an id, state: "empty", sealed: true, name: "", tons: 1, updated_at: now, created_at: now}
+  -> true
+  => new_record? false, persisted? true, destroyed? false, changed [], errors []
+  => new_record? true, persisted? false, destroyed? false, changed ["_id", "state", "sealed", "name", "tons"], errors ["Cargo can't be blank", "Name can't be blank"]
+ create!
+  raises Mongoid::Errors::Validations
+  sends insert {_id: an id, state: "empty", sealed: true, name: "a", cargo: "b", tons: 1, updated_at: now, created_at: now}
+ update
+  -> false
+  => new_record? false, persisted? true, destroyed? false, changed ["name", "tons"], errors ["Name can't be blank"]
+ a valid update after it
+  sends update {_id: an id} {$set: {name: "c", tons: 2, updated_at: now}}
+  -> true
+  => new_record? false, persisted? true, destroyed? false, changed [], errors []
+ update!
+  raises Mongoid::Errors::Validations
+  => new_record? false, persisted? true, destroyed? false, changed ["name", "tons"], errors ["Name can't be blank"]
+  => new_record? false, persisted? true, destroyed? false, changed [], errors ["Name can't be blank"]
+
+== the order of callbacks
+ new
+  after_initialize
+ valid?
+  before_validation
+  after_validation
+  -> true
+ create
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_create
+  sends insert {_id: an id, name: "a", updated_at: now, created_at: now}
+  after_create
+  after_save
+  after_save, the second
+  after_commit on create
+  after_commit, the second
+  after_commit
+  -> true
+  => new_record? false, persisted? true, destroyed? false, changed [], errors []
+ an invalid one
+  after_initialize
+  before_validation
+  after_validation
+  => new_record? true, persisted? false, destroyed? false, changed ["_id"], errors ["Name can't be blank"]
+ changed
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_update
+  sends update {_id: an id} {$set: {name: "b", updated_at: now}}
+  after_update
+  after_save
+  after_save, the second
+  after_commit on update
+  after_commit, the second
+  after_commit
+  -> true
+ nothing changed
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_update
+  after_update
+  after_save
+  after_save, the second
+  after_commit on update
+  after_commit, the second
+  after_commit
+  -> true
+ invalid
+  before_validation
+  after_validation
+  -> false
+ reload
+  after_initialize
+ without validating
+  before_save
+  before_save, the second
+  before_update
+  sends update {_id: an id} {$set: {tons: 9, updated_at: now}}
+  after_update
+  after_save
+  after_save, the second
+  after_commit on update
+  after_commit, the second
+  after_commit
+  -> true
+ update_attribute
+  before_save
+  before_save, the second
+  before_update
+  sends update {_id: an id} {$set: {tons: 10, updated_at: now}}
+  after_update
+  after_save
+  after_save, the second
+  after_commit on update
+  after_commit, the second
+  after_commit
+  -> true
+ find
+  after_initialize
+ destroy
+  before_destroy
+  sends delete {_id: an id}
+  after_destroy
+  after_commit on destroy
+  after_commit, the second
+  after_commit
+  -> true
+  => new_record? false, persisted? false, destroyed? true, changed [], errors []
+ another
+  after_initialize
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_create
+  sends insert {_id: an id, name: "a", tons: 1, updated_at: now, created_at: now}
+  after_create
+  after_save
+  after_save, the second
+  after_commit on create
+  after_commit, the second
+  after_commit
+ delete
+  sends delete {_id: an id}
+  -> true
+  => new_record? false, persisted? false, destroyed? true, changed [], errors []
+ another
+  after_initialize
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_create
+  sends insert {_id: an id, name: "a", tons: 1, updated_at: now, created_at: now}
+  after_create
+  after_save
+  after_save, the second
+  after_commit on create
+  after_commit, the second
+  after_commit
+ destroy!
+  before_destroy
+  sends delete {_id: an id}
+  after_destroy
+  after_commit on destroy
+  after_commit, the second
+  after_commit
+  -> true
+
+== what a callback sees
+  after_initialize
+ create
+  before_validation: new_record? true, persisted? false, destroyed? false, changed ["_id", "name", "tons"], previous_changes of [], updated_at nil
+  after_validation: new_record? true, persisted? false, destroyed? false, changed ["_id", "name", "tons"], previous_changes of [], updated_at nil
+  before_save: new_record? true, persisted? false, destroyed? false, changed ["_id", "name", "tons"], previous_changes of [], updated_at nil
+  before_save, the second: new_record? true, persisted? false, destroyed? false, changed ["_id", "name", "tons"], previous_changes of [], updated_at nil
+  before_create: new_record? true, persisted? false, destroyed? false, changed ["_id", "name", "tons", "updated_at", "created_at"], previous_changes of [], updated_at set
+  sends insert {_id: an id, name: "a", tons: 1, updated_at: now, created_at: now}
+  after_create: new_record? false, persisted? true, destroyed? false, changed [], previous_changes of ["_id", "name", "tons", "updated_at", "created_at"], updated_at set
+  after_save: new_record? false, persisted? true, destroyed? false, changed [], previous_changes of ["_id", "name", "tons", "updated_at", "created_at"], updated_at set
+  after_save, the second: new_record? false, persisted? true, destroyed? false, changed [], previous_changes of ["_id", "name", "tons", "updated_at", "created_at"], updated_at set
+  after_commit on create: new_record? false, persisted? true, destroyed? false, changed [], previous_changes of ["_id", "name", "tons", "updated_at", "created_at"], updated_at set
+  after_commit, the second: new_record? false, persisted? true, destroyed? false, changed [], previous_changes of ["_id", "name", "tons", "updated_at", "created_at"], updated_at set
+  after_commit: new_record? false, persisted? true, destroyed? false, changed [], previous_changes of ["_id", "name", "tons", "updated_at", "created_at"], updated_at set
+  -> true
+ update
+  before_validation: new_record? false, persisted? true, destroyed? false, changed ["tons"], previous_changes of ["_id", "name", "tons", "updated_at", "created_at"], updated_at set
+  after_validation: new_record? false, persisted? true, destroyed? false, changed ["tons"], previous_changes of ["_id", "name", "tons", "updated_at", "created_at"], updated_at set
+  before_save: new_record? false, persisted? true, destroyed? false, changed ["tons"], previous_changes of ["_id", "name", "tons", "updated_at", "created_at"], updated_at set
+  before_save, the second: new_record? false, persisted? true, destroyed? false, changed ["tons"], previous_changes of ["_id", "name", "tons", "updated_at", "created_at"], updated_at set
+  before_update: new_record? false, persisted? true, destroyed? false, changed ["tons", "updated_at"], previous_changes of ["_id", "name", "tons", "updated_at", "created_at"], updated_at set
+  sends update {_id: an id} {$set: {tons: 2, updated_at: now}}
+  after_update: new_record? false, persisted? true, destroyed? false, changed [], previous_changes of ["tons", "updated_at"], updated_at set
+  after_save: new_record? false, persisted? true, destroyed? false, changed [], previous_changes of ["tons", "updated_at"], updated_at set
+  after_save, the second: new_record? false, persisted? true, destroyed? false, changed [], previous_changes of ["tons", "updated_at"], updated_at set
+  after_commit on update: new_record? false, persisted? true, destroyed? false, changed [], previous_changes of ["tons", "updated_at"], updated_at set
+  after_commit, the second: new_record? false, persisted? true, destroyed? false, changed [], previous_changes of ["tons", "updated_at"], updated_at set
+  after_commit: new_record? false, persisted? true, destroyed? false, changed [], previous_changes of ["tons", "updated_at"], updated_at set
+  -> true
+ destroy
+  before_destroy: new_record? false, persisted? true, destroyed? false, changed [], previous_changes of ["tons", "updated_at"], updated_at set
+  sends delete {_id: an id}
+  after_destroy: new_record? false, persisted? false, destroyed? true, changed [], previous_changes of ["tons", "updated_at"], updated_at set
+  after_commit on destroy: new_record? false, persisted? false, destroyed? true, changed [], previous_changes of ["tons", "updated_at"], updated_at set
+  after_commit, the second: new_record? false, persisted? false, destroyed? true, changed [], previous_changes of ["tons", "updated_at"], updated_at set
+  after_commit: new_record? false, persisted? false, destroyed? true, changed [], previous_changes of ["tons", "updated_at"], updated_at set
+  -> true
+
+== throw :abort
+  after_initialize
+ a new document, at before_validation
+  before_validation
+  -> false
+  => new_record? true, persisted? false, destroyed? false, changed ["_id", "name"], errors []
+ save!
+  before_validation
+  raises Mongoid::Errors::Callback
+  after_initialize
+ a new document, at before_save
+  before_validation
+  after_validation
+  before_save
+  after_commit on update
+  after_commit, the second
+  after_commit
+  -> false
+  => new_record? true, persisted? false, destroyed? false, changed ["_id", "name"], errors []
+ save!
+  before_validation
+  after_validation
+  before_save
+  after_commit on update
+  after_commit, the second
+  after_commit
+  raises Mongoid::Errors::Callback
+  after_initialize
+ a new document, at before_create
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_create
+  after_commit on update
+  after_commit, the second
+  after_commit
+  -> false
+  => new_record? true, persisted? false, destroyed? false, changed ["_id", "name", "updated_at", "created_at"], errors []
+ save!
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_create
+  after_commit on update
+  after_commit, the second
+  after_commit
+  raises Mongoid::Errors::Callback
+  after_initialize
+ a new document, at before_save, the second
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  after_commit on update
+  after_commit, the second
+  after_commit
+  -> false
+  => new_record? true, persisted? false, destroyed? false, changed ["_id", "name"], errors []
+ save!
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  after_commit on update
+  after_commit, the second
+  after_commit
+  raises Mongoid::Errors::Callback
+  after_initialize
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_create
+  sends insert {_id: an id, name: "a", tons: 1, updated_at: now, created_at: now}
+  after_create
+  after_save
+  after_save, the second
+  after_commit on create
+  after_commit, the second
+  after_commit
+ a stored one, at before_validation
+  before_validation
+  -> false
+  => new_record? false, persisted? true, destroyed? false, changed ["tons"], errors []
+  after_initialize
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_create
+  sends insert {_id: an id, name: "a", tons: 1, updated_at: now, created_at: now}
+  after_create
+  after_save
+  after_save, the second
+  after_commit on create
+  after_commit, the second
+  after_commit
+ a stored one, at before_save
+  before_validation
+  after_validation
+  before_save
+  after_commit on create
+  after_commit, the second
+  after_commit
+  -> false
+  => new_record? false, persisted? true, destroyed? false, changed ["tons"], errors []
+  after_initialize
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_create
+  sends insert {_id: an id, name: "a", tons: 1, updated_at: now, created_at: now}
+  after_create
+  after_save
+  after_save, the second
+  after_commit on create
+  after_commit, the second
+  after_commit
+ a stored one, at before_update
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_update
+  after_commit on create
+  after_commit, the second
+  after_commit
+  -> false
+  => new_record? false, persisted? true, destroyed? false, changed ["tons", "updated_at"], errors []
+  after_initialize
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_create
+  sends insert {_id: an id, name: "a", tons: 1, updated_at: now, created_at: now}
+  after_create
+  after_save
+  after_save, the second
+  after_commit on create
+  after_commit, the second
+  after_commit
+ update!
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_update
+  after_commit on create
+  after_commit, the second
+  after_commit
+  raises Mongoid::Errors::Callback
+ destroy
+  before_destroy
+  after_commit on create
+  after_commit, the second
+  after_commit
+  -> false
+  => new_record? false, persisted? true, destroyed? false, changed ["tons", "updated_at"], errors []
+ destroy!
+  before_destroy
+  after_commit on create
+  after_commit, the second
+  after_commit
+  raises Mongoid::Errors::DocumentNotDestroyed
+  after_initialize
+ a new document, at after_validation
+  before_validation
+  after_validation
+  raises UncaughtThrowError
+  => new_record? true, persisted? false, destroyed? false, changed ["_id", "name"], errors []
+  after_initialize
+ a new document, at after_create
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_create
+  sends insert {_id: an id, name: "a", updated_at: now, created_at: now}
+  after_create
+  raises UncaughtThrowError
+  => new_record? false, persisted? true, destroyed? false, changed [], errors []
+  after_initialize
+ a new document, at after_save
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_create
+  sends insert {_id: an id, name: "a", updated_at: now, created_at: now}
+  after_create
+  after_save
+  raises UncaughtThrowError
+  => new_record? false, persisted? true, destroyed? false, changed [], errors []
+  after_initialize
+ a new document, at after_commit
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_create
+  sends insert {_id: an id, name: "a", updated_at: now, created_at: now}
+  after_create
+  after_save
+  after_save, the second
+  after_commit on create
+  after_commit, the second
+  after_commit
+  raises UncaughtThrowError
+  => new_record? false, persisted? true, destroyed? false, changed [], errors []
+
+== an exception in a callback
+  after_initialize
+ a new document, at before_save
+  before_validation
+  after_validation
+  before_save
+  raises RuntimeError
+  => new_record? true, persisted? false, destroyed? false, changed ["_id", "name"], errors []
+  after_initialize
+ a new document, at after_create
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_create
+  sends insert {_id: an id, name: "a", updated_at: now, created_at: now}
+  after_create
+  raises RuntimeError
+  => new_record? false, persisted? true, destroyed? false, changed [], errors []
+  after_initialize
+ a new document, at after_save
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_create
+  sends insert {_id: an id, name: "a", updated_at: now, created_at: now}
+  after_create
+  after_save
+  raises RuntimeError
+  => new_record? false, persisted? true, destroyed? false, changed [], errors []
+  after_initialize
+ a new document, at after_commit
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_create
+  sends insert {_id: an id, name: "a", updated_at: now, created_at: now}
+  after_create
+  after_save
+  after_save, the second
+  after_commit on create
+  after_commit, the second
+  after_commit
+  raises RuntimeError
+  => new_record? false, persisted? true, destroyed? false, changed [], errors []
+  after_initialize
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_create
+  sends insert {_id: an id, name: "a", tons: 1, updated_at: now, created_at: now}
+  after_create
+  after_save
+  after_save, the second
+  after_commit on create
+  after_commit, the second
+  after_commit
+ destroy
+  before_destroy
+  sends delete {_id: an id}
+  after_destroy
+  raises RuntimeError
+  => new_record? false, persisted? false, destroyed? true, changed [], errors []
+
+== fields a callback assigns
+  after_initialize
+ create
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_create
+  sends insert {_id: an id, name: "a", early: "from before_save", updated_at: now, created_at: now, late: "from before_create"}
+  after_create
+  after_save
+  after_save, the second
+  after_commit on create
+  after_commit, the second
+  after_commit
+  -> true
+  after_initialize
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_create
+  sends insert {_id: an id, name: "a", tons: 1, updated_at: now, created_at: now}
+  after_create
+  after_save
+  after_save, the second
+  after_commit on create
+  after_commit, the second
+  after_commit
+ update
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_update
+  sends update {_id: an id} {$set: {tons: 2, early: "from before_save", updated_at: now, late: "from before_update"}}
+  after_update
+  after_save
+  after_save, the second
+  after_commit on update
+  after_commit, the second
+  after_commit
+  -> true
+  after_initialize
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_create
+  sends insert {_id: an id, name: "a", tons: 1, updated_at: now, created_at: now}
+  after_create
+  after_save
+  after_save, the second
+  after_commit on create
+  after_commit, the second
+  after_commit
+ nothing changed before them
+  before_validation
+  after_validation
+  before_save
+  before_save, the second
+  before_update
+  sends update {_id: an id} {$set: {early: "from before_save", updated_at: now, late: "from before_update"}}
+  after_update
+  after_save
+  after_save, the second
+  after_commit on update
+  after_commit, the second
+  after_commit
+  -> true
+
+== dirty tracking
+ new, nothing given
+  changed? true ["_id"]
+  changes ["_id"], previous_changes []
+  name false nil nil false
+  name before false nil nil
+  name saved false nil nil
+  tons false nil false
+  rate false nil nil
+  rate before false nil false nil
+  by either name false nil false nil
+ new
+  changed? true ["_id", "name", "tons"]
+  changes ["_id", "name", "tons"], previous_changes []
+  name true nil [nil, "a"] true
+  name before false nil nil
+  name saved false nil nil
+  tons true nil false
+  rate false nil nil
+  rate before false nil false nil
+  by either name false nil false nil
+  sends insert {_id: an id, name: "a", tons: 1, updated_at: now, created_at: now}
+ after create
+  changed? false []
+  changes [], previous_changes ["_id", "name", "tons", "updated_at", "created_at"]
+  name false "a" nil false
+  name before true nil [nil, "a"]
+  name saved true [nil, "a"] nil
+  tons false 1 true
+  rate false nil nil
+  rate before false nil false nil
+  by either name false nil false nil
+ loaded
+  changed? false []
+  changes [], previous_changes []
+  name false "a" nil false
+  name before false nil nil
+  name saved false nil nil
+  tons false 1 false
+  rate false nil nil
+  rate before false nil false nil
+  by either name false nil false nil
+ assigned
+  changed? true ["name"]
+  changes ["name"], previous_changes []
+  name true "a" ["a", "b"] true
+  name before false nil nil
+  name saved false nil nil
+  tons false 1 false
+  rate false nil nil
+  rate before false nil false nil
+  by either name false nil false nil
+ assigned again
+  changed? true ["name"]
+  changes ["name"], previous_changes []
+  name true "a" ["a", "c"] true
+  name before false nil nil
+  name saved false nil nil
+  tons false 1 false
+  rate false nil nil
+  rate before false nil false nil
+  by either name false nil false nil
+ changed back
+  changed? false []
+  changes [], previous_changes []
+  name false "a" nil false
+  name before false nil nil
+  name saved false nil nil
+  tons false 1 false
+  rate false nil nil
+  rate before false nil false nil
+  by either name false nil false nil
+ saved, changed back
+  changed? false []
+  changes [], previous_changes []
+  name false "a" nil false
+  name before false "a" nil
+  name saved false nil nil
+  tons false 1 false
+  rate false nil nil
+  rate before false nil false nil
+  by either name false nil false nil
+  sends update {_id: an id} {$set: {name: "b", rt: 1.5, updated_at: now}}
+ saved
+  changed? false []
+  changes [], previous_changes ["name", "rt", "updated_at"]
+  name false "b" nil false
+  name before true "a" ["a", "b"]
+  name saved true ["a", "b"] "a"
+  tons false 1 false
+  rate false 1.5 nil
+  rate before true nil true [nil, 1.5]
+  by either name false 1.5 false 1.5
+ saved again, nothing changed
+  changed? false []
+  changes [], previous_changes []
+  name false "b" nil false
+  name before false "b" nil
+  name saved false nil "b"
+  tons false 1 false
+  rate false 1.5 nil
+  rate before false 1.5 false nil
+  by either name false 1.5 false 1.5
+ assigned after a save
+  changed? true ["tons"]
+  changes ["tons"], previous_changes []
+  name false "b" nil false
+  name before false "b" nil
+  name saved false nil "b"
+  tons true 1 false
+  rate false 1.5 nil
+  rate before false 1.5 false nil
+  by either name false 1.5 false 1.5
+ reloaded
+  changed? false []
+  changes [], previous_changes []
+  name false "b" nil false
+  name before false nil nil
+  name saved false nil "b"
+  tons false 1 false
+  rate false 1.5 nil
+  rate before false nil false nil
+  by either name false 1.5 false 1.5
+ the same value as text
+  changed? false []
+  changes [], previous_changes []
+  name false "b" nil false
+  name before false nil nil
+  name saved false nil "b"
+  tons false 1 false
+  rate false 1.5 nil
+  rate before false nil false nil
+  by either name false 1.5 false 1.5
+ text that is no number
+  changed? true ["tons"]
+  changes ["tons"], previous_changes []
+  name false "b" nil false
+  name before false nil nil
+  name saved false nil "b"
+  tons true 1 false
+  rate false 1.5 nil
+  rate before false nil false nil
+  by either name false 1.5 false 1.5
+ assigned nil
+  changed? true ["name"]
+  changes ["name"], previous_changes []
+  name true "b" ["b", nil] true
+  name before false nil nil
+  name saved false nil "b"
+  tons false 1 false
+  rate false 1.5 nil
+  rate before false nil false nil
+  by either name false 1.5 false 1.5
+ a String changed in place
+  changed? false []
+  changes [], previous_changes []
+  name false "b!" nil false
+  name before false nil nil
+  name saved false nil "b"
+  tons false 1 false
+  rate false 1.5 nil
+  rate before false nil false nil
+  by either name false 1.5 false 1.5
+  changes {name: ["b", "z"]}
+  sends update {_id: an id} {$set: {name: "z", updated_at: now}}
+  previous_changes {name: ["b", "z"], updated_at: [now, now]}
+ said to change
+  changed? false []
+  changes [], previous_changes ["name", "updated_at"]
+  name false "z" nil false
+  name before true "b" ["b", "z"]
+  name saved true ["b", "z"] nil
+  tons false 1 false
+  rate false 1.5 nil
+  rate before false 1.5 false nil
+  by either name false 1.5 false 1.5
+  sends delete {_id: an id}
+ destroyed
+  changed? true ["name"]
+  changes ["name"], previous_changes []
+  name true "z" ["z", "y"] true
+  name before false nil nil
+  name saved false nil nil
+  tons false 1 false
+  rate false 1.5 nil
+  rate before false nil false nil
+  by either name false 1.5 false 1.5
+
+== timestamps
+  created_at nil, updated_at nil
+ create
+  sends insert {_id: an id, name: "a", updated_at: now, created_at: now}
+  -> true
+  created_at now, updated_at now
+  both the same: true
+  to the millisecond, as loaded: 0
+ updated_at given
+  sends update {_id: an id} {$set: {name: "c", updated_at: 2020-01-01T00:00:00.000Z}}
+  -> true
+  created_at now, updated_at 2020-01-01T00:00:00.000Z
+ nothing changed
+  -> true
+  created_at now, updated_at 2020-01-01T00:00:00.000Z
+ changed back
+  -> true
+  created_at now, updated_at 2020-01-01T00:00:00.000Z
+ updated_at alone
+  sends update {_id: an id} {$set: {updated_at: 2021-01-01T00:00:00.000Z}}
+  -> true
+  created_at now, updated_at 2021-01-01T00:00:00.000Z
+ created_at
+  sends update {_id: an id} {$set: {created_at: 2019-01-01T00:00:00.000Z, updated_at: now}}
+  -> true
+  created_at 2019-01-01T00:00:00.000Z, updated_at now
+ created_at given to a new one
+  sends insert {_id: an id, name: "a", created_at: 2020-01-01T00:00:00.000Z, updated_at: now}
+  -> true
+ updated_at given to a new one
+  sends insert {_id: an id, name: "a", updated_at: 2020-01-01T00:00:00.000Z, created_at: now}
+  -> true
+ both given to a new one
+  sends insert {_id: an id, name: "a", updated_at: 2020-01-01T00:00:00.000Z, created_at: 2020-01-01T00:00:00.000Z}
+  -> true
+ both given nil
+  sends insert {_id: an id, name: "a", created_at: now, updated_at: now}
+  -> true
+  an invalid one: nil nil
