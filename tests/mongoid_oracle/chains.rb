@@ -121,7 +121,7 @@ class Chains
   def self.any = Barge.heavy.any?
   def self.empty = Barge.over(1000).empty?
   def self.first = Barge.heavy.ranked.first.name
-  def self.first_of_none = Barge.over(1000).first
+  def self.first_of_none = Barge.over(1000).first.nil?
   def self.first_two = names(Barge.heavy.ranked.first(2))
   def self.last = Barge.heavy.ranked.last.name
   def self.find(id) = Barge.heavy.find(id).name
