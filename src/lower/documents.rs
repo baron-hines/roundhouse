@@ -224,6 +224,7 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
         let own = owner.and_then(|id| documents.iter().find(|m| &m.name == id)).map(|m| (*m, side));
         uncovered(app, body, own, &documents, &mut out);
     });
+    super::document_queries::diagnostics(app, &documents, &mut out);
     out
 }
 
@@ -277,7 +278,7 @@ fn is_record(app: &App, model: &Model) -> bool {
 }
 
 /// A document model, and whether a call is on the class or an instance of it, where that is known.
-type On<'a> = (&'a Model, Option<MethodReceiver>);
+pub(super) type On<'a> = (&'a Model, Option<MethodReceiver>);
 
 fn uncovered(app: &App, expr: &Expr, own: Option<On<'_>>, documents: &[&Model], out: &mut Vec<Diagnostic>) {
     if let ExprNode::Send { recv, method, args, block, .. } = &*expr.node {
@@ -308,7 +309,7 @@ fn uncovered(app: &App, expr: &Expr, own: Option<On<'_>>, documents: &[&Model], 
 }
 
 /// Whether the model itself says what `name` is: a method, a scope, an accessor or a field.
-fn declares(app: &App, (model, side): On<'_>, name: &Symbol) -> bool {
+pub(super) fn declares(app: &App, (model, side): On<'_>, name: &Symbol) -> bool {
     if model.methods().any(|m| &m.name == name && side.is_none_or(|side| m.receiver == side)) {
         return true;
     }
@@ -321,6 +322,11 @@ fn declares(app: &App, (model, side): On<'_>, name: &Symbol) -> bool {
 /// By its own name or the one it is stored under.
 fn has_field(app: &App, model: &Model, name: &Symbol) -> bool {
     app.schema.tables.get(&model.table.0).is_some_and(|t| t.columns.iter().any(|c| &c.name == name || c.name_in_database() == name))
+}
+
+/// Whether [`diagnostics`] refuses the call by a name of its own.
+pub(super) fn has_construct(method: &str, args: &[Expr]) -> bool {
+    construct(method, args).is_some()
 }
 
 fn construct(method: &str, args: &[Expr]) -> Option<&'static str> {
@@ -337,7 +343,7 @@ fn construct(method: &str, args: &[Expr]) -> Option<&'static str> {
 }
 
 /// The document `recv` is: its class by name, or by type a document, a query of them or one that may be nil.
-fn document_named<'a>(recv: &Expr, documents: &[&'a Model]) -> Option<On<'a>> {
+pub(super) fn document_named<'a>(recv: &Expr, documents: &[&'a Model]) -> Option<On<'a>> {
     fn of<'a>(ty: &Ty, documents: &[&'a Model]) -> Option<On<'a>> {
         let named = |id: &ClassId| documents.iter().find(|m| &m.name == id).copied();
         match ty {

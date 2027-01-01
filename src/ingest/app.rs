@@ -4774,6 +4774,7 @@ end
     // After the concern splices, which copy items in unfolded.
     if document_app {
         super::mongoid_model::refuse_beside(&mut app);
+        super::mongoid_criteria::normalize(&mut app);
     }
     super::attr_readonly::lower_attr_readonly(&mut app, vfs, dir);
     super::lock_versions::fold_lock_versions(&mut app);
