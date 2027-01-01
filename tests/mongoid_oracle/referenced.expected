@@ -1,0 +1,606 @@
+Recorded by referenced.rb. Don't edit.
+
+== belongs_to
+  sends insert trains {_id: an id, number: "1"}
+  sends insert trains {_id: an id, number: "2"}
+ fields
+  "_id name train_id, Object"
+ missing owner
+  [false, "Train can't be blank", "train"]
+ both missing, in order
+  ["Name can't be blank", "Train can't be blank"]
+ an id of nobody
+  sends find trains {_id: an id} limit 1
+  [false, "Train can't be blank"]
+ optional
+  true
+ save by object
+  sends insert cars {_id: C1, name: "a", train_id: T1}
+  true
+ save by id
+  sends find trains {_id: T1} limit 1
+  sends insert cars {_id: C2, name: "b", train_id: T1}
+  true
+ save by text id
+  sends find trains {_id: T1} limit 1
+  sends insert cars {_id: C3, name: "c", train_id: T1}
+  true
+ a bad text id
+  "nope"
+ a blank id
+  nil
+ load
+  sends find cars {name: "a"}
+  sends find trains {_id: T1} limit 1
+  Train 1
+ load twice
+  sends find cars {name: "a"}
+  sends find trains {_id: T1} limit 1
+  Train 1
+ an update without loading the owner
+  sends find cars {name: "a"}
+  sends find trains {_id: T1} limit 1
+  sends update cars {_id: C1} {$set: {name: "a2"}}
+  true
+ an update after loading it
+  sends find cars {name: "a2"}
+  sends find trains {_id: T1} limit 1
+  sends update cars {_id: C1} {$set: {name: "a"}}
+  true
+ assign an object
+  sends find cars {name: "a"}
+  sends find trains {_id: T1} limit 1
+  sends update cars {_id: C1} {$set: {train_id: T2}}
+  [T2, "train_id", true]
+ assign an id
+  sends find cars {name: "a"}
+  sends find trains {_id: T2} limit 1
+  sends find trains {_id: T1} limit 1
+  sends update cars {_id: C1} {$set: {train_id: T1}}
+  [Train 1, true]
+ assign nil
+  sends find cars {name: "a"}
+  sends find trains {_id: T1} limit 1
+  [nil, "train_id", false, "Train can't be blank"]
+ the id without an owner stored
+  sends insert cars {name: "z", train_id: an id, _id: an id}
+  sends find cars {name: "z"}
+  sends find trains {_id: an id} limit 1
+  nil
+ no id
+  nil
+ where by object id
+  sends find cars {train_id: T1}
+  [Car a, Car b, Car c]
+ where by object
+  sends find cars {train_id: T1}
+  [Car a, Car b, Car c]
+ assign another class
+  "assigned"
+ a new owner is not saved
+  sends insert cars {_id: an id, name: "n", train_id: T3}
+  [true, true, true, ""]
+ an invalid owner
+  [false, "Train is invalid"]
+ build_train
+  [Train 9 (new), true]
+ create_train
+  sends insert trains {_id: an id, number: "9"}
+  sends insert cars {_id: an id, name: "q", train_id: an id}
+  [Train 9, true]
+ train?, has_train?
+  [false, true]
+ reload forgets it
+  sends find cars {name: "b"}
+  sends find trains {_id: T1} limit 1
+  sends find cars {_id: C2}
+  sends find trains {_id: T1} limit 1
+  Train 1
+ as_json
+  sends find cars {name: "b"}
+  "_id name train_id"
+
+== has_many
+  sends insert trains {_id: an id, number: "1"}
+  sends insert trains {_id: an id, number: "2"}
+  sends insert cars {_id: an id, name: "a", train_id: T1}
+  sends insert cars {_id: an id, name: "b", train_id: T1}
+  sends insert cars {_id: an id, name: "c", train_id: T1}
+ its class
+  sends find trains {_id: T1}
+  sends find trains {_id: T1}
+  "Mongoid::Association::Referenced::HasMany::Enumerable true"
+ to_a
+  sends find trains {_id: T1}
+  sends find cars {train_id: T1}
+  [Car a, Car b, Car c]
+ each, twice
+  sends find trains {_id: T1}
+  sends find cars {train_id: T1}
+  ["a", "b", "c"]
+ size
+  sends find trains {_id: T1}
+  sends aggregate cars [{$match: {train_id: T1}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  3
+ length
+  sends find trains {_id: T1}
+  sends aggregate cars [{$match: {train_id: T1}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  3
+ count
+  sends find trains {_id: T1}
+  sends aggregate cars [{$match: {train_id: T1}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  3
+ count, loaded
+  sends find trains {_id: T1}
+  sends find cars {train_id: T1}
+  sends aggregate cars [{$match: {train_id: T1}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  sends aggregate cars [{$match: {train_id: T1}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  [3, 3]
+ empty?
+  sends find trains {_id: T1}
+  sends find cars {train_id: T1} limit 1 projection {_id: 1}
+  false
+ any?
+  sends find trains {_id: T1}
+  sends find cars {train_id: T1} limit 1 projection {_id: 1}
+  true
+ exists?
+  sends find trains {_id: T1}
+  sends find cars {train_id: T1} limit 1 projection {_id: 1}
+  true
+ present?
+  sends find trains {_id: T1}
+  sends find cars {train_id: T1} limit 1 projection {_id: 1}
+  true
+ first
+  sends find trains {_id: T1}
+  sends find cars {train_id: T1} sort {_id: 1} limit 1
+  Car a
+ last
+  sends find trains {_id: T1}
+  sends find cars {train_id: T1} sort {_id: -1} limit 1
+  Car c
+ find
+  sends find trains {_id: T1}
+  sends find cars {train_id: T1, _id: C2}
+  Car b
+ find another's
+  sends insert cars {_id: an id, name: "other", train_id: T2}
+  sends find trains {_id: T1}
+  sends find cars {name: "other"}
+  sends find cars {train_id: T1, _id: an id}
+  raises Mongoid::Errors::DocumentNotFound: message: | Document(s) not found for class Car with id(s) an id.
+ where
+  sends find trains {_id: T1}
+  sends find cars {train_id: T1, name: "b"}
+  [Car b]
+ order_by
+  sends find trains {_id: T1}
+  sends find cars {train_id: T1} sort {name: -1} limit 2
+  [Car c, Car b]
+ pluck
+  sends find trains {_id: T1}
+  sends find cars {train_id: T1} projection {name: true}
+  ["a", "b", "c"]
+ the child's owner is set
+  sends find trains {_id: T1}
+  sends find cars {train_id: T1} sort {_id: 1} limit 1
+  true
+ cars_ids
+  sends find trains {_id: T1}
+  sends find cars {train_id: T1} projection {_id: true}
+  [C1, C2, C3]
+ build
+  sends find trains {_id: T1}
+  sends aggregate cars [{$match: {train_id: T1, $and: [{$nor: [{_id: {$in: [C4]}}]}]}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  sends insert cars {_id: C4, name: "d", train_id: T1}
+  sends aggregate cars [{$match: {train_id: T1, $and: [{$nor: [{_id: {$in: [C4]}}]}]}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  [Car d, T1, 4, true, 4]
+ new, then the owner saved
+  sends find trains {_id: T1}
+  sends find cars {train_id: T1}
+  [true, "{false => 4, true => 1}"]
+ create
+  sends find trains {_id: T1}
+  sends insert cars {_id: an id, name: "f", train_id: T1}
+  sends aggregate cars [{$match: {train_id: T1, $and: [{$nor: [{_id: {$in: [an id]}}]}]}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  [Car f, 5]
+ create, invalid
+  sends find trains {_id: T1}
+  [Car  (new), "Name can't be blank"]
+ create!, invalid
+  sends find trains {_id: T1}
+  raises Mongoid::Errors::Validations: message: | Validation of Car failed.
+ << a new one
+  sends find trains {_id: T1}
+  sends insert cars {_id: an id, name: "g", train_id: T1}
+  "done"
+ << a stored one of another
+  sends find trains {_id: T1}
+  sends find cars {name: "other"}
+  sends update cars {_id: an id} {$set: {train_id: T1}}
+  "done"
+ << two
+  sends find trains {_id: T1}
+  sends insert cars {_id: an id, name: "h", train_id: T1}
+  sends insert cars {_id: an id, name: "i", train_id: T1}
+  "done"
+ a new owner's build, then save
+  sends insert trains {_id: T4, number: "4"}
+  sends find cars {train_id: T4} sort {_id: 1} limit 1
+  sends aggregate cars [{$match: {name: "j"}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  [true, true, 0]
+ a new owner's <<
+  sends aggregate cars [{$match: {train_id: T5, $and: [{$nor: [{_id: {$in: [an id]}}]}]}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  sends find cars {train_id: T5} sort {_id: 1} limit 1
+  [1, true]
+ a new owner's create
+  raises Mongoid::Errors::UnsavedDocument: message: | Attempted to save Car before the parent Train.
+ an invalid child stops the owner's save
+  [false, "Cars is invalid", false]
+ delete one
+  sends find trains {_id: T1}
+  sends find cars {train_id: T1, name: "a"}
+  sends find cars {train_id: T1, _id: C1} limit 1 projection {_id: 1}
+  sends aggregate cars [{$match: {train_id: T1}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  [Car a, 9, nil, true]
+ replace with nothing
+  sends find trains {_id: T2}
+  sends insert cars {_id: an id, name: "m", train_id: T2}
+  sends update cars {train_id: T2, _id: {$nin: []}} {$set: {train_id: nil}} multi
+  sends aggregate cars [{$match: {train_id: T2}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  0
+ replace with others
+  sends find trains {_id: T1}
+  sends find cars {name: "b"}
+  sends update cars {train_id: T1, _id: {$nin: [C2, an id]}} {$set: {train_id: nil}} multi
+  sends insert cars {_id: an id, name: "new", train_id: T1}
+  sends find cars {train_id: T1}
+  "b new"
+ delete_all
+  sends find trains {_id: T4}
+  sends delete cars {train_id: T4} limit 0
+  sends find cars {train_id: T4}
+  sends aggregate cars [{$match: {train_id: T4}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  [0, 0]
+ destroy_all
+  sends find trains {_id: T1}
+  sends find cars {train_id: T1}
+  sends delete cars {_id: C2} limit 1
+  sends delete cars {_id: an id} limit 1
+  sends find cars {train_id: T1}
+  sends aggregate cars [{$match: {train_id: T1}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  [2, 0]
+ reload forgets them
+  sends find trains {_id: T1}
+  sends find cars {train_id: T1}
+  sends find trains {_id: T1} limit 1
+  sends insert cars {_id: an id, name: "late", train_id: T1}
+  sends aggregate cars [{$match: {train_id: T1}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  sends find trains {_id: T1}
+  sends aggregate cars [{$match: {train_id: T1}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  [1, 1]
+ cars(true)
+  sends find trains {_id: T1}
+  sends find cars {train_id: T1}
+  [Car late]
+
+== has_one
+  sends insert trains {_id: an id, number: "1"}
+ none
+  sends find trains {_id: T1}
+  sends find engines {train_id: T1} limit 1
+  nil
+ none, twice
+  sends find trains {_id: T1}
+  sends find engines {train_id: T1} limit 1
+  nil
+ build
+  sends find trains {_id: T1}
+  sends find engines {train_id: T1} limit 1
+  sends insert engines {_id: E1, name: "a", train_id: T1}
+  [Engine a, T1, true]
+ load
+  sends find trains {_id: T1}
+  sends find engines {train_id: T1} limit 1
+  Engine a
+ load, twice
+  sends find trains {_id: T1}
+  sends find engines {train_id: T1} limit 1
+  Engine a
+ the child's owner is set
+  sends find trains {_id: T1}
+  sends find engines {train_id: T1} limit 1
+  false
+ create over another
+  sends find trains {_id: T1}
+  sends find engines {train_id: T1} limit 1
+  sends update engines {_id: E1} {$set: {train_id: nil}}
+  sends insert engines {_id: an id, name: "b", train_id: T1}
+  Engine b
+ the first one now
+  sends find engines {name: "a"}
+  nil
+ assign a new one
+  sends find trains {_id: T1}
+  sends find engines {train_id: T1} limit 1
+  sends update engines {_id: E2} {$set: {train_id: nil}}
+  sends insert engines {_id: E3, name: "c", train_id: T1}
+  [Engine c, false]
+ assign nil
+  sends find trains {_id: T1}
+  sends find engines {train_id: T1} limit 1
+  sends update engines {_id: E3} {$set: {train_id: nil}}
+  sends aggregate engines [{$match: {}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  [nil, 3]
+ a new owner's
+  sends insert trains {_id: T2, number: "2"}
+  sends aggregate engines [{$match: {train_id: T2}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  [true, true, true, 0]
+ has_engine?
+  sends find trains {_id: T1}
+  sends find engines {train_id: T1} limit 1
+  sends find trains {_id: T1}
+  sends find engines {train_id: T1} limit 1
+  [false, false]
+
+== other names
+  sends insert yards {_id: an id, name: "north"}
+ build
+  sends insert wagons {_id: an id, name: "a", home_id: Y1}
+  true
+ load
+  sends find yards {_id: Y1}
+  sends find wagons {home_id: Y1}
+  [Wagon a]
+ back
+  sends find wagons {name: "a"}
+  sends find yards {_id: Y1} limit 1
+  Yard north
+ optional
+  sends insert wagons {_id: W2, name: "b"}
+  true
+ the saved order
+  sends find wagons {name: "a"}
+  "_id name home_id"
+
+== dependent destroy
+  sends insert of_destroys {_id: an id, name: "o"}
+  sends insert part_destroys {_id: an id, name: "p1", owner_id: O1}
+  sends insert part_destroys {_id: an id, name: "p2", owner_id: O1}
+ destroy
+  sends find of_destroys {_id: O1}
+  before_destroy owner
+  sends find part_destroys {owner_id: O1}
+  before_destroy p1
+  sends delete part_destroys {_id: P1} limit 1
+  after_destroy p1
+  before_destroy p2
+  sends delete part_destroys {_id: P2} limit 1
+  after_destroy p2
+  sends delete of_destroys {_id: O1} limit 1
+  after_destroy owner
+  [true, true, ""]
+ left
+  sends aggregate of_destroys [{$match: {}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  sends aggregate part_destroys [{$match: {}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  sends find part_destroys {}
+  [0, 0, ""]
+  sends insert of_destroys {_id: an id, name: "empty"}
+ destroy with none
+  sends find of_destroys {_id: O2}
+  before_destroy owner
+  sends find part_destroys {owner_id: O2}
+  sends delete of_destroys {_id: O2} limit 1
+  after_destroy owner
+  sends aggregate of_destroys [{$match: {name: "empty"}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  [true, 0]
+  sends insert of_destroys {_id: an id, name: "deleted"}
+  sends insert part_destroys {_id: an id, name: "p3", owner_id: O3}
+ delete
+  sends find of_destroys {_id: O3}
+  sends delete of_destroys {_id: O3} limit 1
+  true
+ left
+  sends aggregate of_destroys [{$match: {name: "deleted"}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  sends aggregate part_destroys [{$match: {name: "p3"}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  [0, 1]
+
+== dependent delete_all
+  sends insert of_delete_alls {_id: an id, name: "o"}
+  sends insert part_delete_alls {_id: an id, name: "p1", owner_id: O1}
+  sends insert part_delete_alls {_id: an id, name: "p2", owner_id: O1}
+ destroy
+  sends find of_delete_alls {_id: O1}
+  before_destroy owner
+  sends delete part_delete_alls {owner_id: O1} limit 0
+  sends delete of_delete_alls {_id: O1} limit 1
+  after_destroy owner
+  [true, true, ""]
+ left
+  sends aggregate of_delete_alls [{$match: {}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  sends aggregate part_delete_alls [{$match: {}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  sends find part_delete_alls {}
+  [0, 0, ""]
+  sends insert of_delete_alls {_id: an id, name: "empty"}
+ destroy with none
+  sends find of_delete_alls {_id: O2}
+  before_destroy owner
+  sends delete part_delete_alls {owner_id: O2} limit 0
+  sends delete of_delete_alls {_id: O2} limit 1
+  after_destroy owner
+  sends aggregate of_delete_alls [{$match: {name: "empty"}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  [true, 0]
+  sends insert of_delete_alls {_id: an id, name: "deleted"}
+  sends insert part_delete_alls {_id: an id, name: "p3", owner_id: O3}
+ delete
+  sends find of_delete_alls {_id: O3}
+  sends delete of_delete_alls {_id: O3} limit 1
+  true
+ left
+  sends aggregate of_delete_alls [{$match: {name: "deleted"}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  sends aggregate part_delete_alls [{$match: {name: "p3"}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  [0, 1]
+
+== dependent nullify
+  sends insert of_nullifies {_id: an id, name: "o"}
+  sends insert part_nullifies {_id: an id, name: "p1", owner_id: O1}
+  sends insert part_nullifies {_id: an id, name: "p2", owner_id: O1}
+ destroy
+  sends find of_nullifies {_id: O1}
+  before_destroy owner
+  sends update part_nullifies {owner_id: O1} {$set: {owner_id: nil}} multi
+  sends delete of_nullifies {_id: O1} limit 1
+  after_destroy owner
+  [true, true, ""]
+ left
+  sends aggregate of_nullifies [{$match: {}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  sends aggregate part_nullifies [{$match: {}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  sends find part_nullifies {}
+  [0, 2, "nil nil"]
+  sends insert of_nullifies {_id: an id, name: "empty"}
+ destroy with none
+  sends find of_nullifies {_id: O2}
+  before_destroy owner
+  sends update part_nullifies {owner_id: O2} {$set: {owner_id: nil}} multi
+  sends delete of_nullifies {_id: O2} limit 1
+  after_destroy owner
+  sends aggregate of_nullifies [{$match: {name: "empty"}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  [true, 0]
+  sends insert of_nullifies {_id: an id, name: "deleted"}
+  sends insert part_nullifies {_id: an id, name: "p3", owner_id: O3}
+ delete
+  sends find of_nullifies {_id: O3}
+  sends delete of_nullifies {_id: O3} limit 1
+  true
+ left
+  sends aggregate of_nullifies [{$match: {name: "deleted"}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  sends aggregate part_nullifies [{$match: {name: "p3"}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  [0, 1]
+
+== dependent restrict_with_error
+  sends insert of_restrict_with_errors {_id: an id, name: "o"}
+  sends insert part_restrict_with_errors {_id: an id, name: "p1", owner_id: O1}
+  sends insert part_restrict_with_errors {_id: an id, name: "p2", owner_id: O1}
+ destroy
+  sends find of_restrict_with_errors {_id: O1}
+  before_destroy owner
+  sends find part_restrict_with_errors {owner_id: O1} limit 1 projection {_id: 1}
+  [false, false, "Parts is not empty and prevents the document from being destroyed"]
+ left
+  sends aggregate of_restrict_with_errors [{$match: {}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  sends aggregate part_restrict_with_errors [{$match: {}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  sends find part_restrict_with_errors {}
+  [1, 2, "O1 O1"]
+  sends insert of_restrict_with_errors {_id: an id, name: "empty"}
+ destroy with none
+  sends find of_restrict_with_errors {_id: O2}
+  before_destroy owner
+  sends find part_restrict_with_errors {owner_id: O2} limit 1 projection {_id: 1}
+  sends delete of_restrict_with_errors {_id: O2} limit 1
+  after_destroy owner
+  sends aggregate of_restrict_with_errors [{$match: {name: "empty"}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  [true, 0]
+  sends insert of_restrict_with_errors {_id: an id, name: "deleted"}
+  sends insert part_restrict_with_errors {_id: an id, name: "p3", owner_id: O3}
+ delete
+  sends find of_restrict_with_errors {_id: O3}
+  sends delete of_restrict_with_errors {_id: O3} limit 1
+  true
+ left
+  sends aggregate of_restrict_with_errors [{$match: {name: "deleted"}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  sends aggregate part_restrict_with_errors [{$match: {name: "p3"}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  [0, 1]
+
+== dependent restrict_with_exception
+  sends insert of_restrict_with_exceptions {_id: an id, name: "o"}
+  sends insert part_restrict_with_exceptions {_id: an id, name: "p1", owner_id: O1}
+  sends insert part_restrict_with_exceptions {_id: an id, name: "p2", owner_id: O1}
+ destroy
+  sends find of_restrict_with_exceptions {_id: O1}
+  before_destroy owner
+  sends find part_restrict_with_exceptions {owner_id: O1} limit 1 projection {_id: 1}
+  raises Mongoid::Errors::DeleteRestriction: message: | Cannot destroy Mongoid::Association::Referenced::HasMany::Enumerable because of dependent 'parts'.
+ left
+  sends aggregate of_restrict_with_exceptions [{$match: {}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  sends aggregate part_restrict_with_exceptions [{$match: {}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  sends find part_restrict_with_exceptions {}
+  [1, 2, "O1 O1"]
+  sends insert of_restrict_with_exceptions {_id: an id, name: "empty"}
+ destroy with none
+  sends find of_restrict_with_exceptions {_id: O2}
+  before_destroy owner
+  sends find part_restrict_with_exceptions {owner_id: O2} limit 1 projection {_id: 1}
+  sends delete of_restrict_with_exceptions {_id: O2} limit 1
+  after_destroy owner
+  sends aggregate of_restrict_with_exceptions [{$match: {name: "empty"}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  [true, 0]
+  sends insert of_restrict_with_exceptions {_id: an id, name: "deleted"}
+  sends insert part_restrict_with_exceptions {_id: an id, name: "p3", owner_id: O3}
+ delete
+  sends find of_restrict_with_exceptions {_id: O3}
+  sends delete of_restrict_with_exceptions {_id: O3} limit 1
+  true
+ left
+  sends aggregate of_restrict_with_exceptions [{$match: {name: "deleted"}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  sends aggregate part_restrict_with_exceptions [{$match: {name: "p3"}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  [0, 1]
+
+== no dependent
+  sends insert trains {_id: an id, number: "1"}
+  sends insert cars {_id: an id, name: "a", train_id: T1}
+ destroy the owner
+  sends find trains {_id: T1}
+  sends delete trains {_id: T1} limit 1
+  true
+ the child
+  sends find cars {name: "a"}
+  sends find trains {_id: T1} limit 1
+  [T1, nil, false]
+
+== includes
+  sends insert trains {_id: an id, number: "1"}
+  sends insert trains {_id: an id, number: "2"}
+  sends insert trains {_id: an id, number: "3"}
+  sends insert cars {_id: an id, name: "a", train_id: T1}
+  sends insert cars {_id: an id, name: "b", train_id: T2}
+  sends insert cars {_id: an id, name: "c", train_id: T1}
+  sends insert engines {_id: an id, name: "e", train_id: T2}
+  sends insert engines {_id: an id, name: "free"}
+ belongs_to
+  sends find cars {}
+  sends find trains {_id: {$in: [T1, T2]}}
+  ["a1", "b2", "c1"]
+ has_many
+  sends find trains {}
+  sends find cars {train_id: {$in: [T1, T2, T3]}}
+  ["1ac", "2b", "3"]
+ has_one
+  sends find trains {}
+  sends find engines {train_id: {$in: [T1, T2, T3]}}
+  ["1", "2e", "3"]
+ two
+  sends find trains {}
+  sends find cars {train_id: {$in: [T1, T2, T3]}}
+  sends find engines {train_id: {$in: [T1, T2, T3]}}
+  ["12", "21e", "30"]
+ no owner
+  sends find engines {}
+  sends find trains {_id: {$in: [T2]}}
+  ["e2", "free"]
+ where and order
+  sends find cars {name: {$ne: "b"}} sort {name: -1}
+  sends find trains {_id: {$in: [T1]}}
+  ["c1", "a1"]
+ first
+  sends find cars {} sort {_id: 1} limit 1
+  sends find trains {_id: {$in: [T1]}}
+  Train 1
+ nothing found
+  sends find cars {name: "x"}
+  []
+ count
+  sends aggregate cars [{$match: {}}, {$group: {_id: 1, n: {$sum: 1}}}]
+  3
+ unknown
+  raises Mongoid::Errors::InvalidIncludes: message: | Invalid includes directive: Car.includes(:nope)
