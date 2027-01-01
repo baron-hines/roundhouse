@@ -513,9 +513,8 @@ fn a_chain_not_known_in_full_makes_no_query() {
 fn a_class_with_its_own_answer_makes_no_query() {
     for (model, made) in [("", true), ("  default_scope -> { where(name: \"x\") }\n", false), ("  def self.first = nil\n", false)] {
         let mut app = app_with(model, &[("app/services/queries.rb", "class Queries\n  def query_0 = Shipment.first\nend\n")]);
-        let mut analyzer = Analyzer::for_source(&app);
-        analyzer.analyze(&mut app);
-        let built = try_build_document_query(body(&app, 0), &app.schema, analyzer.class_registry());
+        Analyzer::for_source(&app).analyze(&mut app);
+        let built = try_build_document_query(body(&app, 0), &Documents::of(&app), None);
         assert_eq!(built.is_some(), made, "{model}: {built:?}");
     }
 }
