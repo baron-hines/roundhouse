@@ -101,7 +101,7 @@ fn each_tree_names_its_driver() {
     let manifest = std::fs::read_to_string(tree.join("spin.toml")).expect("spin.toml");
     let (_, dependencies) = manifest.split_once("\n[dependencies]\n").expect("a table of dependencies");
     // The driver the runs below, and CI's, compile with.
-    let ci = include_str!("../.github/workflows/mongoid.yml");
+    let ci = include_str!("../.forgejo/workflows/mongoid.yml");
     let ci = |name: &str| ci.lines().find_map(|l| l.trim().strip_prefix(name)).expect(name).trim();
     let line = format!("mongo = {{ git = \"{}\", ref = \"{}\" }}", ci("SPINEL_MONGO_REPO:"), ci("SPINEL_MONGO_REF:"));
     assert_eq!(dependencies.lines().filter(|l| l.starts_with("mongo ")).collect::<Vec<_>>(), [line.as_str()]);
