@@ -144,7 +144,16 @@ impl Relations {
                     _ => None,
                 };
                 match related {
-                    Some(related) => body.extend(related.items()),
+                    Some(related) => {
+                        let items = related.items();
+                        // What the app happens to pass says nothing of what one takes: `train.engine = nil` may be all it does.
+                        let declared = app.rbs_signatures.entry(model.name.clone()).or_default();
+                        declared.extend(items.iter().filter_map(|item| match item {
+                            ModelBodyItem::Method { method, .. } => Some((method.name.clone(), method.signature.clone()?)),
+                            _ => None,
+                        }));
+                        body.extend(items);
+                    }
                     None => body.push(item),
                 }
             }

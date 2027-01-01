@@ -538,6 +538,20 @@ fn a_documents_scope_is_not_said_to_run() {
     assert!(!printed.contains("executes on the runtime Relation"), "{printed}");
 }
 
+/// An app that only ever takes an engine away doesn't make its setter one that is always given nil.
+#[test]
+fn a_relation_that_is_only_given_nil_still_takes_a_document() {
+    let [gemfile, config, routes, base] = APP;
+    let train = "class Train\n  include Mongoid::Document\n  has_one :engine\n  has_many :cars\nend\n";
+    let engine = "class Engine\n  include Mongoid::Document\n  belongs_to :train, optional: true\nend\n";
+    let car = "class Car\n  include Mongoid::Document\n  belongs_to :train, optional: true\nend\n";
+    let yard = "class Yard\n  def self.part\n    train = Train.new\n    train.engine = nil\n    train.cars = nil\n    Car.new.train = nil\n  end\nend\n";
+    let models = [("app/models/train.rb", train), ("app/models/engine.rb", engine), ("app/models/car.rb", car), ("app/models/yard.rb", yard)];
+    let files: Vec<(&str, &str)> = [gemfile, config, routes, base].into_iter().chain(models).collect();
+    let printed = transpiled("given_nil", "ruby", &files).1;
+    assert!(!printed.contains("on nil"), "{printed}");
+}
+
 /// The batch that preloads ActiveRecord's association lists the owners' keys for SQL, and would read an ObjectId as a number.
 #[test]
 fn a_documents_keys_are_not_listed_for_sql() {
