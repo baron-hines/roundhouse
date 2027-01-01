@@ -283,6 +283,24 @@ fn a_sql_table_keyed_by_underscore_id_is_still_a_sql_table() {
     assert!(roda.keys().any(|path| path.ends_with("_create_legacies.rb")), "{:?}", roda.keys());
 }
 
+/// A whole app, without `--allow-unsupported`.
+#[test]
+fn the_targets_that_keep_documents_build_the_fixture() {
+    let dir = std::env::temp_dir().join(format!("mongoid-targets-{}", std::process::id()));
+    for (target, builds) in [("ruby", true), ("spinel", true), ("jruby", false), ("typescript", false)] {
+        let run = std::process::Command::new(env!("CARGO_BIN_EXE_roundhouse"))
+            .args(["--target", target, "-o"])
+            .arg(dir.join(target))
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/tiny-mongoid"))
+            .output()
+            .expect("run roundhouse");
+        let said = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(run.status.success(), builds, "{target}: {said}");
+        assert_eq!(said.contains("stored and queried by the ruby and spinel targets alone"), !builds, "{target}: {said}");
+    }
+    std::fs::remove_dir_all(&dir).expect("remove the trees");
+}
+
 #[test]
 fn two_documents_in_one_collection_are_refused() {
     let parcel = "class Parcel\n  include Mongoid::Document\n  store_in collection: \"shipments\"\n  field :weight, type: Integer\nend\n";
@@ -433,14 +451,15 @@ fn mongoids_own_source_is_never_compiled() {
                   def missing\n    head :not_found\n  end\nend\n";
     let configure = "Mongoid.configure do |config|\n  config.raise_not_found_error = false\nend\n";
     let service = "class Setup\n  def run\n    Mongoid.configure { |config| config.raise_not_found_error = false }\n  end\nend\n";
-    let no_runtime = "Shipment is stored and queried by the ruby and spinel targets alone";
+    let unported = rescue.replace("DocumentNotFound", "NoSessionsConfig");
     for (name, files, says) in [
-        ("rescue", vec![("app/controllers/application_controller.rb", rescue)], "`Mongoid::Errors::DocumentNotFound` belongs to the mongoid gem"),
-        ("initializer", vec![PLAIN_CONTROLLER, ("config/initializers/mongoid.rb", configure)], no_runtime),
-        ("service", vec![PLAIN_CONTROLLER, ("app/services/setup.rb", service)], "`Mongoid` belongs to the mongoid gem"),
+        ("rescue", vec![("app/controllers/application_controller.rb", rescue)], None),
+        ("unported", vec![("app/controllers/application_controller.rb", &*unported)], Some("`Mongoid::Errors::NoSessionsConfig`")),
+        ("initializer", vec![PLAIN_CONTROLLER, ("config/initializers/mongoid.rb", configure)], Some("config/initializers/mongoid.rb:")),
+        ("service", vec![PLAIN_CONTROLLER, ("app/services/setup.rb", service)], Some("Mongoid not supported (all targets): `Mongoid.configure`")),
     ] {
         let (tree, printed) = transpiled(name, "spinel", &with_installed_gems(&files));
-        assert!(printed.contains(says) && printed.contains(no_runtime), "{name}: {printed}");
+        assert!(says.map_or(!printed.contains("belongs to the mongoid gem"), |says| printed.contains(says)), "{name}: {printed}");
         assert!(!printed.contains("source_gems/mongoid") && !printed.contains("[parse]"), "{name}: {printed}");
         assert!(!tree.keys().any(|path| path.starts_with("app/models/mongoid")), "{name}: {:?}", tree.keys());
     }

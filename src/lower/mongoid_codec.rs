@@ -27,10 +27,12 @@
 //!
 //! And the four that answer a query with documents, which `lower::arel::document_visitor` calls: `self.__query`,
 //! `self.__query_first`, `self.__query_by` and `self.__query_find`.
+//!
+//! And `self.collection`, the driver's own, unless the model says what that is.
 
 use std::fmt::Write;
 
-use crate::dialect::{FieldType, MethodDef, Model};
+use crate::dialect::{FieldType, MethodDef, MethodReceiver, Model};
 use crate::ident::{ClassId, Symbol};
 use crate::lower::document_accessors::{
     field_type, ivar, parse, APPLY_FIXED_DEFAULTS, APPLY_LATE_DEFAULTS, CHANGED, HELD, KEEP, REMOVED, SETTLE, STORED, WRITTEN,
@@ -47,6 +49,7 @@ const RELOAD: &str = "__reload_bson_document";
 const ALL: &str = "_adapter_all";
 const FIND: &str = "_adapter_find_by_id";
 const COUNT: &str = "_adapter_count";
+const COLLECTION: &str = "collection";
 
 /// The documents a filter matches.
 pub(crate) const QUERY: &str = "__query";
@@ -130,7 +133,12 @@ fn source(model: &Model, table: &Table) -> String {
     line!("def self.{QUERY_FIRST}(filter, sort, skip)\ndoc = Mongoid::Store.first({collection:?}, filter, sort, skip, 1)\ndoc.nil? ? nil : {DECODE}(doc)\nend");
     let class = model.name.0.as_str();
     line!("def self.{QUERY_BY}(filter, sort, skip, limit, asked)\n{DECODE}(MongoidQuery.find_by({class:?}, {collection:?}, filter, sort, skip, limit, asked))\nend");
-    line!("def self.{QUERY_FIND}(filter, sort, skip, limit, id)\n{DECODE}(MongoidQuery.find({class:?}, {collection:?}, filter, sort, skip, limit, id))\nend\nend");
+    line!("def self.{QUERY_FIND}(filter, sort, skip, limit, id)\n{DECODE}(MongoidQuery.find({class:?}, {collection:?}, filter, sort, skip, limit, id))\nend");
+    let own = |m: &MethodDef| m.name.as_str() == COLLECTION && m.receiver == MethodReceiver::Class;
+    if !model.methods().any(own) && !model.scopes().any(|s| s.name.as_str() == COLLECTION) {
+        line!("def self.{COLLECTION}\nMongoid::Store.collection({collection:?})\nend");
+    }
+    line!("end");
     src
 }
 
@@ -156,6 +164,7 @@ fn signature(model: &Model, name: &str) -> Ty {
         ALL => fn_sig(vec![], Ty::Array { elem: class(model.name.clone()).into() }),
         FIND => fn_sig(vec![(Symbol::from("id"), Ty::Untyped)], Ty::Union { variants: vec![class(model.name.clone()), Ty::Nil].into() }),
         COUNT => fn_sig(vec![], Ty::Int),
+        COLLECTION => fn_sig(vec![], class(ClassId(Symbol::from("Mongo::Collection")))),
         _ => fn_sig(vec![(Symbol::from("doc"), document())], Ty::Nil),
     }
 }

@@ -268,6 +268,14 @@ pub(crate) fn report_no_runtime(app: &App, target: &str) {
     }
 }
 
+/// Drops the two errors above for the targets that keep documents. Any other, a futamura tree's among them, has both.
+pub fn drop_answered_by_target(target: crate::build_target::BuildTarget, diagnostics: &mut Vec<Diagnostic>) {
+    use crate::build_target::BuildTarget;
+    if matches!(target, BuildTarget::Ruby | BuildTarget::Spinel) {
+        diagnostics.retain(|d| !matches!(&d.kind, DiagnosticKind::Unsupported { construct, detail, .. } if construct.as_str().starts_with("Mongoid") && detail.ends_with(NO_RUNTIME)));
+    }
+}
+
 /// Whether `model` is a table-backed ActiveRecord one, which its line of superclasses says.
 fn is_record(app: &App, model: &Model) -> bool {
     if !model.storage.is_relational() || super::model_to_library::markers::is_abstract_class(model) {
@@ -315,7 +323,26 @@ fn uncovered(app: &App, expr: &Expr, own: Option<On<'_>>, documents: &[&Model], 
             }
         }
     }
+    of_mongoid(expr, out);
     expr.node.for_each_child(&mut |child| uncovered(app, child, own, documents, out));
+}
+
+/// What is asked of Mongoid itself: no tree has the gem, so what the runtime lacks would raise as it runs.
+fn of_mongoid(expr: &Expr, out: &mut Vec<Diagnostic>) {
+    let named = |expr: &Expr| match &*expr.node {
+        ExprNode::Const { path } => Some(path.iter().map(|s| s.as_str()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("::")),
+        _ => None,
+    };
+    let what = match &*expr.node {
+        ExprNode::Send { recv: Some(recv), method, .. } if named(recv).as_deref() == Some("Mongoid") && !matches!(method.as_str(), "purge!" | "truncate!") => {
+            format!("Mongoid.{method}")
+        }
+        _ => match named(expr) {
+            Some(name) if name.starts_with("Mongoid::") && !crate::gems::mongoid_runtime_constants().contains(&name) => name,
+            _ => return,
+        },
+    };
+    out.push(Diagnostic::unsupported(expr.span, None, "Mongoid", format!("`{what}`")));
 }
 
 /// Whether the model itself says what `name` is: a method, a scope, an accessor or a field.

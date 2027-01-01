@@ -2926,6 +2926,12 @@ pub(crate) fn spinel_carried_constants() -> &'static crate::det::HashSet<String>
     })
 }
 
+/// What the document runtime defines: `Mongoid`, its errors and its store.
+pub(crate) fn mongoid_runtime_constants() -> &'static crate::det::HashSet<String> {
+    static NAMES: std::sync::OnceLock<crate::det::HashSet<String>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| declared_runtime_constants(&["runtime/ruby/mongoid"]))
+}
+
 /// The same over the shared ports too (`runtime/ruby/typeid.rb`'s `TypeID`),
 /// which every Ruby-family tree and the Spinel one carry. Not a façade: its
 /// raising stand-in is what a gem compiled from source replaces.
