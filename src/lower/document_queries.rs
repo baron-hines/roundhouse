@@ -3,11 +3,11 @@
 //!
 //! `ingest::mongoid_criteria` has rewritten what it can read,
 //! `lower::arel::document` builds a query from that, and
-//! `lower::arel::document_visitor` the call that sends it. [`run`] puts that
-//! call in the query's place, wherever the app has one, and leaves no error.
-//! What was a criteria is then an Array, loaded at once, so a query runs
-//! only where what is done with it is what an Array does too. [`at`] decides
-//! that, for the errors and for the calls alike.
+//! `lower::arel::document_visitor` the call that sends it, for a chain that
+//! one expression writes out. What was a criteria is then an Array, loaded
+//! at once, so that is only where what is done with it is what an Array does
+//! too. [`at`] decides that. Every other query is
+//! `lower::document_criteria`'s, and [`run`] puts both in place.
 //!
 //! Any other call Mongoid's criteria answers is refused by name. It leaves
 //! this ledger with a test that runs it.
@@ -20,7 +20,7 @@ use crate::app::App;
 use crate::diagnostic::Diagnostic;
 use crate::dialect::{MethodReceiver, Model};
 use crate::expr::{Expr, ExprNode};
-use crate::ident::{ClassId, Symbol};
+use crate::ident::Symbol;
 use crate::ingest::mongoid_criteria::canonical;
 use crate::ty::Ty;
 
@@ -79,50 +79,19 @@ fn answers_as_a_list(method: &str, block: bool) -> bool {
 }
 
 /// The call that runs `expr`, where one does. `kept` says that what is done with its answer is known to take an Array.
-fn at(visitor: &DocumentVisitor<'_>, expr: &Expr, kept: bool) -> Option<Call> {
+pub(super) fn at(visitor: &DocumentVisitor<'_>, expr: &Expr, kept: bool) -> Option<Call> {
     visitor.visit(expr).filter(|call| kept || !call.criteria)
 }
 
 /// Whether the receiver of `expr`, which does not run itself, may be an Array.
-fn receiver_kept(expr: &Expr) -> bool {
+pub(super) fn receiver_kept(expr: &Expr) -> bool {
     matches!(&*expr.node, ExprNode::Send { method, block, .. } if answers_as_a_list(method.as_str(), block.is_some()))
-}
-
-fn is_receiver(expr: &Expr, child: &Expr) -> bool {
-    matches!(&*expr.node, ExprNode::Send { recv: Some(recv), .. } if std::ptr::eq(recv, child))
 }
 
 /// Put the calls that run the app's queries in their place, and say whether there is one.
 pub(crate) fn run(app: &mut App) -> bool {
     let documents = Documents::of(app);
-    if documents.is_empty() {
-        return false;
-    }
-    let mut found = false;
-    super::for_each_sided_hook_body(app, &mut |owner, side, body| {
-        if !is_scope(&documents, owner, side) {
-            rewrite(&DocumentVisitor { documents: &documents, owner }, body, true, &mut found);
-        }
-    });
-    super::for_each_view_and_test_body(app, &mut |body| {
-        rewrite(&DocumentVisitor { documents: &documents, owner: None }, body, true, &mut found);
-    });
-    found
-}
-
-/// A scope's own query is a criteria for whatever calls the scope.
-fn is_scope(documents: &Documents, owner: Option<&ClassId>, side: Option<MethodReceiver>) -> bool {
-    side.is_none() && owner.is_some_and(|owner| documents.iter().any(|document| &document.name == owner))
-}
-
-fn rewrite(visitor: &DocumentVisitor<'_>, expr: &mut Expr, kept: bool, found: &mut bool) {
-    if let Some(call) = at(visitor, expr, kept) {
-        *expr = call.expr;
-        *found = true;
-    }
-    let receiver = receiver_kept(expr);
-    let mut first = matches!(&*expr.node, ExprNode::Send { recv: Some(_), .. });
-    expr.node.for_each_child_mut(&mut |child: &mut Expr| rewrite(visitor, child, !std::mem::take(&mut first) || receiver, found));
+    !documents.is_empty() && super::document_criteria::run(app, &documents, false).unwrap_or(false)
 }
 
 /// What `MongoidQuery` answers, for the calls [`run`] leaves.
@@ -145,56 +114,35 @@ pub(crate) fn runtime() -> ClassInfo {
     info
 }
 
-pub(super) fn diagnostics(app: &App, documents: &[&Model], out: &mut Vec<Diagnostic>) {
-    let known = Documents::of(app);
-    let mut ledger = Ledger { app, documents, paged: Vec::new(), sized: Vec::new(), out };
-    super::for_each_sided_hook_body_ref(app, &mut |owner, side, body| {
+/// What is left where the queries of `app` have run, in `ran`, and what kept them from it.
+pub(super) fn diagnostics(ran: &App, documents: &[&Model], out: &mut Vec<Diagnostic>) {
+    let mut ledger = Ledger { app: ran, documents, out };
+    super::for_each_sided_hook_body_ref(ran, &mut |owner, side, body| {
         let own = owner.and_then(|id| documents.iter().find(|m| &m.name == id)).map(|m| (*m, side));
-        let visitor = DocumentVisitor { documents: &known, owner };
-        ledger.queries(body, own, (!is_scope(&known, owner, side)).then_some(&visitor), true);
+        ledger.queries(body, own);
     });
-    super::for_each_view_and_test_body_ref(app, &mut |body| {
-        ledger.queries(body, None, Some(&DocumentVisitor { documents: &known, owner: None }), true);
-    });
-    // Mongoid's count leaves the limit and the skip out, and an Array has what they left.
-    let Ledger { paged, sized, out, .. } = ledger;
-    for (model, diagnostic) in sized {
-        if paged.contains(&model) {
-            out.push(diagnostic);
-        }
+    super::for_each_view_and_test_body_ref(ran, &mut |body| ledger.queries(body, None));
+}
+
+/// A copy of `app` with its queries as the targets that run them have them, for what stays to be refused.
+pub(super) fn ran(app: &App, out: &mut Vec<Diagnostic>) -> App {
+    let mut copy = app.clone();
+    let documents = Documents::of(app);
+    if let Err(refused) = super::document_criteria::run(&mut copy, &documents, true) {
+        out.extend(refused);
     }
+    copy
 }
 
 struct Ledger<'a> {
     app: &'a App,
     documents: &'a [&'a Model],
-    /// The documents the app has a query of with a limit or a skip, whose answer is kept as a criteria.
-    paged: Vec<ClassId>,
-    /// The `size` or `length` of what may be such an answer.
-    sized: Vec<(ClassId, Diagnostic)>,
     out: &'a mut Vec<Diagnostic>,
 }
 
 impl Ledger<'_> {
-    /// `visitor` is none in a scope, whose queries don't run.
-    fn queries(&mut self, expr: &Expr, own: Option<On<'_>>, visitor: Option<&DocumentVisitor<'_>>, kept: bool) {
+    fn queries(&mut self, expr: &Expr, own: Option<On<'_>>) {
         let (app, documents) = (self.app, self.documents);
-        if let Some(call) = visitor.and_then(|visitor| at(visitor, expr, kept)) {
-            // The links of the chain are the one query, and their arguments may hold others.
-            let mut link = expr;
-            while let ExprNode::Send { recv: Some(recv), args, .. } = &*link.node {
-                for arg in args {
-                    self.queries(arg, own, visitor, true);
-                }
-                link = recv;
-            }
-            if call.criteria && call.paged
-                && let Some((model, _)) = document_named(link, documents)
-            {
-                self.paged.push(model.name.clone());
-            }
-            return;
-        }
         if let ExprNode::Send { recv, method, args, block, .. } = &*expr.node {
             let on = match recv {
                 Some(recv) if !matches!(&*recv.node, ExprNode::SelfRef) => document_named(recv, documents),
@@ -204,17 +152,12 @@ impl Ledger<'_> {
                 && !declares(app, on, method)
                 && !has_construct(method.as_str(), args)
                 && !(block.is_some() && ENUMERABLE.contains(&method.as_str()))
+                && let Some(why) = refusal(recv.as_ref(), method.as_str(), args, block.is_some())
             {
-                let refused = |why: &str| Diagnostic::unsupported(expr.span, None, "Mongoid query", format!("`{method}` of {}: {why}", on.0.name.0));
-                if let Some(why) = refusal(recv.as_ref(), method.as_str(), args, block.is_some()) {
-                    self.out.push(refused(&why));
-                } else if matches!(method.as_str(), "size" | "length") && args.is_empty() {
-                    self.sized.push((on.0.name.clone(), refused("it may have a limit or a skip, which Mongoid's leaves out")));
-                }
+                self.out.push(Diagnostic::unsupported(expr.span, None, "Mongoid query", format!("`{method}` of {}: {why}", on.0.name.0)));
             }
         }
-        let receiver = receiver_kept(expr);
-        expr.node.for_each_child(&mut |child| self.queries(child, own, visitor, receiver || !is_receiver(expr, child)));
+        expr.node.for_each_child(&mut |child| self.queries(child, own));
     }
 }
 

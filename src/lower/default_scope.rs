@@ -63,7 +63,8 @@ fn declarations(model: &Model) -> impl Iterator<Item = &Expr> {
 
 /// A claim belongs to the declaration the relation actually uses.
 pub(crate) fn claims(model: &Model, expr: &Expr) -> bool {
-    declarations(model).any(|decl| std::ptr::eq(decl, expr)) && default_scope(model).is_some()
+    // `lower::documents` speaks for a document's.
+    declarations(model).any(|decl| std::ptr::eq(decl, expr)) && (default_scope(model).is_some() || !model.storage.is_relational())
 }
 
 /// The scopes [`name_relation_scopes`] adds, numbered in source order.
@@ -108,6 +109,48 @@ pub fn name_relation_scopes(app: &mut crate::App) {
             });
         }
     }
+}
+
+/// [`name_relation_scopes`] for a document, whose every `default_scope` is one: nothing else applies it. Not where one
+/// came from a concern, whose constants would be read as the document's.
+pub(crate) fn name_document_scopes(app: &mut crate::App) {
+    for model in app.models.iter_mut().filter(|m| !m.storage.is_relational()) {
+        if relation_scopes(model).is_some() {
+            continue;
+        }
+        let bodies = declarations(model).map(|decl| block_body(&plain(decl)).cloned().filter(|_| decl.span.file == model.span.file));
+        let Some(bodies) = bodies.collect::<Option<Vec<Expr>>>() else { continue };
+        for (i, mut body) in bodies.into_iter().enumerate() {
+            crate::ingest::scope_tail_to_relation(&mut body);
+            let scope = crate::dialect::Scope { name: Symbol::from(format!("{RELATION_SCOPE}{}", i + 1)), params: Vec::new(), body };
+            model.body.push(ModelBodyItem::Scope { scope, leading_comments: Vec::new(), leading_blank_line: false });
+        }
+    }
+}
+
+/// `default_scope lambda { … }` with the block for its own, as `-> { … }` has it.
+fn plain(decl: &Expr) -> Expr {
+    let mut decl = decl.clone();
+    if let ExprNode::Send { args, .. } = &mut *decl.node
+        && let [arg] = args.as_mut_slice()
+        && let ExprNode::Send { recv: None, method, args: none, block: Some(block), .. } = &*arg.node
+        && matches!(method.as_str(), "lambda" | "proc")
+        && none.is_empty()
+    {
+        *arg = block.clone();
+    }
+    decl
+}
+
+/// The scopes of a model's default scopes, in order.
+pub(crate) fn names(model: &Model) -> Vec<Symbol> {
+    relation_scopes(model).unwrap_or_default()
+}
+
+/// Drops the declarations the scopes stand for.
+pub(crate) fn remove_declarations(model: &mut Model) {
+    let declared: Vec<*const Expr> = declarations(model).map(|decl| decl as *const Expr).collect();
+    model.body.retain(|item| !matches!(item, ModelBodyItem::Unknown { expr, .. } if declared.contains(&(expr as *const Expr))));
 }
 
 /// The models whose `default_scope` stays the error main reports, because

@@ -1,0 +1,269 @@
+Recorded by chains.rb. Don't edit.
+
+== scopes
+  find {tons: {$gt: 10}}
+a scope: ["a", "c", "d"]
+  find {tons: {$gt: 5}} sort {rank: 1}
+with an argument: ["c", "a", "d"]
+  find {tons: {$gt: 10}} sort {rank: 1}
+of scopes: ["c", "a", "d"]
+  find {tons: {$gt: 10}} sort {tons: -1}
+of a scope: ["c", "d", "a"]
+  find {tons: {$gt: 10}, sealed: true}
+then where: ["a", "d"]
+  find {sealed: true, tons: {$gt: 10}}
+after where: ["a", "d"]
+  find {tons: {$gt: 10}, $and: [{tons: {$gt: 20}}]}
+on one field: ["c", "d"]
+  find {tons: {$gt: 10, $lt: 28}}
+between: ["a", "d"]
+  find {tons: {$gt: 10, $lt: 28}, $and: [{tons: {$gt: 20}}], name: "d"}
+between and more: ["d"]
+  find {tons: {$gt: 10}, $and: [{tons: 25}]}
+operator and value: ["d"]
+  find {name: "a", $and: [{name: "b"}]}
+equal twice: []
+  find {name: "a", $and: [{name: "b"}, {name: "c"}]}
+equal three times: []
+  find {} sort {rank: 1}
+nothing asked: ["b", "c", "a", "d"]
+  find {sealed: true} sort {rank: 1}
+a class method: ["b", "a", "d"]
+  find {sealed: true} sort {rank: 1}
+a class method last: ["b", "a", "d"]
+  find {} sort {rank: 1} limit 2
+limited: ["b", "c"]
+  count {sealed: true}
+  count {tons: {$gt: 10}, sealed: true}
+counting: [3, 2]
+  find {tons: {$gt: 10}, sealed: true} sort {rank: 1} limit 1
+naming itself: "a"
+
+== what a scope answers
+  count {tons: {$gt: 10}}
+count: 3
+  count {tons: {$gt: 10}}
+size: 3
+  count {tons: {$gt: 10}}
+length: 3
+  count {}
+count of a page: 4
+  find {tons: {$gt: 10}} limit 1 read _id
+exists?: true
+  find {tons: {$gt: 10}}
+any?: true
+  find {tons: {$gt: 1000}} limit 1 read _id
+empty?: true
+  find {tons: {$gt: 10}} sort {rank: 1} limit 1
+first: "c"
+  find {tons: {$gt: 1000}} sort {_id: 1} limit 1
+first of none: true
+  find {tons: {$gt: 10}} sort {rank: 1} limit 2
+first two: ["c", "a"]
+  find {tons: {$gt: 10}} sort {rank: -1} limit 1
+last: "d"
+  find {tons: {$gt: 10}, _id: id 000000000000000000000001}
+find: "a"
+  find {tons: {$gt: 10}, _id: id 000000000000000000000002}
+find outside it: raises Mongoid::Errors::DocumentNotFound
+  find {tons: {$gt: 10}, name: "c"}
+find_by: "c"
+  find {tons: {$gt: 10}, name: "b"}
+find_by outside it: raises Mongoid::Errors::DocumentNotFound
+  find {tons: {$gt: 10}} sort {rank: 1} read name
+pluck: ["c", "a", "d"]
+  find {tons: {$gt: 10}} sort {rank: 1} read name, tons
+pluck two: [["c", 30], ["a", 12], ["d", 25]]
+  distinct sealed {tons: {$gt: 10}}
+distinct: [false, true]
+  find {tons: {$gt: 10}} sort {rank: 1}
+to_a: ["c", "a", "d"]
+
+== kept in a variable
+  find {tons: {$gt: 10}}
+  find {tons: {$gt: 10}, sealed: true}
+  find {tons: {$gt: 10}, sealed: false}
+forked: [["a", "c", "d"], ["a", "d"], ["c"]]
+  find {tons: {$gt: 10, $lt: 28}}
+  find {tons: {$gt: 10}}
+narrowed apart: [["a", "d"], ["a", "c", "d"]]
+  find {tons: {$gt: 10}} sort {rank: 1}
+  find {tons: {$gt: 10}} sort {rank: 1}
+  count {tons: {$gt: 10}}
+  count {tons: {$gt: 10}}
+  find {tons: {$gt: 10}} sort {rank: 1} limit 1
+  find {tons: {$gt: 10}} sort {rank: 1}
+loaded: [["c", "a", "d"], ["c", "a", "d"], 3, 3, "c", 3]
+
+== a search
+  find {} sort {rank: -1} skip 0 limit 10
+nothing given: ["d", "a", "c", "b"]
+  find {name: "a"} sort {rank: -1} skip 0 limit 10
+a name: ["a"]
+  find {} sort {rank: -1} skip 0 limit 10
+blank: ["d", "a", "c", "b"]
+  find {name: "d", tons: {$gte: 5}, sealed: true} sort {name: 1} skip 0 limit 10
+all given: ["d"]
+  find {} sort {name: 1} skip 3 limit 3
+a second page: ["d"]
+  find {name: "{\"$ne\" => \"x\"}"} sort {rank: -1} skip 0 limit 10
+an operator: []
+
+== a page's size
+  find {} sort {rank: 1} skip 1 limit 2
+numbers: ["c", "a"]
+  find {} sort {rank: 1} skip 1 limit 2
+text: ["c", "a"]
+  find {} sort {rank: 1}
+nil: ["b", "c", "a", "d"]
+  find {} sort {rank: 1} skip 0
+zero: ["b", "c", "a", "d"]
+  find {} sort {rank: 1} skip 0
+no number: ["b", "c", "a", "d"]
+
+== conditions in a variable
+  find {name: "a"} sort {rank: 1}
+of Symbols: ["a"]
+  find {tons: 4} sort {rank: 1}
+of Strings: ["b"]
+  find {rt: 0.5} sort {rank: 1}
+an alias: ["c"]
+  find {} sort {rank: 1}
+none: ["b", "c", "a", "d"]
+nil: raises Mongoid::Errors::CriteriaArgumentRequired
+a request's: raises Mongoid::Errors::InvalidQuery
+
+== a default scope
+  find {sunk: false} sort {rank: 1}
+all: ["b", "a"]
+  find {sunk: false, name: "a"} sort {rank: 1}
+where: ["a"]
+  find {sunk: false, name: "b"} sort {rank: 1}
+a scope: ["b"]
+  find {sunk: false} sort {rank: 1, name: -1}
+reordered: ["b", "a"]
+  find {sunk: true} sort {rank: 1}
+contrary: ["c"]
+  find {sunk: true, $and: [{sunk: false}]} sort {rank: 1}
+contrary twice: []
+  count {sunk: false}
+count: 2
+  find {sunk: false} sort {rank: 1} limit 1
+first: "b"
+  find {sunk: false, name: "c"} sort {rank: 1} limit 1 read _id
+exists?: false
+  find {sunk: false, _id: id 000000000000000000000001} sort {rank: 1}
+find: "a"
+  find {sunk: false, _id: id 000000000000000000000003} sort {rank: 1}
+find outside it: raises Mongoid::Errors::DocumentNotFound
+fresh: false
+
+== built other ways
+  find {tons: {$gt: 5}} sort {rank: 1}
+Ways.new(5).rescued_ranked: ["c", "a", "d"]
+  find {} sort {rank: 1}
+Ways.new(x).rescued_ranked: ["b", "c", "a", "d"]
+  find {tons: {$lte: 10}, sealed: true} sort {rank: 1}
+  find {tons: {$lte: 10}} sort {rank: 1}
+Ways.new(5).local_memo: ["b", "b"]
+  find {tons: {$gt: 11}} sort {rank: 1}
+Ways.new(5).begun_ranked: ["c", "a", "d"]
+  find {sealed: false} sort {rank: 1} limit 1
+Ways.new(5).unless_set_first: "c"
+  find {tons: {$gt: 5}} sort {rank: 1}
+Ways.new(5).found_names: ["c", "a", "d"]
+  find {tons: {$gt: 5}, sealed: true} sort {rank: 1}
+Ways.new(5).found_sealed: ["a", "d"]
+  find {} sort {rank: 1} skip 2 limit 2
+Ways.paged(1): ["a", "d"]
+  find {tons: {$gt: 10}} sort {rank: 1} skip 2 limit 2
+Ways.paged_on(1): ["d"]
+  find {name: {$ne: "a"}, $and: [{name: {$ne: "c"}}]} sort {rank: 1}
+Ways.in_a_loop([a, c]): ["b", "d"]
+  find {} sort {rank: 1}
+Ways.in_a_loop([]): ["b", "c", "a", "d"]
+  find {sealed: true} sort {name: -1}
+Ways.by_case(name): ["d", "b", "a"]
+  find {sealed: true} sort {tons: 1}
+Ways.by_case(tons): ["b", "a", "d"]
+  find {sealed: true} sort {rank: 1}
+Ways.by_case(nil): ["b", "a", "d"]
+  find {} sort {rank: 1} limit 2
+Ways.early_names(nil): ["b", "c"]
+  find {name: "c"} limit 2
+Ways.early_names(c): ["c"]
+  count {name: "a"}
+  count {}
+Ways.twice: [1, 4]
+  find {tons: {$gt: 11}, sealed: true} sort {rank: 1}
+Ways.with_keyword: ["a", "d"]
+  find {tons: {$lte: 10}} sort {rank: 1}
+Ways.with_default: ["b"]
+  find {tons: {$lte: 4}} sort {rank: 1}
+Ways.without_default: ["b"]
+  find {tons: {$lte: 10}} sort {rank: 1}
+Ways.scope_of_scopes: ["b"]
+  find {_id: id 000000000000000000000001}
+  find {sealed: true, tons: {$gt: 20}} sort {rank: 1}
+Ways.siblings: ["d"]
+  find {_id: id 000000000000000000000001}
+  find {tons: {$gt: 12}} sort {rank: 1}
+Ways.heavier: ["c", "d"]
+  find {tons: {$gt: 10}}
+  find {tons: {$gt: 10}} sort {rank: 1} limit 1
+  find {} sort {rank: 1} limit 2
+Ways.class_pages: [["a", "c", "d"], ["c"], ["b", "c"]]
+  find {tons: {$gt: 10}} sort {rank: 1} limit 1
+Ways.assigned_once(true): "c"
+  find {tons: {$gt: 10}} sort {_id: 1} limit 1
+Ways.assigned_once(false): "a"
+  find {tons: {$gt: 10}} sort {rank: 1}
+  find {tons: {$gt: 10}}
+Ways.each_one: ["c", "a", "d", "c", "d"]
+  find {sealed: true} sort {rank: 1}
+  count {sealed: true}
+  find {sealed: true} sort {rank: 1} limit 1
+  find {sealed: true} sort {rank: -1} limit 1
+  find {sealed: true} sort {rank: 1} read tons
+  find {sealed: true} sort {rank: 1}
+  find {sealed: true} sort {rank: 1}
+Ways.both_ways: [3, 3, "b", "d", [4, 12, 25], 41, true]
+  count {tons: {$gt: 10}}
+  count {tons: {$gt: 10}}
+  find {tons: {$gt: 10}, name: "e"} sort {_id: 1} limit 1
+  count {tons: {$gt: 10}}
+Ways.changed_between: [3, 4, 3]
+  find {tons: {$gt: 10}} limit 1
+Ways.or_so(true): ["a"]
+  find {} sort {rank: 1} limit 1
+Ways.or_so(false): ["b"]
+  find {name: "a"} sort {_id: 1} limit 1
+Ways.safe(a): "a"
+  find {name: "zz"} sort {_id: 1} limit 1
+Ways.safe(zz): nil
+  find {} sort {rank: 1} limit 1
+Ways.limit_twice: ["b"]
+  find {} sort {sealed: 1, name: -1}
+Ways.order_twice: ["c", "d", "b", "a"]
+  find {} sort {rank: -1}
+Ways.reorder_same: ["d", "a", "c", "b"]
+  find {} sort {rank: -1} skip 1 limit 1
+Ways.page_last: "a"
+  find {tons: {$gt: 10}, sealed: nil}
+Ways.negated: []
+  find {name: ["a", "b"]} sort {rank: 1}
+Ways.list([a, b]): []
+  find {name: "a"} sort {rank: 1}
+Ways.list(a): ["a"]
+  find {name: {$in: ["a", "b"]}} sort {rank: 1}
+Ways.listed([a, b]): ["b", "a"]
+  find {name: {$in: ["a"]}} sort {rank: 1}
+Ways.listed(a): ["a"]
+  count {tons: {$gt: 10}}
+  find {tons: {$gt: 10}} sort {rank: 1} limit 1
+Ways.in_string: "n=3 c"
+  find {name: "q"}
+  find {name: "q"} limit 1 read _id
+  find {name: "q"} sort {_id: 1} limit 1
+  count {name: "q"}
+Ways.empties: [true, true, true, true]

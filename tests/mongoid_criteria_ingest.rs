@@ -384,9 +384,7 @@ fn a_query_read_in_full_is_no_error() {
         assert_eq!(refusals(app_of(&[query])), Vec::<String>::new(), "{query}");
     }
     for query in [
-        "Shipment.where(name: \"x\").order_by(name: 1).limit(given)",
         "Shipment.where(name: 1..2).order_by(name: 1).to_a",
-        "given = Shipment.limit(2)\n    given.size",
         "given = Shipment.where(name: \"x\").to_a\n    Shipment.where(name: given.first).unknown",
     ] {
         assert!(!refusals(app_of(&[query])).is_empty(), "{query}");
@@ -416,7 +414,7 @@ fn anything_else_in_a_criteria_chain_is_refused_by_name() {
         ("Shipment.where(rate: 1..3)", "`where` of Shipment: a Range or a Regexp for `rate` is not modeled"),
         ("Shipment.where(\"tags.0\" => \"x\")", "`where` of Shipment: `tags.0` is not the name of a field: a path into a value and a top-level operator are not modeled"),
         ("Shipment.where(\"$or\" => [{ name: \"x\" }])", "`where` of Shipment: `$or` is not the name of a field: a path into a value and a top-level operator are not modeled"),
-        ("Shipment.where(given)", "`where` of Shipment: its conditions are not written out"),
+        ("Shipment.where([given])", "`where` of Shipment: its conditions are not written out"),
         ("Shipment.where(:rate.gt => 1, rate: 2)", "`where` of Shipment: `rate` has two conditions in one call"),
         ("Shipment.where(:name.in => \"x\")", "`where` of Shipment: `$in` compares with an Array"),
         ("Shipment.in(rate: 1..3)", "`in` of Shipment: what `$in` compares with is not modeled"),
@@ -434,12 +432,31 @@ fn anything_else_in_a_criteria_chain_is_refused_by_name() {
     }
 }
 
+/// What is known only as the program runs: a limit, conditions, and a criteria that a variable or a method holds.
+#[test]
+fn a_query_put_together_as_the_program_runs_is_no_error() {
+    for query in [
+        "Shipment.where(name: \"x\").order_by(name: 1).limit(given)",
+        "Shipment.where(given)",
+        "given = Shipment.limit(2)\n    given.size",
+        "found = Shipment.all\n    found = found.where(name: \"x\") if given\n    found.order_by(name: 1).to_a",
+    ] {
+        assert_eq!(refusals(app_of(&[query])), Vec::<String>::new(), "{query}");
+    }
+    // Every other use of it would be wrong.
+    let mixed = refusals(app_of(&["found = Shipment.where(name: \"x\")\n    found = [1] if given\n    found.where(name: \"y\")"]));
+    assert!(mixed.iter().any(|f| f.contains("a variable is a criteria in one place and something else here")), "{mixed:?}");
+    // And the rest of the app's are not reported with it.
+    let beside = refusals(app_of(&["found = Shipment.where(name: \"x\")\n    found = [1] if given\n    found.where(name: \"y\")", "Shipment.where(name: \"z\").count"]));
+    assert_eq!(beside, mixed);
+}
+
 /// By its type after analysis, where ingest left the call as it was written.
 #[test]
-fn a_query_ingest_did_not_know_is_refused_as_that() {
+fn a_query_ingest_did_not_know_is_read_by_its_type() {
     let app = app_with("  def self.every = all\n", &[("app/services/queries.rb", "class Queries\n  def query_0 = Shipment.every.skip(1)\nend\n")]);
     assert_eq!(ruby(body(&app, 0)), "Shipment.every.skip(1)");
-    assert_eq!(refusals(app), ["`skip` of Shipment: what it is called on is not known to be a query where the source is read"]);
+    assert_eq!(refusals(app), Vec::<String>::new());
 }
 
 /// Neither Ruby's own loops nor a method the app gives the class.
@@ -493,7 +510,7 @@ fn no_query_is_emitted_as_sql() {
     std::fs::remove_dir_all(&dir).expect("remove the trees");
 }
 
-/// Chains known only as the program runs, which are Phase 33's: no query is made of part of one.
+/// Chains known only as the program runs, which are `lower::document_criteria`'s: no query is made of part of one.
 #[test]
 fn a_chain_not_known_in_full_makes_no_query() {
     let bodies = [

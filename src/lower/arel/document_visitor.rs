@@ -40,8 +40,6 @@ pub(crate) struct Call {
     pub(crate) expr: Expr,
     /// It answers an Array where the source has a criteria, which answers more than one.
     pub(crate) criteria: bool,
-    /// Mongoid counts every document of this one, and the Array has fewer.
-    pub(crate) paged: bool,
 }
 
 impl DocumentVisitor<'_> {
@@ -83,7 +81,7 @@ impl DocumentVisitor<'_> {
                 let args = [conditions].into_iter().chain(page()).collect();
                 let found = of_class(expr, QUERY, args);
                 let expr = if query.reversed { send(at, Some(found), "reverse", Vec::new()) } else { found };
-                Call { expr, criteria: chain.open, paged: query.skip.is_some() || query.select.limit.is_some() }
+                Call { expr, criteria: chain.open }
             }
             ColumnSpec::Count => answer(runtime(at, "count", vec![name, conditions])),
             ColumnSpec::Exists => answer(runtime(at, "exists?", vec![name, conditions, sort(at, &chain), skip(at, query)])),
@@ -104,9 +102,17 @@ impl DocumentVisitor<'_> {
     }
 }
 
-/// The equalities go as the source has them, which the error names, and are cast as the query is sent.
-fn find_by(expr: &Expr, mut chain: Chain<'_>, asked: &Expr) -> Option<Call> {
+fn find_by(expr: &Expr, mut chain: Chain<'_>, given: &Expr) -> Option<Call> {
     let at = expr.span;
+    let equalities = asked(&mut chain, given)?;
+    let args = vec![filter(at, &chain)?, sort(at, &chain), skip(at, &chain.query), limit(at, &chain.query), equalities];
+    Some(answer(of_class(expr, QUERY_BY, args)))
+}
+
+/// The equalities of a `find_by`, and its other conditions added to `chain`. They go as the source has them, which the
+/// error names, and are cast as the query is sent.
+pub(crate) fn asked(chain: &mut Chain<'_>, asked: &Expr) -> Option<Expr> {
+    let at = asked.span;
     let mut equalities = Vec::new();
     for entry in entries(asked)? {
         let (name, value) = entry;
@@ -122,10 +128,9 @@ fn find_by(expr: &Expr, mut chain: Chain<'_>, asked: &Expr) -> Option<Call> {
             _ => format!("{}: ", column_name_arg(name)?),
         };
         let ty = caster(chain.document.field_type(chain.document.column(&field)));
-        equalities.push(array(at, vec![text(at, &label), stored(at, &chain, &field), text(at, ty), value.clone()]));
+        equalities.push(array(at, vec![text(at, &label), stored(at, chain, &field), text(at, ty), value.clone()]));
     }
-    let args = vec![filter(at, &chain)?, sort(at, &chain), skip(at, &chain.query), limit(at, &chain.query), array(at, equalities)];
-    Some(answer(of_class(expr, QUERY_BY, args)))
+    Some(array(at, equalities))
 }
 
 /// On the constant the chain starts with, which names the class where the source is.
@@ -138,14 +143,14 @@ fn of_class(expr: &Expr, method: &str, args: Vec<Expr>) -> Expr {
 }
 
 fn answer(expr: Expr) -> Call {
-    Call { expr, criteria: false, paged: false }
+    Call { expr, criteria: false }
 }
 
 fn collection(at: Span, chain: &Chain<'_>) -> Expr {
     text(at, chain.document.table.name.as_str())
 }
 
-fn stored(at: Span, chain: &Chain<'_>, field: &ColRef) -> Expr {
+pub(crate) fn stored(at: Span, chain: &Chain<'_>, field: &ColRef) -> Expr {
     text(at, chain.document.column(field).name_in_database().as_str())
 }
 
@@ -161,7 +166,7 @@ fn limit(at: Span, query: &DocumentQuery) -> Expr {
     count(at, query.select.limit.as_ref())
 }
 
-fn sort(at: Span, chain: &Chain<'_>) -> Expr {
+pub(crate) fn sort(at: Span, chain: &Chain<'_>) -> Expr {
     let entry = |Order { column, direction }: &Order| {
         let way = if *direction == Direction::Asc { 1 } else { -1 };
         (stored(at, chain, column), Expr::new(at, ExprNode::Lit { value: Literal::Int { value: way } }))
@@ -177,7 +182,7 @@ enum Condition {
 
 /// The conditions as Mongoid puts them together: operators on one field go in one document, and any other second
 /// condition on a field goes in `$and`.
-fn filter(at: Span, chain: &Chain<'_>) -> Option<Expr> {
+pub(crate) fn filter(at: Span, chain: &Chain<'_>) -> Option<Expr> {
     let document = chain.document;
     let mut fields: IndexMap<String, Condition> = IndexMap::new();
     let mut and: Vec<(String, Condition)> = Vec::new();
@@ -237,7 +242,7 @@ fn typed(document: &Document, field: &ColRef) -> FieldType {
 }
 
 /// The cast of query.rb for a field of this type.
-fn caster(ty: FieldType) -> &'static str {
+pub(crate) fn caster(ty: FieldType) -> &'static str {
     match ty {
         FieldType::String => "string",
         FieldType::Integer | FieldType::Float => "number",
@@ -251,7 +256,7 @@ fn caster(ty: FieldType) -> &'static str {
 }
 
 /// How `MongoidQuery.read` reads a stored value of the field.
-fn reader(at: Span, chain: &Chain<'_>, field: &ColRef) -> Expr {
+pub(crate) fn reader(at: Span, chain: &Chain<'_>, field: &ColRef) -> Expr {
     let ty = match typed(chain.document, field) {
         FieldType::String => "string",
         FieldType::Integer => "integer",
@@ -338,7 +343,7 @@ fn is_no_value(ty: &Ty) -> bool {
 }
 
 /// One the source does not have at `at`.
-fn constant(at: Span, path: Vec<Symbol>) -> Expr {
+pub(crate) fn constant(at: Span, path: Vec<Symbol>) -> Expr {
     let mut constant = Expr::new(at, ExprNode::Const { path });
     constant.decisions |= GENERATED_CONST_REF;
     constant
@@ -348,7 +353,7 @@ fn runtime(at: Span, method: &str, args: Vec<Expr>) -> Expr {
     send(at, Some(constant(at, vec![Symbol::from(RUNTIME)])), method, args)
 }
 
-fn send(at: Span, recv: Option<Expr>, method: &str, args: Vec<Expr>) -> Expr {
+pub(crate) fn send(at: Span, recv: Option<Expr>, method: &str, args: Vec<Expr>) -> Expr {
     let parenthesized = !args.is_empty();
     Expr::new(at, ExprNode::Send { recv, method: Symbol::from(method), args, block: None, parenthesized })
 }

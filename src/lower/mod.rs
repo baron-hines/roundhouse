@@ -89,6 +89,7 @@ pub mod authenticate_by;
 pub mod group_count;
 pub mod bool_fold;
 pub(crate) mod document_accessors;
+pub(crate) mod document_criteria;
 pub(crate) mod document_queries;
 pub(crate) mod documents;
 pub(crate) mod mongoid_codec;
