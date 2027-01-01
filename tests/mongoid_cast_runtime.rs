@@ -224,10 +224,17 @@ fn a_block_given_to_new_is_refused() {
 /// Those that can't answer as Mongoid's do yet.
 #[test]
 fn some_validations_are_refused_by_name() {
-    let model = "class Berth\n  include Mongoid::Document\n  field :code, type: String\n  attr_accessor :size\n  \
-                 validates :code, uniqueness: true\n  validates :size, numericality: true\nend\n";
+    let model = "class Berth\n  include Mongoid::Document\n  field :code, type: String\n  field :dock, type: String\n  field :quay, type: String\n  \
+                 attr_accessor :size\n  validates :code, uniqueness: { case_sensitive: false }\n  \
+                 validates :dock, uniqueness: { conditions: -> { where(size: 1) } }\n  validates :quay, uniqueness: { scope: :size }\n  \
+                 validates :size, numericality: true\nend\n";
     let errors = app().write("app/models/berth.rb", model).check_errors();
-    for expected in ["`code` of Berth: `uniqueness:` asks the database", "`size` of Berth: `numericality:` of what is no field"] {
+    for expected in [
+        "`code` of Berth: `uniqueness:` with `case_sensitive: false`",
+        "`dock` of Berth: `uniqueness:` with `conditions:`",
+        "`quay` of Berth: `uniqueness:` of what is no field",
+        "`size` of Berth: `numericality:` of what is no field",
+    ] {
         assert!(errors.iter().any(|e| e.contains("Mongoid validation") && e.contains(expected)), "{expected}: {errors:#?}");
     }
 }
