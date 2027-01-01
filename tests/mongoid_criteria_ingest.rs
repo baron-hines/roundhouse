@@ -405,7 +405,7 @@ fn anything_else_in_a_criteria_chain_is_refused_by_name() {
         ("Shipment.asc(:name)", "`asc` of Shipment: it is not modeled"),
         ("Shipment.joins(:port)", "`joins` of Shipment: it is not modeled"),
         ("Shipment.none_of({ name: \"x\" })", "`none_of` of Shipment: it is not modeled"),
-        ("Shipment.includes(:port)", "`includes` of Shipment: it is not modeled"),
+        ("Shipment.includes(:port)", "`includes` names `port`, which is no relation of Shipment that is modeled"),
         ("Shipment.where(name: \"x\").first!", "`first!` of Shipment: it is not modeled"),
         ("Shipment.take", "`take` of Shipment: it is not modeled"),
         ("Shipment.where(:name.exists => true)", "`where` of Shipment: the operator `exists` is not modeled"),
