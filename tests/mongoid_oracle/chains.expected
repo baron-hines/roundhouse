@@ -1,0 +1,141 @@
+Recorded by chains.rb. Don't edit.
+
+== scopes
+  find {tons: {$gt: 10}}
+a scope: ["a", "c", "d"]
+  find {tons: {$gt: 5}} sort {rank: 1}
+with an argument: ["c", "a", "d"]
+  find {tons: {$gt: 10}} sort {rank: 1}
+of scopes: ["c", "a", "d"]
+  find {tons: {$gt: 10}} sort {tons: -1}
+of a scope: ["c", "d", "a"]
+  find {tons: {$gt: 10}, sealed: true}
+then where: ["a", "d"]
+  find {sealed: true, tons: {$gt: 10}}
+after where: ["a", "d"]
+  find {tons: {$gt: 10}, $and: [{tons: {$gt: 20}}]}
+on one field: ["c", "d"]
+  find {name: "a", $and: [{name: "b"}]}
+equal twice: []
+  find {} sort {rank: 1}
+nothing asked: ["b", "c", "a", "d"]
+  find {sealed: true} sort {rank: 1}
+a class method: ["b", "a", "d"]
+  find {sealed: true} sort {rank: 1}
+a class method last: ["b", "a", "d"]
+  find {} sort {rank: 1} limit 2
+limited: ["b", "c"]
+
+== what a scope answers
+  count {tons: {$gt: 10}}
+count: 3
+  count {tons: {$gt: 10}}
+size: 3
+  count {tons: {$gt: 10}}
+length: 3
+  count {}
+count of a page: 4
+  find {tons: {$gt: 10}} limit 1 read _id
+exists?: true
+  find {tons: {$gt: 10}}
+any?: true
+  find {tons: {$gt: 1000}} limit 1 read _id
+empty?: true
+  find {tons: {$gt: 10}} sort {rank: 1} limit 1
+first: "c"
+  find {tons: {$gt: 1000}} sort {_id: 1} limit 1
+first of none: nil
+  find {tons: {$gt: 10}} sort {rank: 1} limit 2
+first two: ["c", "a"]
+  find {tons: {$gt: 10}} sort {rank: -1} limit 1
+last: "d"
+  find {tons: {$gt: 10}, _id: id 000000000000000000000001}
+find: "a"
+  find {tons: {$gt: 10}, _id: id 000000000000000000000002}
+find outside it: raises Mongoid::Errors::DocumentNotFound
+  find {tons: {$gt: 10}, name: "c"}
+find_by: "c"
+  find {tons: {$gt: 10}, name: "b"}
+find_by outside it: raises Mongoid::Errors::DocumentNotFound
+  find {tons: {$gt: 10}} sort {rank: 1} read name
+pluck: ["c", "a", "d"]
+  find {tons: {$gt: 10}} sort {rank: 1} read name, tons
+pluck two: [["c", 30], ["a", 12], ["d", 25]]
+  distinct sealed {tons: {$gt: 10}}
+distinct: [false, true]
+  find {tons: {$gt: 10}} sort {rank: 1}
+to_a: ["c", "a", "d"]
+
+== kept in a variable
+  find {tons: {$gt: 10}}
+  find {tons: {$gt: 10}, sealed: true}
+  find {tons: {$gt: 10}, sealed: false}
+forked: [["a", "c", "d"], ["a", "d"], ["c"]]
+  find {tons: {$gt: 10}} sort {rank: 1}
+  find {tons: {$gt: 10}} sort {rank: 1}
+  count {tons: {$gt: 10}}
+  count {tons: {$gt: 10}}
+  find {tons: {$gt: 10}} sort {rank: 1} limit 1
+  find {tons: {$gt: 10}} sort {rank: 1}
+loaded: [["c", "a", "d"], ["c", "a", "d"], 3, 3, "c", 3]
+
+== a search
+  find {} sort {rank: -1} skip 0 limit 10
+nothing given: ["d", "a", "c", "b"]
+  find {name: "a"} sort {rank: -1} skip 0 limit 10
+a name: ["a"]
+  find {} sort {rank: -1} skip 0 limit 10
+blank: ["d", "a", "c", "b"]
+  find {name: "d", tons: {$gte: 5}, sealed: true} sort {name: 1} skip 0 limit 10
+all given: ["d"]
+  find {} sort {name: 1} skip 3 limit 3
+a second page: ["d"]
+  find {name: "{\"$ne\" => \"x\"}"} sort {rank: -1} skip 0 limit 10
+an operator: []
+
+== a page's size
+  find {} sort {rank: 1} skip 1 limit 2
+numbers: ["c", "a"]
+  find {} sort {rank: 1} skip 1 limit 2
+text: ["c", "a"]
+  find {} sort {rank: 1}
+nil: ["b", "c", "a", "d"]
+  find {} sort {rank: 1} skip 0
+zero: ["b", "c", "a", "d"]
+  find {} sort {rank: 1} skip 0
+no number: ["b", "c", "a", "d"]
+
+== conditions in a variable
+  find {name: "a"} sort {rank: 1}
+of Symbols: ["a"]
+  find {tons: 4} sort {rank: 1}
+of Strings: ["b"]
+  find {rt: 0.5} sort {rank: 1}
+an alias: ["c"]
+  find {} sort {rank: 1}
+none: ["b", "c", "a", "d"]
+nil: raises Mongoid::Errors::CriteriaArgumentRequired
+a request's: raises Mongoid::Errors::InvalidQuery
+
+== a default scope
+  find {sunk: false} sort {rank: 1}
+all: ["b", "a"]
+  find {sunk: false, name: "a"} sort {rank: 1}
+where: ["a"]
+  find {sunk: false, name: "b"} sort {rank: 1}
+a scope: ["b"]
+  find {sunk: false} sort {rank: 1, name: -1}
+reordered: ["b", "a"]
+  find {sunk: true} sort {rank: 1}
+contrary: ["c"]
+  count {sunk: false}
+count: 2
+  find {sunk: false} sort {rank: 1} limit 1
+first: "b"
+  find {sunk: false, name: "c"} sort {rank: 1} limit 1 read _id
+exists?: false
+  find {sunk: false, _id: id 000000000000000000000001} sort {rank: 1}
+find: "a"
+  find {sunk: false, _id: id 000000000000000000000003} sort {rank: 1}
+find outside it: raises Mongoid::Errors::DocumentNotFound
+fresh: false
