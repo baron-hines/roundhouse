@@ -94,7 +94,7 @@ fn declared_type_value(col: &super::ir::ColRef, value: &Value, schema: &Schema) 
         Value::LiteralInt(value) => (Literal::Int { value: *value }, matches!(column.col_type, ColumnType::Integer)),
         Value::LiteralBool(value) => (Literal::Bool { value: *value }, column.col_type == ColumnType::Boolean),
         Value::Runtime { expr, .. } => return cast_value(column, expr.clone()),
-        Value::LiteralNull | Value::SqlDefault { .. } => return None,
+        Value::LiteralNull | Value::SqlDefault { .. } | Value::Field { .. } => return None,
     };
     (!own).then(|| cast_value(column, Expr::new(crate::span::Span::synthetic(), ExprNode::Lit { value: literal }))).flatten()
 }
@@ -174,6 +174,8 @@ fn normalize_predicate(predicate: &mut Predicate, schema: &Schema, enums: Column
             }
         }
         Predicate::Eq(_, _) | Predicate::NullableEq(_, _) | Predicate::NullSafeEq(_, _) | Predicate::NotEq(_, _) | Predicate::LowerEq(_, _) => {}
+        // A document's, which SQL has no form of.
+        Predicate::Compare { .. } | Predicate::In(_, _) | Predicate::NotIn(_, _) => {}
     }
 }
 

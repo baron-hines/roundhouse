@@ -1,0 +1,159 @@
+name: mongoid
+
+# Mongoid support, on the fork that develops it: every test of it and every test
+# that needs a MongoDB (tests/mongoid_*.rs, tests/*_mongo_runtime.rs), with the
+# Spinel .github/spinel-revision pins. It runs on the fork owner's own Forgejo,
+# which gets the fork's mongoid* branches; GitHub ignores this folder. Not for
+# upstream: leave this file out of any pull request there.
+#
+# One job: Roundhouse is compiled once, and every test uses that build. Caches are
+# on the runner's volume, at /ci-cache. The result goes to GitHub as the commit
+# status roundhouse/mongoid and the pull request's CI section.
+on:
+  push:
+    branches: ['mongoid*']
+  workflow_dispatch:
+
+# A newer push to a branch cancels its older run.
+concurrency:
+  group: mongoid-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The driver the emitted programs are built with.
+  SPINEL_MONGO_REPO: https://github.com/baron-hines/spinel-mongo
+  SPINEL_MONGO_REF: v0.3.1
+  ROUNDHOUSE_MONGO_TEST_URL: mongodb://mongodb:27017
+  ROUNDHOUSE_MONGO_TEST_REQUIRED: "1"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUSTUP_HOME: /ci-cache/rustup
+  CARGO_HOME: /ci-cache/cargo
+  CARGO_TARGET_DIR: /ci-cache/target/roundhouse
+  REPO: baron-hines/roundhouse
+  SHA: ${{ github.sha }}
+  RUN_URL: https://build.hines.cloud/${{ github.repository }}/actions/runs/${{ github.run_number }}
+  GITHUB_REPORT_TOKEN: ${{ secrets.GH_REPORT_TOKEN }}
+
+jobs:
+  mongoid:
+    runs-on: roundhouse-mongoid
+    timeout-minutes: 170
+    services:
+      mongodb:
+        image: mongo:8.0.34
+        env:
+          # The image turns glibc's rseq off for tcmalloc's sake, and then mongod
+          # refuses to start on Linux 6.19 and newer (SERVER-121912).
+          GLIBC_TUNABLES: glibc.pthread.rseq=1
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          repository: baron-hines/oscar
+          token: ${{ secrets.OSCAR_READ_TOKEN }}
+          path: _oscar
+
+      - name: Report "running" to GitHub
+        run: |
+          python3 _oscar/scripts/ci/github.py status roundhouse/mongoid pending running
+          python3 _oscar/scripts/ci/github.py section
+
+      # jemalloc: the emitted spin.toml asks for it.
+      - name: System packages
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential clang pkg-config sqlite3 libsqlite3-dev libjemalloc-dev libssl-dev libyaml-dev >/dev/null
+
+      - uses: https://github.com/ruby/setup-ruby@v1
+        with:
+          ruby-version: '4.0.9'
+
+      # bcrypt is what an emitted has_secure_password hashes with, and nokogiri reads
+      # HTML in the emitted test_helper.rb. bson before mongo, which takes any 5.x.
+      - name: Gems
+        run: |
+          gem install --no-document bcrypt -v 3.1.22
+          gem install --no-document bson -v 5.2.1
+          gem install --no-document mongo -v 2.26.0
+          gem install --no-document nokogiri -v 1.20.0
+
+      # Each Spinel commit is built once, into its own folder. The image is in the
+      # path, since a build links against that Ubuntu release's glibc.
+      - name: Spinel
+        run: |
+          sha=$(cat .github/spinel-revision)
+          prefix=/ci-cache/spinel/ubuntu-24.04/$sha
+          if [ ! -e "$prefix/.complete" ]; then
+            src="$RUNNER_TEMP/spinel-src"
+            rm -rf "$src" "$prefix"
+            git init -q "$src"
+            git -C "$src" fetch -q --depth 1 https://github.com/matz/spinel "$sha"
+            git -C "$src" checkout -q FETCH_HEAD
+            make -C "$src" deps
+            make -C "$src" -j8 all
+            make -C "$src" install PREFIX="$prefix"
+            touch "$prefix/.complete"
+          fi
+          echo "$prefix/bin" >> "$GITHUB_PATH"
+
+      - name: Rust
+        run: |
+          if [ ! -x "$CARGO_HOME/bin/rustup" ]; then
+            curl -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain none
+          fi
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+          # The version rust-toolchain.toml names.
+          "$CARGO_HOME/bin/rustup" toolchain install
+          # Old builds pile up in the cache: start over past 40 GB.
+          mkdir -p "$CARGO_TARGET_DIR"
+          size=$(du -s --block-size=1G "$CARGO_TARGET_DIR" | cut -f1)
+          if [ "$size" -gt 40 ]; then rm -rf "$CARGO_TARGET_DIR"; fi
+
+      - name: Wait for MongoDB
+        run: |
+          for i in $(seq 1 60); do
+            (exec 3<>/dev/tcp/mongodb/27017) 2>/dev/null && exit 0
+            sleep 2
+          done
+          echo "MongoDB didn't answer on mongodb:27017" >&2; exit 1
+
+      - name: Versions
+        run: spinel --version; ruby --version; cargo --version; nproc
+
+      - name: Build the tests
+        run: |
+          tests=""
+          for file in tests/mongoid_*.rs tests/*_mongo_runtime.rs; do
+            name="$(basename "$file" .rs)"
+            case "$tests " in *" $name "*) continue ;; esac
+            tests="$tests --test $name"
+          done
+          echo "TESTS=$tests" >> "$GITHUB_ENV"
+          # shellcheck disable=SC2086
+          cargo test --locked --no-run --test runtime_src_integration $tests
+
+      # Two at a time: many of these compile a whole app with Spinel, up to 6 GB each.
+      - name: Test Mongoid
+        run: |
+          # shellcheck disable=SC2086
+          cargo test --locked --no-fail-fast $TESTS -- --test-threads 2
+
+      - name: Test the runtime sources
+        if: '!cancelled()'
+        run: cargo test --locked --test runtime_src_integration
+
+      # Its own step, since it compiles the library a second time.
+      - name: Test the library
+        if: '!cancelled()'
+        run: cargo test --locked --lib -- mongoid
+
+      - name: Report to GitHub
+        if: always()
+        run: |
+          case "${{ job.status }}" in
+            success) s=success d=passed ;; cancelled) s=error d=cancelled ;; *) s=failure d=failed ;;
+          esac
+          python3 _oscar/scripts/ci/github.py status roundhouse/mongoid "$s" "$d"
+          python3 _oscar/scripts/ci/github.py section
