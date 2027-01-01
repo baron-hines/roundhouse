@@ -272,6 +272,11 @@ pub(super) fn push_validate_method(
                             // `lower::validations::acceptance_gaps_for_target`.
                             super::RuntimeRelation::Absent => Vec::new(),
                         }
+                    } else if let ValidationRule::Uniqueness { scope, allow_nil, allow_blank, .. } = rule
+                        && document
+                    {
+                        let check = table.and_then(|table| document_uniqueness_check(msgs, model, table, &v.attribute, scope, *allow_nil, *allow_blank));
+                        check.into_iter().collect()
                     } else if let ValidationRule::Uniqueness { scope, case_sensitive, allow_nil, allow_blank, conditions } = rule {
                         match runtime_relation {
                             super::RuntimeRelation::Present => {
@@ -333,7 +338,9 @@ pub(super) fn push_validate_method(
                             read_through_reader(check, &v.attribute);
                         }
                     }
-                    if let ValidationRule::Uniqueness { scope, .. } = rule {
+                    if let ValidationRule::Uniqueness { scope, .. } = rule
+                        && !document
+                    {
                         if runtime_relation == super::RuntimeRelation::Present {
                             // Temporal columns (Date/DateTime/Time) store text in `@<col>_raw`,
                             // not `@<col>`, so uniqueness checks must read through the column reader.
@@ -2468,6 +2475,45 @@ fn document_attr_ty<'a>(attr_ty: Option<&'a Ty>, rule: &ValidationRule) -> Optio
     attr_ty.filter(|ty| {
         !matches!(rule, ValidationRule::Numericality { .. }) && matches!(peel_nilable(Some(ty)).0, Some(Ty::Str | Ty::Array { .. }))
     })
+}
+
+/// Mongoid's `uniqueness:`: it asks for the scope's fields and then the field's own, as they are stored, and only of a
+/// document that is new or has changed one of them. None for what is no field, which `lower::documents` refuses.
+fn document_uniqueness_check(
+    msgs: Messages,
+    model: &Model,
+    table: &crate::schema::Table,
+    attr: &Symbol,
+    scope: &[Symbol],
+    allow_nil: bool,
+    allow_blank: bool,
+) -> Option<Expr> {
+    let synthetic = |node| Expr::new(Span::synthetic(), node);
+    let text = |value: &str| synthetic(ExprNode::Lit { value: Literal::Str { value: value.to_string() } });
+    let stored = |name: &Symbol| table.columns.iter().find(|c| c.name == *name || c.name_in_database() == name).map(|c| c.name_in_database().to_string());
+    let fields: Vec<String> = scope.iter().chain([attr]).map(stored).collect::<Option<_>>()?;
+    let codec = || class_const(&ClassId(Symbol::from("MongoidCodec")));
+    let queries = || class_const(&ClassId(Symbol::from(crate::lower::arel::document_visitor::RUNTIME)));
+    let held = |name: &String| send(codec(), "sent", vec![send(super::self_ref(), "__stored", vec![text(name)])]);
+    let (own, scoped) = fields.split_last()?;
+    let mut entries: Vec<(Expr, Expr)> = scoped.iter().map(|name| (text(name), held(name))).collect();
+    entries.push((text(own), send(queries(), "held", vec![held(own)])));
+    let filter = synthetic(ExprNode::Hash { entries, kwargs: false });
+    let is_new = || send(super::self_ref(), "new_record?", vec![]);
+    let changed = |name: &String| send(super::self_ref(), "attribute_changed?", vec![text(name)]);
+    let asks = fields.iter().fold(is_new(), |asks, name| bool_op(BoolOpKind::Or, asks, changed(name)));
+    let id = send(super::self_ref(), "id", vec![]);
+    let mut taken = bool_op(BoolOpKind::And, asks, send(queries(), "taken?", vec![text(table.name.as_str()), filter, is_new(), id]));
+    let blank = if allow_blank {
+        let ty = model.attributes.fields.get(attr).filter(|ty| matches!(peel_nilable(Some(ty)).0, Some(Ty::Str | Ty::Array { .. })));
+        Some(blank_cond(attr, ty, super::RuntimeRelation::Present))
+    } else {
+        allow_nil.then(|| send(ivar(attr), "nil?", vec![]))
+    };
+    if let Some(blank) = blank {
+        taken = bool_op(BoolOpKind::And, send(blank, "!", vec![]), taken);
+    }
+    Some(if_with_nil_else(taken, errors_push(attr.as_str(), msgs.error(attr.as_str(), "taken", &Default::default()))))
 }
 
 /// Where Mongoid's own validators differ from Rails': `false` is present, and a number is checked as it was given

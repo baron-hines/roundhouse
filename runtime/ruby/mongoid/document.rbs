@@ -10,7 +10,7 @@ end
 module Mongoid
   module Errors
     class DocumentNotFound < ActiveRecord::RecordNotFound
-      def initialize: (String name, String text, ?String search) -> void
+      def initialize: (String name, String text, ?String search, ?String attributes) -> void
     end
 
     class InvalidFind < StandardError

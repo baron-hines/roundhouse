@@ -79,6 +79,11 @@ fn analyze_and_lower_in_session(app: &mut App, target: crate::build_target::Buil
         analyzer = crate::analyze::Analyzer::new(app);
         analyzer.analyze(app);
     }
+    // Typed again, since what was a criteria is now an Array.
+    if target.runs_document_queries() && crate::lower::document_queries::run(app) {
+        analyzer = crate::analyze::Analyzer::new(app);
+        analyzer.analyze(app);
+    }
     #[cfg(feature = "memory-census")]
     crate::memory_census::census("after analyze", app);
     app.helper_diagnostics = Some(crate::analyze::diagnose_helper_modules(app));

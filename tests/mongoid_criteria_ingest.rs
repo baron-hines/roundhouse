@@ -10,7 +10,7 @@ use roundhouse::analyze::{Analyzer, diagnose};
 use roundhouse::diagnostic::{DiagnosticKind, Severity};
 use roundhouse::expr::{Expr, ExprNode, Literal};
 use roundhouse::ingest::ingest_app_from_tree;
-use roundhouse::lower::arel::{ColRef, ColumnSpec, CompareOp, Direction, DocumentQuery, Predicate, Value, try_build_document_query};
+use roundhouse::lower::arel::{ColRef, ColumnSpec, CompareOp, Direction, DocumentQuery, Documents, Predicate, Value, try_build_document_query};
 use roundhouse::{App, Symbol};
 
 const RECORDED: &str = include_str!("mongoid_oracle/criteria.expected");
@@ -189,13 +189,12 @@ fn recorded() -> Vec<(&'static str, &'static str)> {
 fn every_spelling_makes_the_query_mongoid_sends() {
     let recorded = recorded();
     assert!(recorded.len() > 90, "{}", recorded.len());
-    let mut app = app_of(&recorded.iter().map(|(query, _)| *query).collect::<Vec<_>>());
-    let mut analyzer = Analyzer::for_source(&app);
-    analyzer.analyze(&mut app);
+    let app = app_of(&recorded.iter().map(|(query, _)| *query).collect::<Vec<_>>());
+    let documents = Documents::of(&app);
     let mut wrong = Vec::new();
     for (i, (source, sent)) in recorded.iter().enumerate() {
         let body = body(&app, i);
-        let built = match try_build_document_query(body, &app.schema, analyzer.class_registry()) {
+        let built = match try_build_document_query(body, &documents, None) {
             Some((query, owner)) => {
                 assert_eq!(owner.0.as_str(), "Shipment");
                 let one = source.contains(".find") || source.ends_with(".first") || source.ends_with(".last");
@@ -212,10 +211,8 @@ fn every_spelling_makes_the_query_mongoid_sends() {
 }
 
 fn query_of(source: &str) -> DocumentQuery {
-    let mut app = app_of(&[source]);
-    let mut analyzer = Analyzer::for_source(&app);
-    analyzer.analyze(&mut app);
-    try_build_document_query(body(&app, 0), &app.schema, analyzer.class_registry()).expect("a query").0
+    let app = app_of(&[source]);
+    try_build_document_query(body(&app, 0), &Documents::of(&app), None).expect("a query").0
 }
 
 /// ActiveRecord's `where(id: [1, 2])` is `IN`. Mongoid's asks for the list itself, and only `in`, `any_in` and `$in` for
@@ -288,7 +285,7 @@ fn each_spelling_is_rewritten_into_one() {
         ("Shipment.where(:rate.gt => 1.5, name: \"x\")", "Shipment.where(rate: { \"$gt\" => 1.5 }, name: \"x\")"),
         ("Shipment.where(rate: { \"$gt\": 1, \"$lt\": 2 })", "Shipment.where(rate: { \"$gt\" => 1, \"$lt\" => 2 })"),
         ("Shipment.gt(rate: given)", "Shipment.where(rate: { \"$gt\" => given })"),
-        ("Shipment.in(name: given)", "Shipment.where(name: { \"$in\" => given })"),
+        ("Shipment.in(name: given)", "Shipment.where(name: { \"$in\" => [given].flatten(1) })"),
         ("Shipment.nin(name: \"x\")", "Shipment.where(name: { \"$nin\" => [\"x\"] })"),
         ("Shipment.distinct(:name)", "Shipment.distinct.pluck(:name)"),
         ("Shipment.where(name: \"x\").order_by(name: 1).skip(1).limit(2)", "Shipment.where(name: \"x\").order(name: :asc).offset(1).limit(2)"),
@@ -376,22 +373,24 @@ fn views_and_tests_are_rewritten() {
     calls(&app.test_modules[0].tests[0].body, &mut found);
     assert!(found.iter().any(|m| m == "order") && found.iter().any(|m| m == "offset"), "{found:?}");
     assert!(!found.iter().any(|m| m == "order_by" || m == "skip"), "{found:?}");
-    let refused = refusals(app);
-    assert_eq!(refused, ["`order` of Shipment: no target runs this query yet", "`offset` of Shipment: no target runs this query yet"]);
+    assert_eq!(refusals(app), Vec::<String>::new());
 }
 
-/// Each query in scope is an error until a target runs it, one for each call. Not those the document runtime has.
+/// The ruby and spinel targets run each query in scope. One whose answer is no list, or is asked what only a criteria
+/// answers, is an error, one for each call.
 #[test]
-fn a_query_read_in_full_is_refused_until_a_target_runs_it() {
-    let all: Vec<&str> = recorded().iter().map(|(query, _)| *query).collect();
-    for query in all {
-        let found = refusals(app_of(&[query]));
-        let runtimes = matches!(query, "Shipment.all" | "Shipment.count") || query.starts_with("Shipment.find(");
-        assert_eq!(found.is_empty(), runtimes, "{query}: {found:?}");
-        assert!(found.iter().all(|f| f.ends_with("no target runs this query yet")), "{query}: {found:?}");
+fn a_query_read_in_full_is_no_error() {
+    for (query, _) in recorded() {
+        assert_eq!(refusals(app_of(&[query])), Vec::<String>::new(), "{query}");
     }
-    let chain = refusals(app_of(&["Shipment.where(name: \"x\").order_by(name: 1).limit(2)"]));
-    assert_eq!(chain.len(), 3, "{chain:?}");
+    for query in [
+        "Shipment.where(name: \"x\").order_by(name: 1).limit(given)",
+        "Shipment.where(name: 1..2).order_by(name: 1).to_a",
+        "given = Shipment.limit(2)\n    given.size",
+        "given = Shipment.where(name: \"x\").to_a\n    Shipment.where(name: given.first).unknown",
+    ] {
+        assert!(!refusals(app_of(&[query])).is_empty(), "{query}");
+    }
 }
 
 #[test]
@@ -401,6 +400,10 @@ fn anything_else_in_a_criteria_chain_is_refused_by_name() {
         ("Shipment.where(name: \"x\").or(name: \"y\")", "`or` of Shipment: it is not modeled"),
         ("Shipment.where(name: \"x\").sum(:rate)", "`sum` of Shipment: it is not modeled"),
         ("Shipment.where(name: \"x\").delete_all", "`delete_all` of Shipment: it is not modeled"),
+        ("Shipment.delete_all", "`delete_all` of Shipment: it is not modeled"),
+        ("Shipment.destroy_all", "`destroy_all` of Shipment: it is not modeled"),
+        ("Shipment.update_all(name: \"x\")", "`update_all` of Shipment: it is not modeled"),
+        ("Shipment.where(name: \"x\").reload", "`reload` of Shipment: it is not modeled"),
         ("Shipment.asc(:name)", "`asc` of Shipment: it is not modeled"),
         ("Shipment.joins(:port)", "`joins` of Shipment: it is not modeled"),
         ("Shipment.none_of({ name: \"x\" })", "`none_of` of Shipment: it is not modeled"),
@@ -494,14 +497,13 @@ fn no_query_is_emitted_as_sql() {
 #[test]
 fn a_chain_not_known_in_full_makes_no_query() {
     let bodies = [
-        "given.where(name: \"x\")", "Shipment.limit(given)", "Shipment.limit(0)", "Shipment.skip(-1)", "Shipment.last(2)", "Shipment.where(port: 1)",
+        "given.where(name: \"x\")", "Shipment.limit(given)", "Shipment.limit(0)", "Shipment.skip(-1)", "Shipment.where(port: 1)",
         "Shipment.first.where(name: \"x\")", "Shipment.pluck(:name).first", "Shipment.any_of(name: \"x\").limit(1)", "Shipment",
     ];
-    let mut app = app_of(&bodies);
-    let mut analyzer = Analyzer::for_source(&app);
-    analyzer.analyze(&mut app);
+    let app = app_of(&bodies);
+    let documents = Documents::of(&app);
     for (i, source) in bodies.iter().enumerate() {
-        let built = try_build_document_query(body(&app, i), &app.schema, analyzer.class_registry());
+        let built = try_build_document_query(body(&app, i), &documents, None);
         assert!(built.is_none(), "{source}: {built:?}");
     }
 }
@@ -511,9 +513,8 @@ fn a_chain_not_known_in_full_makes_no_query() {
 fn a_class_with_its_own_answer_makes_no_query() {
     for (model, made) in [("", true), ("  default_scope -> { where(name: \"x\") }\n", false), ("  def self.first = nil\n", false)] {
         let mut app = app_with(model, &[("app/services/queries.rb", "class Queries\n  def query_0 = Shipment.first\nend\n")]);
-        let mut analyzer = Analyzer::for_source(&app);
-        analyzer.analyze(&mut app);
-        let built = try_build_document_query(body(&app, 0), &app.schema, analyzer.class_registry());
+        Analyzer::for_source(&app).analyze(&mut app);
+        let built = try_build_document_query(body(&app, 0), &Documents::of(&app), None);
         assert_eq!(built.is_some(), made, "{model}: {built:?}");
     }
 }
@@ -547,6 +548,6 @@ fn an_activerecord_app_is_left_alone() {
     assert_eq!(ruby(body(&app, 1)), "Shipment.order(:name).distinct");
     let mut analyzer = Analyzer::for_source(&app);
     analyzer.analyze(&mut app);
-    assert!(try_build_document_query(body(&app, 0), &app.schema, analyzer.class_registry()).is_none());
+    assert!(try_build_document_query(body(&app, 0), &Documents::of(&app), None).is_none());
     assert_eq!(refusals(app), Vec::<String>::new());
 }

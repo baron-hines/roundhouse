@@ -1,0 +1,31 @@
+# What a compiled query of a document calls (query.rb).
+module MongoidQuery
+  def self.string: (untyped value) -> untyped
+  def self.number: (untyped value) -> untyped
+  def self.whole: (Float number) -> (Integer | Float)
+  def self.number_of_text: (String text, untyped given) -> untyped
+  def self.decimal: (untyped value) -> untyped
+  def self.boolean: (untyped value) -> untyped
+  def self.time: (untyped value) -> untyped
+  def self.date: (untyped value) -> untyped
+  def self.day: (Time time) -> Time
+  def self.id: (untyped value) -> untyped
+  def self.plain: (untyped value) -> untyped
+  def self.refused: (untyped value) -> nil
+  def self.cast: (String type, untyped value) -> untyped
+  def self.list: (untyped value) -> Array[untyped]
+  def self.listed: (untyped value) -> Array[untyped]
+  def self.count: (String name, Hash[String, untyped] filter) -> Integer
+  def self.exists?: (String name, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip) -> bool
+  def self.held: (untyped stored) -> untyped
+  def self.taken?: (String name, Hash[String, untyped] filter, bool new_record, untyped id) -> bool
+  def self.narrow: (Hash[String, untyped] filter, String field, untyped value) -> Hash[String, untyped]
+  def self.find_by: (String model, String name, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, Integer limit, Array[Array[untyped]] asked) -> BSON::Document
+  def self.find: (String model, String name, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, Integer limit, untyped id) -> BSON::Document
+  def self.id_exists?: (String name, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, untyped id) -> bool
+  def self.values: (String name, Array[String] fields, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, Integer limit) -> Array[Array[untyped]]
+  def self.pluck: (String name, String field, String type, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, Integer limit) -> Array[untyped]
+  def self.pluck_rows: (String name, Array[String] fields, Array[String] types, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, Integer limit) -> Array[Array[untyped]]
+  def self.distinct: (String name, String field, String type, Hash[String, untyped] filter) -> Array[untyped]
+  def self.read: (String type, untyped value) -> untyped
+end

@@ -83,6 +83,23 @@ module Mongoid
       MongoDriver.first(collection(name), filter)
     end
 
+    # The first one the server has. Sends no limit but the one it is given, and neither do Mongoid's find and find_by.
+    def self.first(name, filter, sort, skip, limit)
+      MongoDriver.first_of(collection(name), filter, sort, skip, limit)
+    end
+
+    # Yields the documents with their _id and `fields` only.
+    def self.read(name, filter, sort, skip, limit, fields, &block)
+      MongoDriver.read(collection(name), filter, sort, skip, limit, fields, &block)
+      nil
+    end
+
+    def self.exists?(name, filter, sort, skip)
+      found = false
+      read(name, filter, sort, skip, 1, ["_id"]) { |_doc| found = true }
+      found
+    end
+
     # An empty sort, a skip of 0 and a limit of 0 ask for nothing.
     def self.each(name, filter, sort, skip, limit, &block)
       MongoDriver.each(collection(name), filter, sort, skip, limit, &block)

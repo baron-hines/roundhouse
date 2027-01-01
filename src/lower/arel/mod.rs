@@ -15,16 +15,19 @@
 //!                those route to runtime fallback in Phase 2.
 //! - `document` — `try_build_document_query`: the same for a query
 //!                of a Mongoid document, which no SQL visitor takes.
+//! - `document_visitor` — `DocumentVisitor`: that query as the filter,
+//!                sort and projection documents `Mongoid::Store` takes.
 
 pub mod build;
 pub mod document;
+pub(crate) mod document_visitor;
 pub mod ir;
 mod optimization;
 pub mod visitor;
 mod ruby_values;
 
 pub use build::{try_build_arel, try_build_arel_with_assocs};
-pub use document::try_build_document_query;
+pub use document::{Documents, try_build_document_query};
 pub use optimization::QueryOptimization;
 pub use ir::{
     ArelOp, Assignment, ColRef, ColumnSpec, CompareOp, Delete, Direction, DocumentQuery, Insert, Join, JoinKind, LimitSpec,

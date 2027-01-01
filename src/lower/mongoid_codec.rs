@@ -24,6 +24,9 @@
 //! With them come the three reads of `Mongoid::Store` the runtime can't make without knowing the model:
 //! `self._adapter_all`, `self._adapter_find_by_id(id)` and `self._adapter_count`. `runtime/ruby/mongoid/document.rb` calls
 //! them where a row's model has those that send SQL.
+//!
+//! And the four that answer a query with documents, which `lower::arel::document_visitor` calls: `self.__query`,
+//! `self.__query_first`, `self.__query_by` and `self.__query_find`.
 
 use std::fmt::Write;
 
@@ -45,10 +48,34 @@ const ALL: &str = "_adapter_all";
 const FIND: &str = "_adapter_find_by_id";
 const COUNT: &str = "_adapter_count";
 
+/// The documents a filter matches.
+pub(crate) const QUERY: &str = "__query";
+/// The first of them, or nil.
+pub(crate) const QUERY_FIRST: &str = "__query_first";
+/// The first with the values of a `find_by`, or an error.
+pub(crate) const QUERY_BY: &str = "__query_by";
+/// The one with an id, or an error.
+pub(crate) const QUERY_FIND: &str = "__query_find";
+
+/// What a query called on a document's class answers, and nothing for another name.
+pub(crate) fn query_answer(model: &ClassId, name: &str) -> Option<Ty> {
+    let one = Ty::Class { id: model.clone(), args: vec![].into() };
+    match name {
+        QUERY => Some(Ty::Array { elem: one.into() }),
+        QUERY_FIRST => Some(Ty::Union { variants: vec![one, Ty::Nil].into() }),
+        QUERY_BY | QUERY_FIND => Some(one),
+        _ => None,
+    }
+}
+
+/// The methods [`query_answer`] knows.
+pub(crate) const QUERIES: [&str; 4] = [QUERY, QUERY_FIRST, QUERY_BY, QUERY_FIND];
+
 /// Whether a document has a generated method or instance variable of this name, which the app then can't give it.
 pub(crate) fn is_generated(name: &str) -> bool {
     matches!(name, ENCODE | DECODE | LOAD | RELOAD | APPLY_FIXED_DEFAULTS | APPLY_LATE_DEFAULTS | STORED | WRITTEN | KEEP | "__kept" | "__given")
         || matches!(name, CHANGED | REMOVED | HELD | SETTLE)
+        || QUERIES.contains(&name)
         || name.starts_with("__default_")
 }
 
@@ -98,13 +125,31 @@ fn source(model: &Model, table: &Table) -> String {
     let collection = table.name.as_str();
     line!("def self.{ALL}\nfound = []\nMongoid::Store.each({collection:?}, {{}}, {{}}, 0, 0) {{ |doc| found.push({DECODE}(doc)) }}\nfound\nend");
     line!("def self.{FIND}(id)\ndoc = Mongoid::Store.find_one({collection:?}, {{ \"_id\" => id }})\ndoc.nil? ? nil : {DECODE}(doc)\nend");
-    line!("def self.{COUNT}\nMongoid::Store.count({collection:?}, {{}})\nend\nend");
+    line!("def self.{COUNT}\nMongoid::Store.count({collection:?}, {{}})\nend");
+    line!("def self.{QUERY}(filter, sort, skip, limit)\nfound = []\nMongoid::Store.each({collection:?}, filter, sort, skip, limit) {{ |doc| found.push({DECODE}(doc)) }}\nfound\nend");
+    line!("def self.{QUERY_FIRST}(filter, sort, skip)\ndoc = Mongoid::Store.first({collection:?}, filter, sort, skip, 1)\ndoc.nil? ? nil : {DECODE}(doc)\nend");
+    let class = model.name.0.as_str();
+    line!("def self.{QUERY_BY}(filter, sort, skip, limit, asked)\n{DECODE}(MongoidQuery.find_by({class:?}, {collection:?}, filter, sort, skip, limit, asked))\nend");
+    line!("def self.{QUERY_FIND}(filter, sort, skip, limit, id)\n{DECODE}(MongoidQuery.find({class:?}, {collection:?}, filter, sort, skip, limit, id))\nend\nend");
     src
 }
 
 fn signature(model: &Model, name: &str) -> Ty {
     let class = |id: ClassId| Ty::Class { id, args: vec![].into() };
     let document = || class(ClassId(Symbol::from("BSON::Document")));
+    if let Some(answer) = query_answer(&model.name, name) {
+        let hash = || Ty::Hash { key: Ty::Str.into(), value: Ty::Untyped.into() };
+        let mut params = vec![(Symbol::from("filter"), hash()), (Symbol::from("sort"), hash()), (Symbol::from("skip"), Ty::Int)];
+        if name != QUERY_FIRST {
+            params.push((Symbol::from("limit"), Ty::Int));
+        }
+        match name {
+            QUERY_BY => params.push((Symbol::from("asked"), Ty::Array { elem: Ty::Array { elem: Ty::Untyped.into() }.into() })),
+            QUERY_FIND => params.push((Symbol::from("id"), Ty::Untyped)),
+            _ => {}
+        }
+        return fn_sig(params, answer);
+    }
     match name {
         ENCODE => fn_sig(vec![], document()),
         DECODE => fn_sig(vec![(Symbol::from("doc"), document())], class(model.name.clone())),

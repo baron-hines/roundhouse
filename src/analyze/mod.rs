@@ -954,6 +954,13 @@ impl Analyzer {
                 cls.instance_methods.entry(name).or_insert(Ty::Untyped);
                 cls.instance_methods.entry(writer).or_insert(Ty::Untyped);
             }
+            // What `lower::document_queries` writes in place of a document's query.
+            if !model.storage.is_relational() {
+                for name in crate::lower::mongoid_codec::QUERIES {
+                    let answer = crate::lower::mongoid_codec::query_answer(&model.name, name).expect("a query's answer");
+                    cls.class_methods.insert(Symbol::from(name), answer);
+                }
+            }
             // `attachable_sgid` — the signed GlobalID an
             // `ActionText::Attachable` model mints. Registered for every
             // model rather than only the attachable ones: this walk has
@@ -1336,6 +1343,9 @@ impl Analyzer {
             for (method, ty) in ROUTED_SCOPE_METHODS {
                 base.class_methods.entry(Symbol::from(*method)).or_insert(ty.clone());
             }
+        }
+        if app.models.iter().any(|model| !model.storage.is_relational()) {
+            classes.insert(ClassId(Symbol::from(crate::lower::arel::document_visitor::RUNTIME)), crate::lower::document_queries::runtime());
         }
         registry::ar::register_action_text(&mut classes);
         registry::ar::register_action_cable(&mut classes);

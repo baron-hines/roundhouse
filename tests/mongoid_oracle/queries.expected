@@ -1,0 +1,1671 @@
+Recorded by queries.rb. Don't edit.
+
+== where
+  find {name: "a"}
+a name: ["a"]
+  find {name: "a"}
+by a String key: ["a"]
+  find {name: "a"}
+a Symbol for text: ["a"]
+  find {tons: 10, rank: 5}
+two fields: ["a"]
+  find {tons: 10, rank: 5}
+two calls: ["a"]
+  find {tons: 10, $and: [{tons: 20}]}
+one field twice: []
+  find {tons: 10, $and: [{tons: 20}, {tons: 30}], name: "a"}
+one field three times: []
+  find {tons: nil}
+nil: ["b", "d"]
+  find {tons: 10}
+text for a number: ["a", "f"]
+  find {tons: "abc"}
+text that is none: []
+  find {tons: ""}
+blank for a number: []
+  find {tons: 10.5}
+a number with a part: []
+  find {tons: 10}
+a whole Float: ["a", "f"]
+  find {rt: 1.5}
+a Float: ["a"]
+  find {rt: 2}
+a whole number for a Float: ["c"]
+  find {rt: 1.5}
+by the stored name: ["a"]
+  find {name: "1"}
+a number for text: []
+  find {sealed: true}
+true: ["a"]
+  find {sealed: true}
+text for true: ["a"]
+  find {sealed: false}
+false: ["b"]
+  find {_id: id 000000000000000000000001}
+an id's text: ["a"]
+  find {_id: id 000000000000000000000001}
+_id: ["a"]
+  find {_id: "nope"}
+text that is no id: []
+  find {_id: nil}
+no id: []
+  find {owner: id 000000000000000000000001}
+another's id: ["a"]
+  find {tons: [10, 20]}
+a list: []
+  find {_id: [id 000000000000000000000001]}
+a list of ids: []
+  find {tags: "bulk"}
+one of a list: ["a", "c", "f"]
+  find {tags: ["dry", "bulk"]}
+a whole list: ["c", "f"]
+  find {tags: ["bulk", "dry"]}
+in another order: []
+  find {tags: []}
+an empty list: ["d"]
+  find {tags: ["a", 1, nil, 1.5]}
+a list with a number: []
+  find {extra: {a: 1, b: [1]}}
+a whole Hash: ["a"]
+  find {due: time 2026-01-02T03:04:05.000Z}
+a Time: ["a"]
+  find {due: time 2026-01-02T03:04:05.000Z}
+a Time's text: ["a"]
+  find {day: time 2026-01-02T00:00:00.000Z}
+a Date: ["a"]
+  find {day: time 2026-01-02T00:00:00.000Z}
+a Date's text: ["a"]
+  find {stamp: time 2026-01-02T03:04:05.000Z}
+a DateTime: ["a"]
+  find {price: decimal 1.5}
+a decimal: ["a"]
+  find {price: decimal 1.5}
+a decimal's text: ["a"]
+  find {name: "z"}
+nothing like it: []
+  find {name: "c"}
+a record found: ["000000000000000000000003", 30, 2.0, ["dry", "bulk"], true, false]
+
+== operators
+  find {tons: {$gt: 10}}
+:tons.gt: ["c", "e"]
+  find {tons: {$gte: 20}}
+:tons.gte: ["c", "e"]
+  find {tons: {$lt: 20}}
+:tons.lt: ["a", "f"]
+  find {tons: {$lte: 20}}
+:tons.lte: ["a", "e", "f"]
+  find {tons: {$ne: 10}}
+:tons.ne: ["b", "c", "d", "e"]
+  find {tons: {$ne: nil}}
+:tons.ne nil: ["a", "c", "e", "f"]
+  find {tons: {$gt: nil}}
+:tons.gt nil: []
+  find {tons: {$gt: 10}}
+:tons.gt text: ["c", "e"]
+  find {tons: {$gt: 10}}
+$gt: ["c", "e"]
+  find {tons: {$gte: 10, $lt: 30}}
+$gte and $lt: ["a", "e", "f"]
+  find {tons: {$gt: 10}}
+gt: ["c", "e"]
+  find {tons: {$gte: 20}}
+gte: ["c", "e"]
+  find {tons: {$lt: 20}}
+lt: ["a", "f"]
+  find {tons: {$lte: 20}}
+lte: ["a", "e", "f"]
+  find {tons: {$ne: 10}}
+ne: ["b", "c", "d", "e"]
+  find {tons: {$gt: 10, $lt: 30}}
+gt and lt, chained: ["e"]
+  find {tons: {$gt: 10}, $and: [{tons: {$gt: 20}}]}
+gt twice: ["c"]
+  find {tons: {$gt: 5}, $and: [{tons: 10}]}
+gt and an equality: ["a", "f"]
+  find {due: {$gt: time 2026-01-01T00:00:00.000Z}}
+gt of a time: ["a"]
+  find {day: {$lte: time 2026-01-02T00:00:00.000Z}}
+lte of a day: ["a"]
+
+== in and nin
+  find {tons: {$in: [10, 30]}}
+:tons.in: ["a", "c", "f"]
+  find {tons: {$in: [10, 30]}}
+:tons.in text: ["a", "c", "f"]
+  find {tons: {$in: [nil, 20]}}
+:tons.in nil: ["b", "d", "e"]
+  find {tons: {$in: []}}
+:tons.in nothing: []
+  find {tons: {$nin: [10]}}
+:tons.nin: ["b", "c", "d", "e"]
+  find {tons: {$nin: [nil, 20]}}
+:tons.nin nil: ["a", "c", "f"]
+  find {tons: {$nin: []}}
+:tons.nin nothing: ["a", "b", "c", "d", "e", "f"]
+  find {name: {$in: ["a", "b"]}}
+$in: ["a", "b"]
+  find {name: {$nin: ["a", "b"]}}
+$nin: ["c", "d", "e", "f"]
+  find {name: {$in: ["a", "b"]}}
+in: ["a", "b"]
+  find {tons: {$in: [10]}}
+in one: ["a", "f"]
+  find {tons: {$in: [nil]}}
+in nil: ["b", "d"]
+  find {name: {$in: ["a", "b"]}}
+any_in: ["a", "b"]
+  find {name: {$nin: ["a", "b"]}}
+nin: ["c", "d", "e", "f"]
+  find {name: {$nin: ["a"]}}
+nin one: ["b", "c", "d", "e", "f"]
+  find {tons: {$in: [10]}, $and: [{tons: {$in: [10, 20]}}]}
+in twice: ["a", "f"]
+  find {tons: {$in: [10, 20], $nin: [20]}}
+in and nin: ["a", "f"]
+  find {_id: {$in: [id 000000000000000000000001, "nope"]}}
+ids in: ["a"]
+  find {tags: {$in: ["dry", "none"]}}
+tags in: ["c"]
+  find {tons: {$in: [10, 20]}}
+:tons.in a variable: ["a", "e", "f"]
+  find {tons: {$in: [10, 20]}}
+in a variable: ["a", "e", "f"]
+  find {tons: {$nin: [10, 20]}}
+nin a variable: ["b", "c", "d"]
+  find {name: {$in: ["a"]}}
+in one variable: ["a"]
+  find {name: {$in: ["a", "b"]}}
+in a list of variables: ["a", "b"]
+  find {name: {$in: ["1", nil]}}
+in other values: []
+  find {tons: {$in: [nil]}}
+in a nil variable: ["b", "d"]
+
+== order
+  find {} sort {rank: 1}
+order(rank: 1): ["f", "c", "d", "e", "b", "a"]
+  find {} sort {rank: -1}
+order(rank: :desc): ["a", "b", "e", "d", "c", "f"]
+  find {} sort {rank: -1}
+order("rank desc"): ["a", "b", "e", "d", "c", "f"]
+  find {} sort {tons: 1, name: -1}
+order_by(tons: 1, name: -1): ["d", "b", "f", "a", "e", "c"]
+  find {} sort {tons: 1, _id: -1}
+order, twice: ["d", "b", "f", "a", "e", "c"]
+  find {} sort {rt: 1, _id: 1}
+order by a stored name: ["b", "d", "e", "f", "a", "c"]
+  find {} sort {rank: -1, tons: 1}
+one field twice: ["a", "b", "e", "d", "c", "f"]
+  find {tons: 10} sort {rank: -1}
+where and order: ["a", "f"]
+
+== skip and limit
+  find {} sort {_id: 1} limit 2
+limit: ["a", "b"]
+  find {} sort {_id: 1} skip 4
+skip: ["e", "f"]
+  find {} sort {_id: 1} skip 4
+offset: ["e", "f"]
+  find {} sort {_id: 1} skip 1 limit 2
+skip and limit: ["b", "c"]
+  find {} sort {_id: 1} skip 10
+skip past the last: []
+  find {} sort {_id: 1} limit 1
+limit, twice: ["a"]
+  find {tons: {$ne: nil}} sort {name: -1} skip 1 limit 2
+where, order, skip and limit: ["e", "c"]
+
+== first
+  find {} sort {_id: 1} limit 1
+first: "a"
+  find {tons: 10} sort {_id: 1} limit 1
+where.first: "a"
+  find {name: "z"} sort {_id: 1} limit 1
+where.first of none: "none"
+  find {} sort {rank: 1} limit 1
+order.first: "f"
+  find {} sort {_id: 1} skip 1 limit 1
+skip.first: "b"
+  find {} sort {_id: 1} limit 1
+limit.first: "a"
+  find {} sort {_id: 1} limit 2
+first(2): ["a", "b"]
+  find {} sort {rank: -1} limit 2
+order.first(2): ["a", "b"]
+  find {} sort {_id: 1} limit 3
+limit(2).first(3): ["a", "b", "c"]
+  find {name: "z"} sort {_id: 1} limit 2
+where.first(2) of none: []
+
+== last
+  find {} sort {_id: -1} limit 1
+last: "f"
+  find {tons: 10} sort {_id: -1} limit 1
+where.last: "f"
+  find {name: "z"} sort {_id: -1} limit 1
+where.last of none: "none"
+  find {} sort {rank: -1} limit 1
+order.last: "a"
+  find {} sort {tons: -1, rank: 1} limit 1
+order by two.last: "c"
+  find {} sort {_id: -1} skip 1 limit 1
+skip.last: "e"
+  find {} sort {_id: -1} limit 1
+limit.last: "f"
+  find {} sort {_id: -1} limit 2
+last(2): ["e", "f"]
+  find {} sort {rank: 1} limit 2
+order.last(2): ["c", "f"]
+  find {} sort {_id: -1} skip 1 limit 2
+skip.last(2): ["d", "e"]
+
+== count
+  count {}
+count: 6
+  count {tons: 10}
+where.count: 2
+  count {name: "z"}
+where.count of none: 0
+  count {}
+limit.count: 6
+  count {}
+skip.count: 6
+  count {}
+order.count: 6
+  count {tons: 10}
+where.size: 2
+  count {}
+limit.length: 6
+
+== exists?
+  find {} limit 1 read _id
+exists?: true
+  find {tons: 10} limit 1 read _id
+where.exists?: true
+  find {name: "z"} limit 1 read _id
+where.exists? of none: false
+  find {} skip 5 limit 1 read _id
+skip(5).exists?: true
+  find {} skip 6 limit 1 read _id
+skip(6).exists?: false
+  find {} limit 1 read _id
+limit.exists?: true
+  find {} sort {rank: 1} limit 1 read _id
+order.exists?: true
+  find {_id: id 000000000000000000000001} limit 1 read _id
+exists?(an id's text): true
+  find {_id: "nope"} limit 1 read _id
+exists?(text that is no id): false
+  find {name: "c"} limit 1 read _id
+exists?(name: "c"): true
+  find {tons: 10, name: "c"} limit 1 read _id
+where.exists?(name: "c"): false
+  find {_id: id 000000000000000000000001} limit 1 read _id
+exists?(an id): true
+exists?(a nil variable): false
+
+== find
+  find {_id: id 000000000000000000000001}
+find: "a"
+  find {tons: 10, _id: id 000000000000000000000001}
+where.find: "a"
+  find {_id: id 000000000000000000000001} sort {rank: 1}
+order.find: "a"
+  find {tons: 20, _id: id 000000000000000000000001}
+where.find of another: raises Mongoid::Errors::DocumentNotFound
+
+message:
+  Document(s) not found for class Crate with id(s) 000000000000000000000001.
+summary:
+  When calling Crate.find with an id or array of ids, each parameter must match a document in the database or this error will be raised. The search was for the id(s): 000000000000000000000001 ... (1 total) and the following ids were not found: 000000000000000000000001.
+resolution:
+  Search for an id that is in the database or set the Mongoid.raise_not_found_error configuration option to false, which will cause nil to be returned instead of raising this error when searching for a single id, or only the matched documents when searching for multiples.
+  find {tons: 20, _id: "nope"}
+where.find of no id: raises Mongoid::Errors::DocumentNotFound
+
+message:
+  Document(s) not found for class Crate with id(s) nope.
+summary:
+  When calling Crate.find with an id or array of ids, each parameter must match a document in the database or this error will be raised. The search was for the id(s): nope ... (1 total) and the following ids were not found: nope.
+resolution:
+  Search for an id that is in the database or set the Mongoid.raise_not_found_error configuration option to false, which will cause nil to be returned instead of raising this error when searching for a single id, or only the matched documents when searching for multiples.
+where.find of nil: raises Mongoid::Errors::InvalidFind
+
+message:
+  Calling Document.find with nil is invalid.
+summary:
+  Document.find expects the parameters to be 1 or more ids, and will return a single document if 1 id is provided, otherwise an array of documents if multiple ids are provided.
+resolution:
+  Most likely this is caused by passing parameters directly through to the find, and the parameter either is not present or the key from which it is accessed is incorrect.
+
+== find_by
+  find {name: "b"}
+find_by: "b"
+  find {name: "b"}
+find_by!: "b"
+  find {tons: 10, rank: 5}
+two fields: "a"
+  find {tons: 20}
+text for a number: "e"
+  find {tons: {$gt: 20}}
+an operator: "c"
+  find {tons: 10, name: "f"}
+where.find_by: "f"
+  find {tons: 10} sort {rank: 1}
+order.find_by: "f"
+  find {tons: 10} sort {_id: 1} skip 1
+skip.find_by: "f"
+  find {rt: 1.5}
+by a stored name: "a"
+  find {name: "z"}
+none: raises Mongoid::Errors::DocumentNotFound
+
+message:
+  Document not found for class Crate with attributes {name: "z"}.
+summary:
+  When calling Crate.find_by with a hash of attributes, all attributes provided must match a document in the database or this error will be raised.
+resolution:
+  Search for attributes that are in the database or set the Mongoid.raise_not_found_error configuration option to false, which will cause nil to be returned instead of raising this error.
+  find {tons: 11, name: nil}
+none, by text for a number: raises Mongoid::Errors::DocumentNotFound
+
+message:
+  Document not found for class Crate with attributes {tons: "11", name: nil}.
+summary:
+  When calling Crate.find_by with a hash of attributes, all attributes provided must match a document in the database or this error will be raised.
+resolution:
+  Search for attributes that are in the database or set the Mongoid.raise_not_found_error configuration option to false, which will cause nil to be returned instead of raising this error.
+  find {tons: 10, name: "b"}
+none, under a where: raises Mongoid::Errors::DocumentNotFound
+
+message:
+  Document not found for class Crate with attributes {name: "b"}.
+summary:
+  When calling Crate.find_by with a hash of attributes, all attributes provided must match a document in the database or this error will be raised.
+resolution:
+  Search for attributes that are in the database or set the Mongoid.raise_not_found_error configuration option to false, which will cause nil to be returned instead of raising this error.
+  find {name: "z", tons: 11}
+none, by variables: raises Mongoid::Errors::DocumentNotFound
+
+message:
+  Document not found for class Crate with attributes {name: "z", "tons" => 11}.
+summary:
+  When calling Crate.find_by with a hash of attributes, all attributes provided must match a document in the database or this error will be raised.
+resolution:
+  Search for attributes that are in the database or set the Mongoid.raise_not_found_error configuration option to false, which will cause nil to be returned instead of raising this error.
+
+== pluck
+  find {} sort {_id: 1} read name
+pluck(:name): ["a", "b", "c", "d", "e", "f", "g"]
+  find {} sort {_id: 1} read tons
+pluck(:tons): [10, nil, 30, nil, 20, 10, 70]
+  find {} sort {_id: 1} read rt
+pluck(:rate): [1.5, nil, 2.0, nil, nil, nil, nil]
+  find {} sort {_id: 1} read rt
+pluck(:rt): [1.5, nil, 2.0, nil, nil, nil, nil]
+  find {} sort {_id: 1} read sealed
+pluck(:sealed): [true, false, nil, nil, nil, nil, nil]
+  find {} sort {_id: 1} read tags
+pluck(:tags): [["bulk"], nil, ["dry", "bulk"], [], nil, ["bulk", ["dry", "bulk"]], nil]
+  find {} sort {_id: 1} limit 2 read _id
+pluck(:id): ["000000000000000000000001", "000000000000000000000002"]
+  find {} sort {_id: 1} limit 2 read price
+pluck(:price): ["1.5", "nil"]
+  find {} sort {_id: 1} limit 2 read day
+pluck(:day): ["2026-01-02", "nil"]
+  find {} sort {_id: 1} limit 2 read due
+pluck(:due): ["2026-01-02T03:04:05Z", "nil"]
+  find {} sort {_id: 1} read name, rt
+pluck(:name, :rate): [["a", 1.5], ["b", nil], ["c", 2.0], ["d", nil], ["e", nil], ["f", nil], ["g", nil]]
+  find {} sort {_id: 1} skip 2 limit 2 read tons
+pluck, skip and limit: [30, nil]
+  find {name: "z"} read name
+where.pluck of none: []
+  find {} read name
+pluck on the class: ["a", "b", "c", "d", "e", "f", "g"]
+  find {name: "g"} read tons
+a value of another type: [70]
+
+== distinct
+  distinct name {}
+distinct(:name): ["a", "b", "c", "d", "e", "f", "g"]
+  distinct rank {}
+distinct(:rank): [1, 2, 3, 4, 5]
+  distinct tons {}
+distinct(:tons): ["", "10", "20", "30", "70"]
+  distinct rt {}
+distinct(:rate): ["", "1.5", "2.0"]
+  distinct name {tons: 10}
+where.distinct: ["a", "f"]
+  distinct rank {}
+limit.distinct: [1, 2, 3, 4, 5]
+  distinct tags {}
+distinct(:tags): ["\"bulk\"", "\"dry\"", "[\"dry\", \"bulk\"]"]
+  distinct _id {}
+distinct(:id): ["000000000000000000000001", "000000000000000000000002", "000000000000000000000003", "000000000000000000000004", "000000000000000000000005", "000000000000000000000006", "000000000000000000000007"]
+
+== what a list answers
+  find {name: "a"} limit 1 read _id
+empty?: false
+  find {name: "z"} limit 1 read _id
+empty? of none: true
+  find {name: "a"}
+any?: true
+  find {name: "z"} limit 1 read _id
+present?: false
+  find {name: "a"}
+to_a: 1
+  find {} sort {_id: 1} limit 2
+each_with_index: ["a0", "b1"]
+  find {} sort {_id: 1}
+select with a block: ["a", "f"]
+  find {tons: 10}
+sum with a block: 20
+  find {tons: {$gt: 10}} sort {name: 1}
+each: ["c", "e"]
+
+== casts to String
+ nil
+  find {name: nil}
+   0
+ text
+  find {name: "abc"}
+   0
+ blank
+  find {name: ""}
+   0
+ a space
+  find {name: " "}
+   0
+ "1.0"
+  find {name: "1.0"}
+   0
+ "1.5"
+  find {name: "1.5"}
+   0
+ "1e3"
+  find {name: "1e3"}
+   0
+ "0x1f"
+  find {name: "0x1f"}
+   0
+ "1_000"
+  find {name: "1_000"}
+   0
+ "-3"
+  find {name: "-3"}
+   0
+ "true"
+  find {name: "true"}
+   0
+ "no"
+  find {name: "no"}
+   0
+ 1
+  find {name: "1"}
+   0
+ 0
+  find {name: "0"}
+   0
+ 1.0
+  find {name: "1.0"}
+   0
+ 1.5
+  find {name: "1.5"}
+   0
+ a decimal
+  find {name: "2.5"}
+   0
+ a round decimal
+  find {name: "100.0"}
+   0
+ true
+  find {name: "true"}
+   0
+ false
+  find {name: "false"}
+   0
+ a Time
+  find {name: "2026-01-02 03:04:05 UTC"}
+   0
+ a Time in a zone
+  find {name: "2026-01-02 23:00:00 -0500"}
+   0
+ a Date
+  find {name: "2026-01-02"}
+   0
+ a DateTime
+  find {name: "2026-01-02T23:00:00-05:00"}
+   0
+ a day's text
+  find {name: "2026-01-02"}
+   0
+ a time's text
+  find {name: "2026-01-02 03:04:05"}
+   0
+ a time's text in a zone
+  find {name: "2026-01-02T23:00:00-05:00"}
+   0
+ an id
+  find {name: "000000000000000000000001"}
+   0
+ an id's text
+  find {name: "000000000000000000000001"}
+   0
+ a list
+  find {name: ["1", "2", nil]}
+   0
+ a list in a list
+  find {name: ["1", ["2"]]}
+   0
+ an empty list
+  find {name: []}
+   0
+ "12"
+  find {name: "12"}
+   0
+ " 12 "
+  find {name: " 12 "}
+   0
+ "12."
+  find {name: "12."}
+   0
+ "010"
+  find {name: "010"}
+   0
+
+== casts to Integer
+ nil
+  find {tons: nil}
+   2
+ text
+  find {tons: "abc"}
+   0
+ blank
+  find {tons: ""}
+   0
+ a space
+  find {tons: " "}
+   0
+ "1.0"
+  find {tons: 1}
+   0
+ "1.5"
+  find {tons: 1.5}
+   0
+ "1e3"
+  find {tons: 1000}
+   0
+ "0x1f"
+  find {tons: 31}
+   0
+ "1_000"
+  find {tons: 1000}
+   0
+ "-3"
+  find {tons: -3}
+   0
+ "true"
+  find {tons: "true"}
+   0
+ "no"
+  find {tons: "no"}
+   0
+ 1
+  find {tons: 1}
+   0
+ 0
+  find {tons: 0}
+   0
+ 1.0
+  find {tons: 1}
+   0
+ 1.5
+  find {tons: 1.5}
+   0
+ a decimal
+  find {tons: 2.5}
+   0
+ a round decimal
+  find {tons: 100}
+   0
+ true
+  find {tons: true}
+   0
+ false
+  find {tons: false}
+   0
+ a Time
+  find {tons: 1767323045}
+   0
+ a Time in a zone
+  find {tons: 1767412800}
+   0
+ a Date
+  find {tons: time 2026-01-02T00:00:00.000Z}
+   0
+ a DateTime
+  find {tons: 1767412800}
+   0
+ a day's text
+  find {tons: "2026-01-02"}
+   0
+ a time's text
+  find {tons: "2026-01-02 03:04:05"}
+   0
+ a time's text in a zone
+  find {tons: "2026-01-02T23:00:00-05:00"}
+   0
+ an id
+  find {tons: 1}
+   0
+ an id's text
+  find {tons: 1}
+   0
+ a list
+  find {tons: [1, 2, nil]}
+   0
+ a list in a list
+  find {tons: [1, [2]]}
+   0
+ an empty list
+  find {tons: []}
+   0
+ "12"
+  find {tons: 12}
+   0
+ " 12 "
+  find {tons: 12}
+   0
+ "12."
+  find {tons: 12}
+   0
+ "010"
+  find {tons: 8}
+   0
+
+== casts to Float
+ nil
+  find {rt: nil}
+   5
+ text
+  find {rt: "abc"}
+   0
+ blank
+  find {rt: ""}
+   0
+ a space
+  find {rt: " "}
+   0
+ "1.0"
+  find {rt: 1}
+   0
+ "1.5"
+  find {rt: 1.5}
+   1
+ "1e3"
+  find {rt: 1000}
+   0
+ "0x1f"
+  find {rt: 31}
+   0
+ "1_000"
+  find {rt: 1000}
+   0
+ "-3"
+  find {rt: -3}
+   0
+ "true"
+  find {rt: "true"}
+   0
+ "no"
+  find {rt: "no"}
+   0
+ 1
+  find {rt: 1}
+   0
+ 0
+  find {rt: 0}
+   0
+ 1.0
+  find {rt: 1}
+   0
+ 1.5
+  find {rt: 1.5}
+   1
+ a decimal
+  find {rt: 2.5}
+   0
+ a round decimal
+  find {rt: 100}
+   0
+ true
+  find {rt: true}
+   0
+ false
+  find {rt: false}
+   0
+ a Time
+  find {rt: 1767323045}
+   0
+ a Time in a zone
+  find {rt: 1767412800}
+   0
+ a Date
+  find {rt: time 2026-01-02T00:00:00.000Z}
+   0
+ a DateTime
+  find {rt: 1767412800}
+   0
+ a day's text
+  find {rt: "2026-01-02"}
+   0
+ a time's text
+  find {rt: "2026-01-02 03:04:05"}
+   0
+ a time's text in a zone
+  find {rt: "2026-01-02T23:00:00-05:00"}
+   0
+ an id
+  find {rt: 1}
+   0
+ an id's text
+  find {rt: 1}
+   0
+ a list
+  find {rt: [1, 2, nil]}
+   0
+ a list in a list
+  find {rt: [1, [2]]}
+   0
+ an empty list
+  find {rt: []}
+   0
+ "12"
+  find {rt: 12}
+   0
+ " 12 "
+  find {rt: 12}
+   0
+ "12."
+  find {rt: 12}
+   0
+ "010"
+  find {rt: 8}
+   0
+
+== casts to BigDecimal
+ nil
+  find {price: nil}
+   6
+ text
+  find {price: "abc"}
+   0
+ blank
+  find {price: ""}
+   0
+ a space
+  find {price: " "}
+   0
+ "1.0"
+  find {price: decimal 1.0}
+   0
+ "1.5"
+  find {price: decimal 1.5}
+   1
+ "1e3"
+  find {price: decimal 1E+3}
+   0
+ "0x1f"
+   raises BSON::Error::InvalidDecimal128String
+ "1_000"
+   raises BSON::Error::InvalidDecimal128String
+ "-3"
+  find {price: decimal -3}
+   0
+ "true"
+  find {price: "true"}
+   0
+ "no"
+  find {price: "no"}
+   0
+ 1
+  find {price: decimal 1}
+   0
+ 0
+  find {price: decimal 0}
+   0
+ 1.0
+  find {price: decimal 1.0}
+   0
+ 1.5
+  find {price: decimal 1.5}
+   1
+ a decimal
+  find {price: decimal 2.5}
+   0
+ a round decimal
+  find {price: decimal 1E+2}
+   0
+ true
+  find {price: true}
+   0
+ false
+  find {price: false}
+   0
+ a Time
+  find {price: time 2026-01-02T03:04:05.000Z}
+   0
+ a Time in a zone
+  find {price: time 2026-01-03T04:00:00.000Z}
+   0
+ a Date
+  find {price: time 2026-01-02T00:00:00.000Z}
+   0
+ a DateTime
+  find {price: time 2026-01-03T04:00:00.000Z}
+   0
+ a day's text
+  find {price: "2026-01-02"}
+   0
+ a time's text
+  find {price: "2026-01-02 03:04:05"}
+   0
+ a time's text in a zone
+  find {price: "2026-01-02T23:00:00-05:00"}
+   0
+ an id
+  find {price: id 000000000000000000000001}
+   0
+ an id's text
+  find {price: decimal 1}
+   0
+ a list
+  find {price: [decimal 1, decimal 2, nil]}
+   0
+ a list in a list
+  find {price: [decimal 1, [decimal 2]]}
+   0
+ an empty list
+  find {price: []}
+   0
+ "12"
+  find {price: decimal 12}
+   0
+ " 12 "
+   raises BSON::Error::InvalidDecimal128String
+ "12."
+  find {price: decimal 12}
+   0
+ "010"
+  find {price: decimal 10}
+   0
+
+== casts to Boolean
+ nil
+  find {sealed: nil}
+   5
+ text
+  find {sealed: "abc"}
+   0
+ blank
+  find {sealed: ""}
+   0
+ a space
+  find {sealed: " "}
+   0
+ "1.0"
+  find {sealed: true}
+   1
+ "1.5"
+  find {sealed: "1.5"}
+   0
+ "1e3"
+  find {sealed: "1e3"}
+   0
+ "0x1f"
+  find {sealed: "0x1f"}
+   0
+ "1_000"
+  find {sealed: "1_000"}
+   0
+ "-3"
+  find {sealed: "-3"}
+   0
+ "true"
+  find {sealed: true}
+   1
+ "no"
+  find {sealed: false}
+   1
+ 1
+  find {sealed: true}
+   1
+ 0
+  find {sealed: false}
+   1
+ 1.0
+  find {sealed: true}
+   1
+ 1.5
+  find {sealed: 1.5}
+   0
+ a decimal
+  find {sealed: decimal 2.5}
+   0
+ a round decimal
+  find {sealed: decimal 1E+2}
+   0
+ true
+  find {sealed: true}
+   1
+ false
+  find {sealed: false}
+   1
+ a Time
+  find {sealed: time 2026-01-02T03:04:05.000Z}
+   0
+ a Time in a zone
+  find {sealed: time 2026-01-03T04:00:00.000Z}
+   0
+ a Date
+  find {sealed: time 2026-01-02T00:00:00.000Z}
+   0
+ a DateTime
+  find {sealed: time 2026-01-03T04:00:00.000Z}
+   0
+ a day's text
+  find {sealed: "2026-01-02"}
+   0
+ a time's text
+  find {sealed: "2026-01-02 03:04:05"}
+   0
+ a time's text in a zone
+  find {sealed: "2026-01-02T23:00:00-05:00"}
+   0
+ an id
+  find {sealed: id 000000000000000000000001}
+   0
+ an id's text
+  find {sealed: "000000000000000000000001"}
+   0
+ a list
+  find {sealed: [true, 2, nil]}
+   0
+ a list in a list
+  find {sealed: [true, ["2"]]}
+   0
+ an empty list
+  find {sealed: []}
+   0
+ "12"
+  find {sealed: "12"}
+   0
+ " 12 "
+  find {sealed: " 12 "}
+   0
+ "12."
+  find {sealed: "12."}
+   0
+ "010"
+  find {sealed: false}
+   1
+
+== casts to Time
+ nil
+  find {due: nil}
+   6
+ text
+  find {due: "abc"}
+   0
+ blank
+  find {due: ""}
+   0
+ a space
+  find {due: " "}
+   0
+ "1.0"
+  find {due: "1.0"}
+   0
+ "1.5"
+  find {due: "1.5"}
+   0
+ "1e3"
+  find {due: "1e3"}
+   0
+ "0x1f"
+  find {due: "0x1f"}
+   0
+ "1_000"
+  find {due: "1_000"}
+   0
+ "-3"
+  find {due: "-3"}
+   0
+ "true"
+  find {due: "true"}
+   0
+ "no"
+  find {due: "no"}
+   0
+ 1
+  find {due: time 1970-01-01T00:00:01.000Z}
+   0
+ 0
+  find {due: time 1970-01-01T00:00:00.000Z}
+   0
+ 1.0
+  find {due: time 1970-01-01T00:00:01.000Z}
+   0
+ 1.5
+  find {due: time 1970-01-01T00:00:01.500Z}
+   0
+ a decimal
+  find {due: time 1970-01-01T00:00:02.500Z}
+   0
+ a round decimal
+  find {due: time 1970-01-01T00:01:40.000Z}
+   0
+ true
+  find {due: true}
+   0
+ false
+  find {due: false}
+   0
+ a Time
+  find {due: time 2026-01-02T03:04:05.000Z}
+   1
+ a Time in a zone
+  find {due: time 2026-01-03T04:00:00.000Z}
+   0
+ a Date
+  find {due: time 2026-01-02T00:00:00.000Z}
+   0
+ a DateTime
+  find {due: time 2026-01-03T04:00:00.000Z}
+   0
+ a day's text
+  find {due: time 2026-01-02T00:00:00.000Z}
+   0
+ a time's text
+  find {due: time 2026-01-02T03:04:05.000Z}
+   1
+ a time's text in a zone
+  find {due: time 2026-01-03T04:00:00.000Z}
+   0
+ an id
+  find {due: id 000000000000000000000001}
+   0
+ an id's text
+  find {due: "000000000000000000000001"}
+   0
+ a list
+  find {due: ["1", time 1970-01-01T00:00:02.000Z, nil]}
+   0
+ a list in a list
+  find {due: ["1", ["2"]]}
+   0
+ an empty list
+  find {due: []}
+   0
+
+== casts to DateTime
+ nil
+  find {stamp: nil}
+   6
+ text
+  find {stamp: "abc"}
+   0
+ blank
+  find {stamp: ""}
+   0
+ a space
+  find {stamp: " "}
+   0
+ "1.0"
+  find {stamp: "1.0"}
+   0
+ "1.5"
+  find {stamp: "1.5"}
+   0
+ "1e3"
+  find {stamp: "1e3"}
+   0
+ "0x1f"
+  find {stamp: "0x1f"}
+   0
+ "1_000"
+  find {stamp: "1_000"}
+   0
+ "-3"
+  find {stamp: "-3"}
+   0
+ "true"
+  find {stamp: "true"}
+   0
+ "no"
+  find {stamp: "no"}
+   0
+ 1
+  find {stamp: time 1970-01-01T00:00:01.000Z}
+   0
+ 0
+  find {stamp: time 1970-01-01T00:00:00.000Z}
+   0
+ 1.0
+  find {stamp: time 1970-01-01T00:00:01.000Z}
+   0
+ 1.5
+  find {stamp: time 1970-01-01T00:00:01.500Z}
+   0
+ a decimal
+  find {stamp: time 1970-01-01T00:00:02.500Z}
+   0
+ a round decimal
+  find {stamp: time 1970-01-01T00:01:40.000Z}
+   0
+ true
+  find {stamp: true}
+   0
+ false
+  find {stamp: false}
+   0
+ a Time
+  find {stamp: time 2026-01-02T03:04:05.000Z}
+   1
+ a Time in a zone
+  find {stamp: time 2026-01-03T04:00:00.000Z}
+   0
+ a Date
+  find {stamp: time 2026-01-02T00:00:00.000Z}
+   0
+ a DateTime
+  find {stamp: time 2026-01-03T04:00:00.000Z}
+   0
+ a day's text
+  find {stamp: time 2026-01-02T00:00:00.000Z}
+   0
+ a time's text
+  find {stamp: time 2026-01-02T03:04:05.000Z}
+   1
+ a time's text in a zone
+  find {stamp: time 2026-01-03T04:00:00.000Z}
+   0
+ an id
+  find {stamp: id 000000000000000000000001}
+   0
+ an id's text
+  find {stamp: "000000000000000000000001"}
+   0
+ a list
+  find {stamp: ["1", time 1970-01-01T00:00:02.000Z, nil]}
+   0
+ a list in a list
+  find {stamp: ["1", ["2"]]}
+   0
+ an empty list
+  find {stamp: []}
+   0
+
+== casts to Date
+ nil
+  find {day: nil}
+   5
+ text
+  find {day: "abc"}
+   0
+ blank
+  find {day: ""}
+   0
+ a space
+  find {day: " "}
+   0
+ "1.0"
+  find {day: "1.0"}
+   0
+ "1.5"
+  find {day: "1.5"}
+   0
+ "1e3"
+  find {day: "1e3"}
+   0
+ "0x1f"
+  find {day: "0x1f"}
+   0
+ "1_000"
+  find {day: "1_000"}
+   0
+ "-3"
+  find {day: "-3"}
+   0
+ "true"
+  find {day: "true"}
+   0
+ "no"
+  find {day: "no"}
+   0
+ 1
+  find {day: time 1970-01-01T00:00:00.000Z}
+   0
+ 0
+  find {day: time 1970-01-01T00:00:00.000Z}
+   0
+ 1.0
+  find {day: time 1970-01-01T00:00:00.000Z}
+   0
+ 1.5
+  find {day: time 1970-01-01T00:00:00.000Z}
+   0
+ a decimal
+  find {day: time 1970-01-01T00:00:00.000Z}
+   0
+ a round decimal
+  find {day: time 1970-01-01T00:00:00.000Z}
+   0
+ true
+  find {day: true}
+   0
+ false
+  find {day: false}
+   0
+ a Time
+  find {day: time 2026-01-02T00:00:00.000Z}
+   1
+ a Time in a zone
+  find {day: time 2026-01-02T00:00:00.000Z}
+   1
+ a Date
+  find {day: time 2026-01-02T00:00:00.000Z}
+   1
+ a DateTime
+  find {day: time 2026-01-02T00:00:00.000Z}
+   1
+ a day's text
+  find {day: time 2026-01-02T00:00:00.000Z}
+   1
+ a time's text
+  find {day: time 2026-01-02T00:00:00.000Z}
+   1
+ a time's text in a zone
+  find {day: time 2026-01-02T00:00:00.000Z}
+   1
+ an id
+  find {day: id 000000000000000000000001}
+   0
+ an id's text
+  find {day: "000000000000000000000001"}
+   0
+ a list
+  find {day: ["1", time 1970-01-01T00:00:00.000Z, nil]}
+   0
+ a list in a list
+  find {day: ["1", ["2"]]}
+   0
+ an empty list
+  find {day: []}
+   0
+
+== casts to ObjectId
+ nil
+  find {_id: nil}
+   0
+ text
+  find {_id: "abc"}
+   0
+ blank
+  find {_id: ""}
+   0
+ a space
+  find {_id: " "}
+   0
+ "1.0"
+  find {_id: "1.0"}
+   0
+ "1.5"
+  find {_id: "1.5"}
+   0
+ "1e3"
+  find {_id: "1e3"}
+   0
+ "0x1f"
+  find {_id: "0x1f"}
+   0
+ "1_000"
+  find {_id: "1_000"}
+   0
+ "-3"
+  find {_id: "-3"}
+   0
+ "true"
+  find {_id: "true"}
+   0
+ "no"
+  find {_id: "no"}
+   0
+ 1
+  find {_id: 1}
+   0
+ 0
+  find {_id: 0}
+   0
+ 1.0
+  find {_id: 1.0}
+   0
+ 1.5
+  find {_id: 1.5}
+   0
+ a decimal
+  find {_id: decimal 2.5}
+   0
+ a round decimal
+  find {_id: decimal 1E+2}
+   0
+ true
+  find {_id: true}
+   0
+ false
+  find {_id: false}
+   0
+ a Time
+  find {_id: time 2026-01-02T03:04:05.000Z}
+   0
+ a Time in a zone
+  find {_id: time 2026-01-03T04:00:00.000Z}
+   0
+ a Date
+  find {_id: time 2026-01-02T00:00:00.000Z}
+   0
+ a DateTime
+  find {_id: time 2026-01-03T04:00:00.000Z}
+   0
+ a day's text
+  find {_id: "2026-01-02"}
+   0
+ a time's text
+  find {_id: "2026-01-02 03:04:05"}
+   0
+ a time's text in a zone
+  find {_id: "2026-01-02T23:00:00-05:00"}
+   0
+ an id
+  find {_id: id 000000000000000000000001}
+   1
+ an id's text
+  find {_id: id 000000000000000000000001}
+   1
+ a list
+  find {_id: ["1", 2, nil]}
+   0
+ a list in a list
+  find {_id: ["1", ["2"]]}
+   0
+ an empty list
+  find {_id: []}
+   0
+ "12"
+  find {_id: "12"}
+   0
+ " 12 "
+  find {_id: " 12 "}
+   0
+ "12."
+  find {_id: "12."}
+   0
+ "010"
+  find {_id: "010"}
+   0
+
+== casts to Array
+ nil
+  find {tags: nil}
+   3
+ text
+  find {tags: "abc"}
+   0
+ blank
+  find {tags: ""}
+   0
+ a space
+  find {tags: " "}
+   0
+ "1.0"
+  find {tags: "1.0"}
+   0
+ "1.5"
+  find {tags: "1.5"}
+   0
+ "1e3"
+  find {tags: "1e3"}
+   0
+ "0x1f"
+  find {tags: "0x1f"}
+   0
+ "1_000"
+  find {tags: "1_000"}
+   0
+ "-3"
+  find {tags: "-3"}
+   0
+ "true"
+  find {tags: "true"}
+   0
+ "no"
+  find {tags: "no"}
+   0
+ 1
+  find {tags: 1}
+   0
+ 0
+  find {tags: 0}
+   0
+ 1.0
+  find {tags: 1.0}
+   0
+ 1.5
+  find {tags: 1.5}
+   0
+ a decimal
+  find {tags: decimal 2.5}
+   0
+ a round decimal
+  find {tags: decimal 1E+2}
+   0
+ true
+  find {tags: true}
+   0
+ false
+  find {tags: false}
+   0
+ a Time
+  find {tags: time 2026-01-02T03:04:05.000Z}
+   0
+ a Time in a zone
+  find {tags: time 2026-01-03T04:00:00.000Z}
+   0
+ a Date
+  find {tags: time 2026-01-02T00:00:00.000Z}
+   0
+ a DateTime
+  find {tags: time 2026-01-03T04:00:00.000Z}
+   0
+ a day's text
+  find {tags: "2026-01-02"}
+   0
+ a time's text
+  find {tags: "2026-01-02 03:04:05"}
+   0
+ a time's text in a zone
+  find {tags: "2026-01-02T23:00:00-05:00"}
+   0
+ an id
+  find {tags: id 000000000000000000000001}
+   0
+ an id's text
+  find {tags: "000000000000000000000001"}
+   0
+ a list
+  find {tags: ["1", 2, nil]}
+   0
+ a list in a list
+  find {tags: ["1", ["2"]]}
+   0
+ an empty list
+  find {tags: []}
+   1
+ "12"
+  find {tags: "12"}
+   0
+ " 12 "
+  find {tags: " 12 "}
+   0
+ "12."
+  find {tags: "12."}
+   0
+ "010"
+  find {tags: "010"}
+   0
+
+== casts to Hash
+ nil
+  find {extra: nil}
+   6
+ text
+  find {extra: "abc"}
+   0
+ blank
+  find {extra: ""}
+   0
+ a space
+  find {extra: " "}
+   0
+ "1.0"
+  find {extra: "1.0"}
+   0
+ "1.5"
+  find {extra: "1.5"}
+   0
+ "1e3"
+  find {extra: "1e3"}
+   0
+ "0x1f"
+  find {extra: "0x1f"}
+   0
+ "1_000"
+  find {extra: "1_000"}
+   0
+ "-3"
+  find {extra: "-3"}
+   0
+ "true"
+  find {extra: "true"}
+   0
+ "no"
+  find {extra: "no"}
+   0
+ 1
+  find {extra: 1}
+   0
+ 0
+  find {extra: 0}
+   0
+ 1.0
+  find {extra: 1.0}
+   0
+ 1.5
+  find {extra: 1.5}
+   0
+ a decimal
+  find {extra: decimal 2.5}
+   0
+ a round decimal
+  find {extra: decimal 1E+2}
+   0
+ true
+  find {extra: true}
+   0
+ false
+  find {extra: false}
+   0
+ a Time
+  find {extra: time 2026-01-02T03:04:05.000Z}
+   0
+ a Time in a zone
+  find {extra: time 2026-01-03T04:00:00.000Z}
+   0
+ a Date
+  find {extra: time 2026-01-02T00:00:00.000Z}
+   0
+ a DateTime
+  find {extra: time 2026-01-03T04:00:00.000Z}
+   0
+ a day's text
+  find {extra: "2026-01-02"}
+   0
+ a time's text
+  find {extra: "2026-01-02 03:04:05"}
+   0
+ a time's text in a zone
+  find {extra: "2026-01-02T23:00:00-05:00"}
+   0
+ an id
+  find {extra: id 000000000000000000000001}
+   0
+ an id's text
+  find {extra: "000000000000000000000001"}
+   0
+ a list
+  find {extra: ["1", 2, nil]}
+   0
+ a list in a list
+  find {extra: ["1", ["2"]]}
+   0
+ an empty list
+  find {extra: []}
+   0
+ "12"
+  find {extra: "12"}
+   0
+ " 12 "
+  find {extra: " 12 "}
+   0
+ "12."
+  find {extra: "12."}
+   0
+ "010"
+  find {extra: "010"}
+   0
+
+== values of a request
+  find {name: "a"}
+text: ["a"]
+  find {name: "{\"$ne\" => \"x\"}"}
+an operator: []
+an operator for a number: raises BSON::Error::UnserializableClass
+  find {name: ["{\"$ne\" => \"x\"}"]}
+an operator in a list: []
+an operator for a list: raises BSON::Error::UnserializableClass
+an operator for a Hash: raises BSON::Error::UnserializableClass
+  find {name: "{\"a\" => \"x\"}"}
+a Hash: []
+  find {name: ["a", "b"]}
+a list: []
+  find {tons: {$gt: 10}}
+text for a number: ["c", "e"]
+  find {name: {$in: ["a", "b"]}}
+in a list: ["a", "b"]
+  find {name: {$in: ["a"]}}
+in one: ["a"]
+  find {name: {$in: ["{\"$ne\" => \"x\"}"]}}
+in an operator: []
+  find {name: {$in: ["a", "{\"$ne\" => \"x\"}"]}}
+in a list with an operator: ["a"]
+  find {name: "b"}
+find_by text: "b"
+  find {name: "{\"$ne\" => \"x\"}"}
+find_by an operator: raises Mongoid::Errors::DocumentNotFound
+  find {name: "{\"$ne\" => \"x\"}"} limit 1 read _id
+exists? with an operator: false
+  find {_id: id 000000000000000000000001} limit 1 read _id
+exists? by an id: true
+exists? by an operator: raises BSON::Error::UnserializableClass

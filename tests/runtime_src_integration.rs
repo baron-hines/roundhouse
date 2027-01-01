@@ -1699,7 +1699,9 @@ fn every_runtime_method_body_concretely_typed() {
     // itself, and each error class hands its message to `super`.
     // MEASURED 1993 with updating a document (mongoid/codec.rb, mongoid/document.rb), +38: what a field held is compared with
     // what it holds, each of any class, a list's and a document's elements too.
-    const CEILING: usize = 1993;
+    // MEASURED 2159 with querying a document (mongoid/query.rb), +166: a value looked for is of any class before its cast and
+    // after it, as one of another type is looked for as it is, and so is a stored value that is read.
+    const CEILING: usize = 2159;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"

@@ -148,18 +148,22 @@ impl<'a> Body<'a> {
 
     /// The document a constant names, looked up from the class the body is in outward, as Ruby does.
     fn document(&self, path: &[Symbol]) -> Option<&'a ClassId> {
-        let named = |name: &str| self.documents.get_key_value(&ClassId(Symbol::from(name))).map(|(id, _)| id);
-        let anchored = path.first().is_some_and(|s| s.as_str().is_empty());
-        let name = path.iter().map(|s| s.as_str()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("::");
-        let mut scope = self.owner.filter(|_| !anchored).map(|id| id.0.as_str()).unwrap_or_default();
-        while !scope.is_empty() {
-            if let Some(found) = named(&format!("{scope}::{name}")) {
-                return Some(found);
-            }
-            scope = scope.rsplit_once("::").map_or("", |(outer, _)| outer);
-        }
-        named(&name)
+        enclosing(path, self.owner, |name| self.documents.get_key_value(&ClassId(Symbol::from(name))).map(|(id, _)| id))
     }
+}
+
+/// What `named` has for a constant's path, looked up from the class `owner` outward.
+pub(crate) fn enclosing<T>(path: &[Symbol], owner: Option<&ClassId>, named: impl Fn(&str) -> Option<T>) -> Option<T> {
+    let anchored = path.first().is_some_and(|s| s.as_str().is_empty());
+    let name = path.iter().map(|s| s.as_str()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("::");
+    let mut scope = owner.filter(|_| !anchored).map(|id| id.0.as_str()).unwrap_or_default();
+    while !scope.is_empty() {
+        if let Some(found) = named(&format!("{scope}::{name}")) {
+            return Some(found);
+        }
+        scope = scope.rsplit_once("::").map_or("", |(outer, _)| outer);
+    }
+    named(&name)
 }
 
 /// Whether a call on something not known to be a criteria (a parameter, a method's answer) is one anyway, by a spelling
@@ -229,7 +233,8 @@ pub(crate) fn canonical(method: &str, args: &[Expr]) -> Result<Option<Canonical>
 /// The conditions on one field: a value it equals, or operators.
 #[derive(Default)]
 struct OnField {
-    span: Option<Span>,
+    /// As the source has it, a String or a Symbol.
+    name: Option<Expr>,
     equals: Option<Expr>,
     operators: Vec<(&'static str, Expr)>,
 }
@@ -253,7 +258,10 @@ fn conditions(filter: &Expr) -> Result<Expr, String> {
         };
         check_field(&name)?;
         let field = fields.entry(name.clone()).or_default();
-        field.span.get_or_insert(key.span);
+        field.name.get_or_insert_with(|| match name_of(key) {
+            Some(_) => key.clone(),
+            None => Expr::new(key.span, sym(&name)),
+        });
         // Mongoid raises for the same operator twice, and an equality beside an operator becomes an `$eq`.
         let again = || format!("`{name}` has two conditions in one call");
         if operators.is_empty() {
@@ -272,12 +280,12 @@ fn conditions(filter: &Expr) -> Result<Expr, String> {
             field.operators.push((operator, value));
         }
     }
-    let entries = fields.into_iter().map(|(name, field)| {
+    let entries = fields.into_iter().map(|(_, field)| {
         let value = field.equals.unwrap_or_else(|| {
             let operators = field.operators.into_iter().map(|(op, value)| (str_lit(value.span, &format!("${op}")), value));
             Expr::new(filter.span, ExprNode::Hash { entries: operators.collect(), kwargs: false })
         });
-        (Expr::new(field.span.unwrap_or(filter.span), sym(&name)), value)
+        (field.name.expect("set where the field was first named"), value)
     });
     Ok(Expr::new(filter.span, ExprNode::Hash { entries: entries.collect(), kwargs: true }))
 }
@@ -306,11 +314,13 @@ fn operated(operator: &'static str, args: &[Expr]) -> Result<Expr, String> {
             return Err("the name of a field is not a literal".to_string());
         }
         // The method makes a list of one value, where the Symbol's operator sends it as it is.
+        let listed = || Expr::new(value.span, ExprNode::Array { elements: vec![value.clone()], style: Default::default() });
         let value = match &*value.node {
-            ExprNode::Lit { .. } if matches!(operator, "in" | "nin") => {
-                Expr::new(value.span, ExprNode::Array { elements: vec![value.clone()], style: Default::default() })
-            }
-            _ => operand(operator, value)?,
+            _ if !matches!(operator, "in" | "nin") => operand(operator, value)?,
+            ExprNode::Lit { value: Literal::Regex { .. } } | ExprNode::Range { .. } | ExprNode::Hash { .. } | ExprNode::Array { .. } => operand(operator, value)?,
+            ExprNode::Lit { .. } => listed(),
+            // `[value].flatten(1)`, which is a list as it is.
+            _ => send(value.span, Some(listed()), "flatten", vec![Expr::new(value.span, ExprNode::Lit { value: Literal::Int { value: 1 } })]),
         };
         Ok((key.clone(), Expr::new(value.span, ExprNode::Hash { entries: vec![(str_lit(value.span, &format!("${operator}")), value)], kwargs: false })))
     });

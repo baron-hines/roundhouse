@@ -10,6 +10,9 @@ module Mongoid
     def self.collection: (String name) -> Mongo::Collection
     def self.insert: (String name, BSON::Document doc) -> void
     def self.find_one: (String name, Hash[String, untyped] filter) -> BSON::Document?
+    def self.first: (String name, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, Integer limit) -> BSON::Document?
+    def self.read: (String name, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, Integer limit, Array[String] fields) { (BSON::Document) -> void } -> void
+    def self.exists?: (String name, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip) -> bool
     def self.each: (String name, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, Integer limit) { (BSON::Document) -> void } -> void
     def self.update: (String name, untyped id, Hash[String, untyped] set, Hash[String, untyped] unset) -> void
     def self.push: (String name, BSON::ObjectId id, String field, Hash[String, untyped] added, Hash[String, untyped] set) -> void
@@ -50,6 +53,14 @@ module MongoDriver
   def self.first: (Mongo::Collection collection, Hash[String, untyped] filter) -> BSON::Document?
   %a{abstract}
   def self.each: (Mongo::Collection collection, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, Integer limit) { (BSON::Document) -> void } -> void
+  %a{abstract}
+  def self.first_of: (Mongo::Collection collection, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, Integer limit) -> BSON::Document?
+  %a{abstract}
+  def self.read: (Mongo::Collection collection, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, Integer limit, Array[String] fields) { (BSON::Document) -> void } -> void
+  %a{abstract}
+  def self.row: (BSON::Document doc, Array[String] fields) -> Array[untyped]
+  %a{abstract}
+  def self.page: (Mongo::Collection::View view, Hash[String, untyped] sort, Integer skip, Integer limit) -> Mongo::Collection::View
   %a{abstract}
   def self.update: (Mongo::Collection collection, Hash[String, untyped] filter, Hash[String, untyped] change) -> void
   %a{abstract}

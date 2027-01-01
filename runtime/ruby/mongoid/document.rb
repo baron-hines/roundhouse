@@ -32,13 +32,18 @@ module Mongoid
   # that the server answers it with the same status: 404 and 422.
   module Errors
     class DocumentNotFound < ActiveRecord::RecordNotFound
-      # `search` is the text as the summary has it: `find` puts dots after it, and `reload` does not.
-      def initialize(name, text, search = text + " ...")
+      # `search` is the text as the summary has it: `find` puts dots after it, and `reload` does not. `find_by` gives the
+      # attributes it looked for.
+      def initialize(name, text, search = text + " ...", attributes = "")
         super(
-          MongoidDocument.message(
+          attributes == "" ? MongoidDocument.message(
             "Document(s) not found for class " + name + " with id(s) " + text + ".",
             "When calling " + name + ".find with an id or array of ids, each parameter must match a document in the database or this error will be raised. The search was for the id(s): " + search + " (1 total) and the following ids were not found: " + text + ".",
             "Search for an id that is in the database or set the Mongoid.raise_not_found_error configuration option to false, which will cause nil to be returned instead of raising this error when searching for a single id, or only the matched documents when searching for multiples."
+          ) : MongoidDocument.message(
+            "Document not found for class " + name + " with attributes " + attributes + ".",
+            "When calling " + name + ".find_by with a hash of attributes, all attributes provided must match a document in the database or this error will be raised.",
+            "Search for attributes that are in the database or set the Mongoid.raise_not_found_error configuration option to false, which will cause nil to be returned instead of raising this error."
           ),
           name,
           "_id",

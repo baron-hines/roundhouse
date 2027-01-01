@@ -3,9 +3,10 @@
 //!
 //! A document can be made, inserted, updated, deleted, found by its id,
 //! listed and counted, on the ruby and spinel targets
-//! (`runtime/ruby/mongoid/document.rb`), and nothing queries them. The
-//! analyzer types those calls as ActiveRecord's, so nothing else would say
-//! so. One error per model does, until there is a runtime for them; the rest
+//! (`runtime/ruby/mongoid/document.rb`), and queried there by a chain that
+//! one expression writes out (`lower::document_queries`). A scope, or a
+//! chain put together as the program runs, is no query on any target yet.
+//! One error per model says so, until there is a runtime for them; the rest
 //! name what stays unsupported after it.
 
 use crate::app::{App, IncludeGraph};
@@ -112,7 +113,7 @@ pub(crate) fn configuration_gaps_for_target(app: &App, target: crate::build_targ
 }
 
 /// What the error every document model has says of it.
-const NO_RUNTIME: &str = "not queried yet, and only the ruby and spinel targets keep one";
+const NO_RUNTIME: &str = "queried only by a chain that one expression writes out, and only the ruby and spinel targets keep one";
 
 pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
     if !is_document_app(app) {
@@ -164,7 +165,11 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
             let attr = &validation.attribute;
             for rule in &validation.rules {
                 let why = match rule {
-                    ValidationRule::Uniqueness { .. } => "`uniqueness:` asks the database",
+                    ValidationRule::Uniqueness { case_sensitive: false, .. } => "`uniqueness:` with `case_sensitive: false`, which asks for a pattern",
+                    ValidationRule::Uniqueness { conditions: Some(_), .. } => "`uniqueness:` with `conditions:`",
+                    ValidationRule::Uniqueness { scope, .. } if !scope.iter().chain([attr]).all(|name| has_field(app, model, name)) => {
+                        "`uniqueness:` of what is no field"
+                    }
                     // Mongoid looks among the fields only, and finds no number there.
                     ValidationRule::Numericality { .. } if !has_field(app, model, attr) => "`numericality:` of what is no field",
                     _ => continue,
