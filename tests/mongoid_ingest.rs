@@ -169,7 +169,7 @@ fn a_document_is_read_as_one_only_in_a_document_app() {
 #[test]
 fn every_document_model_is_refused_until_a_runtime_keeps_documents() {
     let found: Vec<String> = errors(document_app(&[("app/models/shipment.rb", SHIPMENT)])).into_iter().map(|d| d.message).collect();
-    assert_eq!(found, ["Mongoid model not supported (all targets): Shipment is not saved or loaded yet"]);
+    assert_eq!(found, ["Mongoid model not supported (all targets): Shipment is not updated, deleted or queried yet, and only the ruby and spinel targets create and load one"]);
 }
 
 #[test]
@@ -293,7 +293,7 @@ fn two_documents_in_one_collection_are_refused() {
     assert_eq!(
         found,
         [
-            "Mongoid model not supported (all targets): Parcel is not saved or loaded yet",
+            "Mongoid model not supported (all targets): Parcel is not updated, deleted or queried yet, and only the ruby and spinel targets create and load one",
             "Mongoid collection not supported (all targets): Shipment and Parcel are both kept in `shipments`: one collection has one model",
         ]
     );
@@ -433,7 +433,7 @@ fn mongoids_own_source_is_never_compiled() {
                   def missing\n    head :not_found\n  end\nend\n";
     let configure = "Mongoid.configure do |config|\n  config.raise_not_found_error = false\nend\n";
     let service = "class Setup\n  def run\n    Mongoid.configure { |config| config.raise_not_found_error = false }\n  end\nend\n";
-    let no_runtime = "Shipment is not saved or loaded yet";
+    let no_runtime = "Shipment is not updated, deleted or queried yet, and only the ruby and spinel targets create and load one";
     for (name, files, says) in [
         ("rescue", vec![("app/controllers/application_controller.rb", rescue)], "`Mongoid::Errors::DocumentNotFound` belongs to the mongoid gem"),
         ("initializer", vec![PLAIN_CONTROLLER, ("config/initializers/mongoid.rb", configure)], no_runtime),
@@ -472,6 +472,45 @@ fn a_documents_default_scope_is_not_written_as_sql() {
     let lowered = roundhouse::lower::lower_models_to_library_classes(&app.models, &app.schema, Vec::new());
     let scopes: Vec<&str> = lowered[0].methods().map(|m| m.name.as_str()).filter(|name| name.contains("default_scope")).collect();
     assert!(scopes.is_empty(), "{scopes:?}");
+}
+
+/// Every read would return the documents it hides.
+#[test]
+fn a_documents_default_scope_is_refused() {
+    let model = |line: &str| format!("class Shipment\n  include Mongoid::Document\n  field :gone, type: Mongoid::Boolean\n{line}\nend\n");
+    let scoped = |line: &str| refused(&[("app/models/shipment.rb", &model(line))]);
+    assert_eq!(scoped(""), [""; 0]);
+    for line in [
+        "  default_scope -> { where(gone: false) }",
+        "  default_scope lambda { where(gone: false) }",
+        "  default_scope { where(gone: false) }",
+        "  default_scope do\n    where(gone: false)\n  end",
+        "  self.default_scope -> { where(gone: false) }",
+        "  default_scope -> { order(gone: 1) }",
+        "  default_scope { order(:gone) }",
+    ] {
+        assert_eq!(scoped(line).iter().filter(|found| *found == "default_scope").count(), 1, "{line}: {:?}", scoped(line));
+    }
+    for concern in [
+        "module Hidden\n  extend ActiveSupport::Concern\n  included do\n    default_scope -> { where(gone: false) }\n  end\nend\n",
+        "module Hidden\n  def self.included(base)\n    base.default_scope -> { where(gone: false) }\n  end\nend\n",
+    ] {
+        let found = refused(&[("app/models/shipment.rb", &model("  include Hidden")), ("app/models/concerns/hidden.rb", concern)]);
+        assert!(found.iter().any(|f| f == "default_scope"), "{concern}: {found:?}");
+    }
+    let truck = ("app/models/truck.rb", "class Truck < Shipment\nend\n");
+    let found = refused(&[("app/models/shipment.rb", &model("  default_scope -> { where(gone: false) }")), truck]);
+    assert!(found.iter().any(|f| f == "default_scope") && found.iter().any(|f| f == "Mongoid inheritance"), "{found:?}");
+}
+
+/// No target's Relation runs a document's scope.
+#[test]
+fn a_documents_scope_is_not_said_to_run() {
+    let model = "class Shipment\n  include Mongoid::Document\n  field :name, type: String\n  default_scope -> { where(name: \"x\") }\nend\n";
+    let [gemfile, config, routes, base] = APP;
+    let printed = transpiled("scope_said", "ruby", &[gemfile, config, routes, base, ("app/models/shipment.rb", model)]).1;
+    assert!(printed.contains("refuses any other query"), "{printed}");
+    assert!(!printed.contains("executes on the runtime Relation"), "{printed}");
 }
 
 /// The batch that preloads an association lists the owners' keys: `escape_int_list` would read an ObjectId as a number.

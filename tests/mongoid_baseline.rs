@@ -2,9 +2,10 @@
 //! document, and what Roundhouse makes of it today.
 //!
 //! Roundhouse reads the model (`tests/mongoid_ingest.rs`) and makes
-//! documents of it (`tests/mongoid_cast_runtime.rs`) but saves and loads
-//! none yet, so the fixture has one error, which stands for every call
-//! that would. The errors are listed here in full, those
+//! documents of it (`tests/mongoid_cast_runtime.rs`), which it inserts and
+//! finds (`tests/mongoid_create_find_mongo_runtime.rs`) but updates, deletes
+//! and queries none yet, so the fixture has one error, which stands for every
+//! call that would. The errors are listed here in full, those
 //! `roundhouse-check` prints and those left after lowering, so a change
 //! that breaks a diagnostic shows. A line leaves this list only for a
 //! narrower one, or with a test that runs what it was about (AGENTS.md,
@@ -20,7 +21,7 @@ use roundhouse::diagnostic::Severity;
 use roundhouse::ingest::ingest_app;
 
 const ERRORS: &str = r"
-app/models/shipment.rb:1:1: error[unsupported]: Mongoid model not supported (all targets): Shipment is not saved or loaded yet
+app/models/shipment.rb:1:1: error[unsupported]: Mongoid model not supported (all targets): Shipment is not updated, deleted or queried yet, and only the ruby and spinel targets create and load one
 ";
 
 #[test]

@@ -140,9 +140,10 @@ end
 sent = { "shipment" => { "name" => "coal", "weight_tons" => "12", "hazardous" => "0", "rate" => "" } }
 s = Shipment.from_params(ShipmentParams.from_raw(sent))
 puts "form: " + stored(s.attributes) + " " + s.valid?.to_s
-sent = { "shipment" => { "name" => "ore", "cargo" => "iron", "hazardous" => "1", "rate" => "2" } }
-attempt { s.update_from_shipment_params(ShipmentParams.from_raw(sent)) }
-puts "form, again: " + stored(s.attributes)
+# Not a name it would be saved with: this program has no server.
+sent = { "shipment" => { "name" => "", "cargo" => "iron", "hazardous" => "1", "rate" => "2" } }
+saved = s.update_from_shipment_params(ShipmentParams.from_raw(sent))
+puts "form, again: " + stored(s.attributes) + " " + saved.to_s
 puts "texts: " + Parcels.texts(Parcel.new(due: "2026-12-30T10:20:30.123456+02:00", at: "2026-01-02 03:04:05", day: "2026-12-30")).inspect
 puts "no texts: " + Parcels.texts(Parcel.new).inspect
 "#;
@@ -184,7 +185,7 @@ in a zone: Time 2026-12-30T01:00:00.000000-06:00 date 2026-12-30T07:00:00.000000
 in a zone: Time 2026-12-29T20:00:30.000000-06:00 date 2026-12-30T02:00:30.000000Z DateTime 2026-12-29T20:00:30.000000-06:00 Date 2026-12-29
 in a zone: Time 2026-12-29T21:00:00.000000-06:00 date 2026-12-30T03:00:00.000000Z DateTime 2026-12-29T21:00:00.000000-06:00 Date 2026-12-30
 form: {_id: objectId <id>, name: string "coal", weight_tons: int32 12, hazardous: bool false, rate: null} false
-form, again: {_id: objectId <id>, name: string "ore", weight_tons: int32 12, hazardous: bool true, rate: double 2.0, cargo: string "iron"}
+form, again: {_id: objectId <id>, name: string "", weight_tons: int32 12, hazardous: bool true, rate: double 2.0, cargo: string "iron"} false
 texts: ["2026-12-30 08:20:30.123456", "2026-01-02 03:04:05.000000", "2026-12-30"]
 no texts: [nil, nil, nil]
 "#;

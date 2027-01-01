@@ -8877,7 +8877,7 @@ at_exit { Db.exec(\"DROP SCHEMA IF EXISTS \" + TEST_SCHEMA + \" CASCADE\") }\n";
     Ok(())
 }
 
-/// spin.toml's line for the driver. `.github/workflows/mongoid.yml` tests with the same one.
+/// spin.toml's line for the driver. `.forgejo/workflows/mongoid.yml` tests with the same one.
 const SPINEL_MONGO: &str = "mongo = { git = \"https://github.com/baron-hines/spinel-mongo\", ref = \"v0.3.1\" }";
 
 /// The tree of an app whose models are Mongoid's (`lower::documents::is_document_app`): its documents are in MongoDB,
@@ -8911,6 +8911,8 @@ fn apply_mongoid_tree(files: &mut Vec<(String, String)>, app: &App, target: Requ
         ("runtime/ruby/mongoid/db.rbs", "sig/runtime/db.rbs"),
         ("runtime/ruby/mongoid/adapter.rb", "runtime/mongoid/adapter.rb"),
         ("runtime/ruby/mongoid/adapter.rbs", "sig/runtime/mongoid/adapter.rbs"),
+        ("runtime/ruby/mongoid/document.rb", "runtime/mongoid/document.rb"),
+        ("runtime/ruby/mongoid/document.rbs", "sig/runtime/mongoid/document.rbs"),
     ] {
         files.push((to.to_string(), crate::runtime_files::read_to_string(from)?));
     }
@@ -8918,6 +8920,7 @@ fn apply_mongoid_tree(files: &mut Vec<(String, String)>, app: &App, target: Requ
         files.push(("runtime/mongoid/spinel_uri.rb".to_string(), crate::runtime_files::read_to_string("runtime/ruby/mongoid/spinel_uri.rb")?));
         files.push(("sig/runtime/mongoid/spinel_uri.rbs".to_string(), crate::runtime_files::read_to_string("runtime/ruby/mongoid/spinel_uri.rbs")?));
     }
+    document_signatures(files, target)?;
     let config = mongoid_config(app, target);
     let checks: String = ["host", "database"]
         .iter()
@@ -8942,7 +8945,7 @@ fn apply_mongoid_tree(files: &mut Vec<(String, String)>, app: &App, target: Requ
     cut("boot.rb", "require_relative \"runtime/sqlite_adapter\"\n", "", "require_relative \"runtime/mongoid/adapter\"\n")?;
     // Before the models, whose class bodies may ask for the store, and after the runtime that knows `Rails.env`.
     const MODELS: &str = "require_relative \"app/models\"\n";
-    cut("boot.rb", MODELS, "", &format!("require_relative \"config/mongoid\"\nMongoidConfig.configure(Rails.env.to_s)\n{MODELS}"))?;
+    cut("boot.rb", MODELS, "", &format!("require_relative \"runtime/mongoid/document\"\nrequire_relative \"config/mongoid\"\nMongoidConfig.configure(Rails.env.to_s)\n{MODELS}"))?;
     cut(
         "main.rb",
         "  # First-time setup. Idempotent:",
@@ -8971,10 +8974,24 @@ fn apply_mongoid_tree(files: &mut Vec<(String, String)>, app: &App, target: Requ
         "test/test_helper.rb",
         "# ONE database, SHARED",
         "module SchemaSetup",
-        "# The models are Mongoid's (apply_mongoid_tree): there is no SQL database to\n\
-         # set up.\n\
-         ActiveRecord.adapter = MongoAdapter\n\n",
+        &format!(
+            "# The models are Mongoid's (apply_mongoid_tree). boot.rb has opened config/mongoid.yml's client for this\n\
+             # environment; the tests keep their documents beside its database, in one that this process makes and\n\
+             # drops{}.\n\
+             ActiveRecord.adapter = MongoAdapter\n\
+             Mongoid::Store.isolate(File.basename($0, \".rb\"))\n{}\n",
+            match target {
+                RequireTarget::RubyFamily => ": after Minitest's run for a file that autoruns it, whose at_exit would come after this one,\n# else at exit",
+                RequireTarget::Spinel => " at exit",
+            },
+            match target {
+                RequireTarget::RubyFamily => "if defined?(Minitest) && Minitest.respond_to?(:after_run)\n  Minitest.after_run { Mongoid::Store.drop_own }\nelse\n  at_exit { Mongoid::Store.drop_own }\nend\n",
+                RequireTarget::Spinel => "at_exit { Mongoid::Store.drop_own }\n",
+            }
+        ),
     )?;
+    // A document's save has no transaction around it, nor has a test.
+    cut("test/test_helper.rb", "  def self.use_transactional_tests\n    true\n", "  end\n", "  def self.use_transactional_tests\n    false\n")?;
     cut(
         "Gemfile",
         "# SQLite backend.",
@@ -8987,6 +9004,13 @@ fn apply_mongoid_tree(files: &mut Vec<(String, String)>, app: &App, target: Requ
     cut("Makefile", " build seed test ", "lint", " build test ")?;
     match target {
         RequireTarget::Spinel => {
+            // As text, wherever in the value it is. The gem gives the two an `as_json`, and spinel-mongo has none.
+            cut(
+                "runtime/active_support_object_json.rb",
+                "      when Symbol then value.to_s\n",
+                "",
+                "      when Symbol then value.to_s\n      when BSON::ObjectId, BSON::Decimal128 then value.to_s\n",
+            )?;
             cut("main.rb", "if command == \"db:migrate\" || command == \"db:prepare\"\n", "    binding_arg = \"\"\n", "if command == \"db:migrate\" || command == \"db:prepare\" || command == \"db:seed\"\n\
                  \x20     Main.connect_default_adapter!\n\
                  \x20     if command == \"db:seed\"\n\
@@ -9046,6 +9070,28 @@ fn apply_mongoid_tree(files: &mut Vec<(String, String)>, app: &App, target: Requ
                  \x20 task :prepare\n\
                  end\n\n",
             )?;
+        }
+    }
+    Ok(())
+}
+
+/// Drops what mongoid/document.rbs declares again from the other signatures of `ActiveRecord::Base` and its `Relation`:
+/// Spinel refuses two that differ, and [`resolve_runtime_sig_conflicts`] can't tell which of two reopens is the last.
+fn document_signatures(files: &mut [(String, String)], target: RequireTarget) -> Result<(), String> {
+    const DOCUMENT: &str = "runtime/mongoid/document.rbs";
+    let (_, document) = files.iter_mut().find(|(path, _)| path.ends_with(DOCUMENT)).ok_or("Mongoid tree: no document.rbs")?;
+    if target == RequireTarget::Spinel {
+        let at = document.find("module ActiveRecord\n").ok_or("Mongoid tree: document.rbs reopens no ActiveRecord")?;
+        let widened = widen_spinel_base_on_sigs(&document[at..]);
+        document.replace_range(at.., &widened);
+    }
+    let again = rbs_method_declarations(document)?;
+    for (path, text) in files.iter_mut().filter(|(path, _)| path.ends_with(".rbs") && path.contains("runtime/active_record/")) {
+        let found = rbs_method_declarations(text).map_err(|e| format!("Mongoid tree: {path}: {e}"))?;
+        let same = |a: &RbsMemberDecl, b: &RbsMemberDecl| a.owner == b.owner && a.receiver == b.receiver && a.name == b.name;
+        let spans: Vec<_> = found.iter().filter(|d| again.iter().any(|a| same(a, d))).map(|d| d.span.clone()).collect();
+        if !spans.is_empty() {
+            *text = remove_rbs_spans(text, spans);
         }
     }
     Ok(())
@@ -24312,7 +24358,8 @@ mod tests {
     #[test]
     fn only_a_mongoid_app_ships_the_document_runtime() {
         // The adapter comes with `apply_mongoid_tree`, which the Ruby tree has here and the Spinel one gets later.
-        const ADAPTER: [&str; 2] = ["runtime/mongoid/adapter.rb", "sig/runtime/mongoid/adapter.rbs"];
+        const ADAPTER: [&str; 4] =
+            ["runtime/mongoid/adapter.rb", "runtime/mongoid/document.rb", "sig/runtime/mongoid/adapter.rbs", "sig/runtime/mongoid/document.rbs"];
         const SHIPPED: [&str; 8] = [
             "runtime/mongo_driver.rb",
             "runtime/mongoid/cast.rb",
