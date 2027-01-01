@@ -183,6 +183,7 @@ constructs! {
     another_id: "another id",
     read_only: "read-only",
     timestamps: "the timestamps",
+    inspect: "inspect",
 }
 
 #[test]

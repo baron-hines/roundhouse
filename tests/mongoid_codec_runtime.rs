@@ -313,6 +313,10 @@ const AS_JSON: &str = r#"class AsJson
     slip.as_json(only: [:name, "at", :none])
   end
 
+  def self.with_methods(slip)
+    slip.as_json(only: :name, methods: [:n, :nothing_of_the_kind])
+  end
+
   def self.text_of_all(slip)
     [slip].to_json(only: [:name])
   end
@@ -382,6 +386,7 @@ old_slip = Slip.__from_bson_document(BSON.decode(BSON.encode({ "_id" => 1, "name
   puts "as_json, a list: " + AsJson.text_of_all(slip)
   puts "as_json: " + sorted(AsJson.but_id(slip))
   puts "as_json, only: " + sorted(AsJson.of(slip))
+  puts "as_json, methods: " + AsJson.with_methods(slip).inspect
   puts "serializable_hash: " + sorted(Barrels.hash_but_id(slip))
   puts "serializable_hash, only: " + sorted(Barrels.hash_of(slip))
 end
@@ -389,6 +394,7 @@ puts "a list, only: " + Barrels.json_of_a_list
 a1 = Account.new(email: "a@b", password: "secret", password_confirmation: "secret")
 a1.id = 1
 puts "a password: " + [a1.valid?, a1.password_digest.nil?, a1["password_digest"] == a1.password_digest, Barrels.opens?(a1, "secret"), Barrels.opens?(a1, "other"), a1.attributes.keys].inspect
+puts "inspected: " + [a1.inspect.include?("secret"), a1.inspect.include?("password_digest: \"")].inspect
 a2 = Account.__from_bson_document(BSON.decode(BSON.encode(a1.__to_bson_document)))
 puts "once loaded: " + [a2.valid?, a2.password.nil?, Barrels.opens?(a2, "secret"), Barrels.opens?(a2, "other"), a2.password_digest == a1.password_digest].inspect
 a2.password = ""
@@ -440,6 +446,7 @@ puts "days before 1582-10-15: " + hex(t)
 end
 puts "no UTF-8: " + attempt { hex(Barrel.new(grade: "\xFF")) } + ", " + attempt { BSON.decode(["0f00000002670003000000fffe0000"].pack("H*")).to_s }
 puts "its JSON: " + Barrels.json(new_slip)
+puts "its JSON, with what no field has: " + Barrels.json(Slip.__from_bson_document(BSON.decode(BSON.encode({ "zed" => nil, "_id" => 1, "legacy" => { "x" => [1, nil] }, "_type" => "Slip" }))))
 puts "its Hash: " + Barrels.hash_of_all(old_slip).keys.inspect
 source = BSON::Document.new({ "_id" => 1, "w" => [[1]], "tags" => [[1]], "extra" => { "a" => [1] }, "legacy" => { "x" => [1] } })
 n = Barrel.__from_bson_document(source)
@@ -494,6 +501,7 @@ to_json, only: {"name":"a"}
 as_json, a list: [{"name":"a"}]
 as_json: at: "2026-01-02T03:04:05.000Z", day: "2026-01-02", n: 1, name: "a", none: nil, ok: false, rate: 2.5, tags: ["x", nil]
 as_json, only: at: "2026-01-02T03:04:05.000Z", name: "a", none: nil
+as_json, methods: {"name" => "a", "n" => 1}
 serializable_hash: at: Time 2026-01-02T03:04:05.000000Z, day: Date 2026-01-02, n: 1, name: "a", none: nil, ok: false, rate: 2.5, tags: ["x", nil]
 serializable_hash, only: day: Date 2026-01-02, n: 1, ok: false
 to_json: at: nil, day: nil, n: 5, name: "b", none: nil, ok: false, rate: nil, tags: nil
@@ -501,10 +509,12 @@ to_json, only: {"name":"b"}
 as_json, a list: [{"name":"b"}]
 as_json: at: nil, day: nil, n: 5, name: "b", none: nil, ok: false, rate: nil, tags: nil
 as_json, only: at: nil, name: "b", none: nil
+as_json, methods: {"name" => "b", "n" => 5}
 serializable_hash: at: nil, day: nil, n: 5, name: "b", none: nil, ok: false, rate: nil, tags: nil
 serializable_hash, only: day: nil, n: 5, ok: false
-a list, only: [{"name":"c","day":null}]
+a list, only: [{"day":null,"name":"c"}]
 a password: [true, false, true, true, false, ["_id", "email", "password_digest"]]
+inspected: [false, true]
 once loaded: [true, true, true, false, true]
 a blank one: [true, true]
 another: [true, false, ["_id", "email", "password_digest"]]
@@ -527,8 +537,9 @@ assigned over it: 4 {_id: int32 1, w: int32 4, code: string "x", grade: string "
 no Integer: x raises FloatDomainError, raises FloatDomainError {_id: int32 1, w: double Infinity, code: string "x", grade: string "A", tags: [string "new"], label: string "x!", sealed: bool false}
 assigned over it: 4 {_id: int32 1, w: int32 4, code: string "x", grade: string "A", tags: [string "new"], label: string "x!", sealed: bool false}
 no UTF-8: raises EncodingError, raises EncodingError
-its JSON: {"id":1,"name":"a","n":1,"rate":2.5,"at":"2026-01-02T03:04:05.000Z","day":"2026-01-02","tags":["x",null],"ok":false,"none":null}
-its Hash: ["id", "name", "n", "rate", "at", "day", "tags", "ok", "none"]
+its JSON: {"_id":1,"at":"2026-01-02T03:04:05.000Z","day":"2026-01-02","n":1,"name":"a","none":null,"ok":false,"rate":2.5,"tags":["x",null]}
+its JSON, with what no field has: {"_id":1,"at":null,"day":null,"legacy":{"x":[1,null]},"n":null,"name":null,"none":null,"ok":false,"rate":null,"tags":null,"zed":null}
+its Hash: ["_id", "at", "day", "n", "name", "none", "ok", "rate", "tags"]
 nothing shared: {_id: int32 1, w: [[int32 1]], tags: [[int32 1]], extra: {a: [int32 1]}, legacy: {x: [int32 1]}, grade: string "A", label: string "!", sealed: bool false}
 filtered, by a Symbol: [1, 2]
 a Decimal128 on either runtime: BigDecimal 1.5 BigDecimal 1.5 {_id: decimal 1.50, old: decimal 1.50, w: int32 3, grade: string "A", tags: [string "new"], label: string "!", sealed: bool false}

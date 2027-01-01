@@ -9086,7 +9086,7 @@ fn document_signatures(files: &mut [(String, String)], target: RequireTarget) ->
         document.replace_range(at.., &widened);
     }
     let again = rbs_method_declarations(document)?;
-    for (path, text) in files.iter_mut().filter(|(path, _)| path.ends_with(".rbs") && path.contains("runtime/active_record/")) {
+    for (path, text) in files.iter_mut().filter(|(path, _)| path.ends_with(".rbs") && path.contains("runtime/active_record")) {
         let found = rbs_method_declarations(text).map_err(|e| format!("Mongoid tree: {path}: {e}"))?;
         let same = |a: &RbsMemberDecl, b: &RbsMemberDecl| a.owner == b.owner && a.receiver == b.receiver && a.name == b.name;
         let spans: Vec<_> = found.iter().filter(|d| again.iter().any(|a| same(a, d))).map(|d| d.span.clone()).collect();

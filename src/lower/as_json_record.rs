@@ -35,6 +35,9 @@ pub(super) fn column_writer_with(
     registry: &HashMap<ClassId, ClassInfo>,
     opts: &SerializeOpts,
 ) -> Result<MethodDef, ShapeError> {
+    if !model.storage.is_relational() {
+        return Err("a document's fields are named as they are stored");
+    }
     if model.body.iter().any(|item| match item {
         ModelBodyItem::Unknown { expr, .. } => matches!(
             &*expr.node,

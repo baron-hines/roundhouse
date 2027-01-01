@@ -173,6 +173,10 @@ class Entry
   include Mongoid::Document
   include Mongoid::Timestamps::Created
   field :text, type: String
+
+  def inspect
+    "the entry " + text.to_s
+  end
 end
 
 # == program
@@ -596,3 +600,22 @@ step("created_at alone") { entry.update(text: "b") }
 old = Crate.create!(name: "a", created_at: Time.utc(2026, 1, 2), updated_at: Time.utc(2026, 1, 2))
 step("both") { old.update(name: "b") }
 puts "  " + shown(old.created_at) + " " + shown(old.updated_at)
+
+def inspected(document)
+  puts "  " + document.inspect.gsub(document.id.to_s, "<id>")
+end
+
+puts "", "== inspect"
+inspected(Crate.new)
+full = Crate.new(name: "a \"b\"", weight: "1", rate: 1.5, price: "1.50", sealed: true, due: Time.new(2026, 1, 2, 3, 4, 5, "+02:00"), day: Date.new(2026, 1, 2), owner: SOME, tags: ["x", 1, nil], extra: { "a" => 1, b: [1] })
+inspected(full)
+inspected(Shelf.new(slots: [1]))
+inspected(Shelf.new(name: nil, rows: "x"))
+inspected(Entry.new(text: "a"))
+loaded = Crate.find(crate.id)
+loaded.remove_attribute(:created_at)
+loaded.remove_attribute(:updated_at)
+# A loaded one is a BigDecimal to the gem, and here the Decimal128 it is stored as.
+loaded.price = "2.0"
+inspected(loaded)
+puts "  " + [Mark.new.inspect.length > 30].inspect

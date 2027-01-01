@@ -283,6 +283,7 @@ pub struct ViewLowerCtx<'a> {
     model_singulars: std::rc::Rc<crate::det::HashSet<String>>,
     model_lineage: std::rc::Rc<crate::det::HashMap<String, Vec<String>>>,
     slug_models: std::rc::Rc<crate::det::HashSet<String>>,
+    document_models: std::rc::Rc<crate::det::HashSet<String>>,
     sti_route_stems: std::rc::Rc<crate::det::HashMap<String, Vec<String>>>,
     sti_named_by_row: std::rc::Rc<crate::det::HashMap<String, Vec<(String, String)>>>,
     bool_readers: std::rc::Rc<crate::det::HashMap<String, crate::det::HashSet<String>>>,
@@ -426,7 +427,8 @@ impl<'a> ViewLowerCtx<'a> {
                 app.models
                     .iter()
                     .filter(|m| {
-                        m.body.iter().any(|item| matches!(
+                        // A document's is nil before it is saved, when it has an id.
+                        !m.storage.is_relational() || m.body.iter().any(|item| matches!(
                             item,
                             crate::dialect::ModelBodyItem::Method { method, .. }
                                 if method.name.as_str() == "to_param"
@@ -435,6 +437,7 @@ impl<'a> ViewLowerCtx<'a> {
                     .map(|m| app.model_param_key(m.name.0.as_str()))
                     .collect(),
             ),
+            document_models: std::rc::Rc::new(app.models.iter().filter(|m| !m.storage.is_relational()).map(|m| m.name.0.as_str().to_string()).collect()),
             bool_readers: std::rc::Rc::new(bool_reader_names(app)),
             int_readers: std::rc::Rc::new(int_reader_names(app)),
             scalar_columns: std::rc::Rc::new(scalar_column_names(app)),
@@ -1410,6 +1413,7 @@ fn build_library_class(view: &View, lx: &ViewLowerCtx, type_body: bool) -> Libra
         model_singulars: lx.model_singulars.clone(),
         model_lineage: lx.model_lineage.clone(),
         slug_models: lx.slug_models.clone(),
+        document_models: lx.document_models.clone(),
         sti_route_stems: lx.sti_route_stems.clone(),
         sti_named_by_row: lx.sti_named_by_row.clone(),
         bool_readers: lx.bool_readers.clone(),
@@ -8355,6 +8359,8 @@ pub(super) struct ViewCtx {
     /// param is String-typed. Non-slug models pass `record.id`
     /// (Integer param) so strict targets keep a typed scalar.
     pub(super) slug_models: std::rc::Rc<crate::det::HashSet<String>>,
+    /// The class names of the models whose records are documents.
+    pub(super) document_models: std::rc::Rc<crate::det::HashSet<String>>,
     /// STI base → subclass route stems (`tag_builder::sti_route_stems`).
     pub(super) sti_route_stems: std::rc::Rc<crate::det::HashMap<String, Vec<String>>>,
     /// The STI bases whose forms are named by the row (`tag_builder::sti_named_by_row`).

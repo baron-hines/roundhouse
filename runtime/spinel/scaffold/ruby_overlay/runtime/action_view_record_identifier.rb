@@ -71,7 +71,8 @@ module ActionView
       # `ActiveModel::Conversion`'s key is the id, which a form object may answer with no `to_key` of the runtime's.
       return saved || (record.respond_to?(:id) && record.id) ? rh_dom_record_key(record) : nil unless record.respond_to?(:to_key)
       # Not the runtime's own `to_key`, which has none for a record that is not saved; a model's own is asked.
-      if defined?(ActiveRecord::Base) && record.method(:to_key).owner == ActiveRecord::Base
+      # A document's is asked too: it has an id before it is saved (runtime/ruby/mongoid/document.rb).
+      if defined?(ActiveRecord::Base) && !defined?(MongoidDocument) && record.method(:to_key).owner == ActiveRecord::Base
         return rh_dom_record_key(record) if saved
         return record.id.nil? ? nil : record.id.to_s
       end
