@@ -104,10 +104,12 @@ jobs:
             curl -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain none
           fi
           echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
-          "$CARGO_HOME/bin/rustup" show
+          # The version rust-toolchain.toml names.
+          "$CARGO_HOME/bin/rustup" toolchain install
           # Old builds pile up in the cache: start over past 40 GB.
-          size=$(du -s --block-size=1G "$CARGO_TARGET_DIR" 2>/dev/null | cut -f1)
-          if [ "${size:-0}" -gt 40 ]; then rm -rf "$CARGO_TARGET_DIR"; fi
+          mkdir -p "$CARGO_TARGET_DIR"
+          size=$(du -s --block-size=1G "$CARGO_TARGET_DIR" | cut -f1)
+          if [ "$size" -gt 40 ]; then rm -rf "$CARGO_TARGET_DIR"; fi
 
       - name: Wait for MongoDB
         run: |
