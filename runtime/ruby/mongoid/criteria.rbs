@@ -1,0 +1,23 @@
+# What a document's criteria class calls (criteria.rb).
+module Mongoid
+  module Errors
+    class CriteriaArgumentRequired < StandardError
+      def initialize: (String method) -> void
+    end
+  end
+end
+
+module MongoidCriteria
+  def self.copied: (Hash[String, untyped] filter) -> Hash[String, untyped]
+  def self.narrowed: (Hash[String, untyped] filter, Hash[String, untyped] conditions, Array[String] defaults) -> Hash[String, untyped]
+  def self.add: (Hash[String, untyped] found, String field, untyped value) -> nil
+  def self.apart?: (untyped had, untyped value) -> bool
+  def self.operators?: (untyped value) -> bool
+  def self.left: (Array[String] defaults, Hash[String, untyped] conditions) -> Array[String]
+  def self.without: (Hash[String, untyped] filter, Array[String] defaults, Array[Array[untyped]] asked) -> Hash[String, untyped]
+  def self.conditions: (untyped given, Hash[String, Array[String]] fields) -> Hash[String, untyped]
+  def self.sorted: (Hash[String, untyped] order, Hash[String, untyped] more) -> Hash[String, untyped]
+  def self.keyed: (Hash[String, untyped] order) -> Hash[String, untyped]
+  def self.backward: (Hash[String, untyped] order) -> Hash[String, untyped]
+  def self.number: (untyped given, Integer had) -> Integer
+end

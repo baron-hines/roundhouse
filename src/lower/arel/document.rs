@@ -27,8 +27,12 @@ pub(crate) struct Document {
     /// Each column's, in their order.
     types: Vec<FieldType>,
     /// What the class answers to itself, by a method or a scope of its own or a module's.
-    declared: HashSet<Symbol>,
-    default_scoped: bool,
+    pub(crate) declared: HashSet<Symbol>,
+    /// Of those, its own scopes, without the ones a `default_scope` became.
+    pub(crate) scopes: HashSet<Symbol>,
+    /// And its own class methods.
+    pub(crate) methods: HashSet<Symbol>,
+    pub(crate) default_scoped: bool,
 }
 
 impl Documents {
@@ -39,6 +43,8 @@ impl Documents {
             Some(Document {
                 types: table.columns.iter().map(|col| field_type(model, col)).collect(),
                 declared: declared(app, &includes, model),
+                scopes: model.scopes().map(|scope| scope.name.clone()).filter(|name| !crate::lower::default_scope::names(model).contains(name)).collect(),
+                methods: model.methods().filter(|m| m.receiver == MethodReceiver::Class).map(|m| m.name.clone()).collect(),
                 default_scoped: crate::lower::default_scope::default_scope(model).is_some(),
                 name: model.name.clone(),
                 table,
@@ -102,7 +108,7 @@ pub fn try_build_document_query(expr: &Expr, documents: &Documents, owner: Optio
 }
 
 /// A query being built. Of the class by itself, it is one of every document.
-pub(super) struct Chain<'a> {
+pub(crate) struct Chain<'a> {
     pub(super) query: DocumentQuery,
     pub(super) document: &'a Document,
     /// Still a criteria, so another link can follow.
@@ -139,7 +145,11 @@ impl<'a> Chain<'a> {
     }
 
     fn root(expr: &Expr, documents: &'a Documents, owner: Option<&ClassId>) -> Option<Self> {
-        let document = documents.named(expr, owner).filter(|document| !document.default_scoped)?;
+        documents.named(expr, owner).filter(|document| !document.default_scoped).map(Self::blank)
+    }
+
+    /// The query of every document, which is also what one link adds its own to.
+    pub(crate) fn blank(document: &'a Document) -> Self {
         let select = Select {
             table: TableRef(document.table.name.clone()),
             columns: ColumnSpec::All,
@@ -150,10 +160,15 @@ impl<'a> Chain<'a> {
             single_record: false,
             preloads: Vec::new(),
         };
-        Some(Self { query: DocumentQuery { select, skip: None, raises: false, reversed: false }, document, open: true })
+        Self { query: DocumentQuery { select, skip: None, raises: false, reversed: false }, document, open: true }
     }
 
-    fn link(&mut self, distinct: bool, method: &str, args: &[Expr]) -> Option<()> {
+    /// Whether nothing is asked of the documents.
+    pub(crate) fn is_blank(&self) -> bool {
+        self.query.select.conditions.is_none()
+    }
+
+    pub(crate) fn link(&mut self, distinct: bool, method: &str, args: &[Expr]) -> Option<()> {
         self.open = matches!(method, "all" | "where" | "order" | "limit" | "offset");
         match (method, args) {
             ("all", []) => {}
@@ -299,7 +314,7 @@ impl<'a> Chain<'a> {
     }
 
     /// A field by its own name or the one it is stored under, either of which Mongoid takes.
-    pub(super) fn field(&self, name: &Symbol) -> Option<ColRef> {
+    pub(crate) fn field(&self, name: &Symbol) -> Option<ColRef> {
         let column = self.document.table.columns.iter().find(|c| &c.name == name || c.name_in_database() == name)?;
         Some(self.reference(column.name.clone()))
     }

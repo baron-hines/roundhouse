@@ -2564,7 +2564,7 @@ fn settle_clock_columns(files: &mut Vec<(String, String)>, app: &App) -> Result<
 /// the ruby overlay call this, each for the `boot.rb` it wrote last.
 fn inject_mongoid_query_require(files: &mut [(String, String)], app: &App) -> Result<(), String> {
     const ANCHOR: &str = "require_relative \"runtime/json_column\"\n";
-    const REQUIRE: &str = "require_relative \"runtime/mongoid/query\"\n";
+    const REQUIRE: &str = "require_relative \"runtime/mongoid/criteria\"\n";
     if !crate::lower::documents::is_document_app(app) {
         return Ok(());
     }
@@ -15234,6 +15234,8 @@ fn spinel_files(app: &App, fixture: &Path, param_binds: bool, cruby: bool) -> Re
             ("runtime/ruby/mongoid/cast.rbs", "sig/runtime/mongoid/cast.rbs"),
             ("runtime/ruby/mongoid/codec.rb", "runtime/mongoid/codec.rb"),
             ("runtime/ruby/mongoid/codec.rbs", "sig/runtime/mongoid/codec.rbs"),
+            ("runtime/ruby/mongoid/criteria.rb", "runtime/mongoid/criteria.rb"),
+            ("runtime/ruby/mongoid/criteria.rbs", "sig/runtime/mongoid/criteria.rbs"),
             ("runtime/ruby/mongoid/query.rb", "runtime/mongoid/query.rb"),
             ("runtime/ruby/mongoid/query.rbs", "sig/runtime/mongoid/query.rbs"),
             ("runtime/ruby/mongoid/store.rb", "runtime/mongoid/store.rb"),
@@ -24370,15 +24372,17 @@ mod tests {
             "sig/runtime/mongoid/adapter.rbs",
             "sig/runtime/mongoid/document.rbs",
         ];
-        const SHIPPED: [&str; 10] = [
+        const SHIPPED: [&str; 12] = [
             "runtime/mongo_driver.rb",
             "runtime/mongoid/cast.rb",
             "runtime/mongoid/codec.rb",
+            "runtime/mongoid/criteria.rb",
             "runtime/mongoid/query.rb",
             "runtime/mongoid/store.rb",
             "sig/runtime/mongo_driver.rbs",
             "sig/runtime/mongoid/cast.rbs",
             "sig/runtime/mongoid/codec.rbs",
+            "sig/runtime/mongoid/criteria.rbs",
             "sig/runtime/mongoid/query.rbs",
             "sig/runtime/mongoid/store.rbs",
         ];

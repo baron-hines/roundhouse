@@ -505,7 +505,7 @@ fn stored_as_hstore(col: &crate::schema::Column) -> bool {
 
 /// A column named at a call site: `:id` or `"id"`. Rails accepts both
 /// spellings for `pluck`, and both name the same column.
-pub(super) fn column_name_arg(arg: &Expr) -> Option<Symbol> {
+pub(crate) fn column_name_arg(arg: &Expr) -> Option<Symbol> {
     match arg.node.as_ref() {
         ExprNode::Lit { value: Literal::Sym { value } } => Some(value.clone()),
         ExprNode::Lit { value: Literal::Str { value } } => Some(Symbol::from(value.as_str())),

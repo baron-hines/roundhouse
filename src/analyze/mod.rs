@@ -960,6 +960,10 @@ impl Analyzer {
                     let answer = crate::lower::mongoid_codec::query_answer(&model.name, name).expect("a query's answer");
                     cls.class_methods.insert(Symbol::from(name), answer);
                 }
+                // Mongoid's own links, where ingest did not know that what they are called on is a criteria.
+                for link in crate::lower::document_criteria::LINKS {
+                    cls.class_methods.entry(Symbol::from(*link)).or_insert(Ty::Relation { of: model.name.clone() });
+                }
                 let key = Ty::Union { variants: vec![Ty::Array { elem: Ty::Str.into() }, Ty::Nil].into() };
                 cls.instance_methods.entry(Symbol::from("to_key")).or_insert(key);
             }
@@ -1348,6 +1352,7 @@ impl Analyzer {
         }
         if app.models.iter().any(|model| !model.storage.is_relational()) {
             classes.insert(ClassId(Symbol::from(crate::lower::arel::document_visitor::RUNTIME)), crate::lower::document_queries::runtime());
+            classes.insert(ClassId(Symbol::from("MongoidCriteria")), crate::lower::document_criteria::runtime());
         }
         registry::ar::register_action_text(&mut classes);
         registry::ar::register_action_cable(&mut classes);

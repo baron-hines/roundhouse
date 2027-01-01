@@ -4,10 +4,10 @@
 //! A document can be made, inserted, updated, deleted, found by its id,
 //! listed and counted, on the ruby and spinel targets
 //! (`runtime/ruby/mongoid/document.rb`), and queried there by a chain that
-//! one expression writes out (`lower::document_queries`). A scope, or a
-//! chain put together as the program runs, is no query on any target yet.
-//! One error per model says so, until there is a runtime for them; the rest
-//! name what stays unsupported after it.
+//! one expression writes out (`lower::document_queries`) or one put together
+//! as the program runs, scopes included (`lower::document_criteria`). One
+//! error per model says that no other target does; the rest name what stays
+//! unsupported on those two.
 
 use crate::app::{App, IncludeGraph};
 use crate::diagnostic::{Diagnostic, DiagnosticKind};
@@ -34,7 +34,7 @@ const UNCOVERED: &[(&str, &[&str])] = &[
     ("has_json", &["has_json"]),
     // Mongoid drops what a stored document's are assigned, where ActiveRecord raises.
     ("attr_readonly", &["attr_readonly"]),
-    // Every read would return the documents it hides.
+    // One left where it was: a concern's, or one with parameters. Every read would return the documents it hides.
     ("default_scope", &["default_scope"]),
 ];
 
@@ -113,7 +113,7 @@ pub(crate) fn configuration_gaps_for_target(app: &App, target: crate::build_targ
 }
 
 /// What the error every document model has says of it.
-const NO_RUNTIME: &str = "queried only by a chain that one expression writes out, and only the ruby and spinel targets keep one";
+const NO_RUNTIME: &str = "stored and queried by the ruby and spinel targets alone";
 
 pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
     if !is_document_app(app) {
@@ -227,11 +227,14 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
         let detail = format!("test/fixtures/{}.yml loads documents", fixture.path);
         out.push(Diagnostic::unsupported(Span::synthetic(), None, "Mongoid fixture file", detail));
     }
-    super::for_each_sided_hook_body_ref(app, &mut |owner, side, body| {
+    super::document_criteria::taken(app, &documents, &mut out);
+    let ran = super::document_queries::ran(app, &mut out);
+    let documents: Vec<&Model> = ran.models.iter().filter(|m| !m.storage.is_relational()).collect();
+    super::for_each_sided_hook_body_ref(&ran, &mut |owner, side, body| {
         let own = owner.and_then(|id| documents.iter().find(|m| &m.name == id)).map(|m| (*m, side));
-        uncovered(app, body, own, &documents, &mut out);
+        uncovered(&ran, body, own, &documents, &mut out);
     });
-    super::document_queries::diagnostics(app, &documents, &mut out);
+    super::document_queries::diagnostics(&ran, &documents, &mut out);
     out
 }
 

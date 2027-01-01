@@ -169,7 +169,7 @@ fn a_document_is_read_as_one_only_in_a_document_app() {
 #[test]
 fn every_document_model_is_refused_until_a_runtime_keeps_documents() {
     let found: Vec<String> = errors(document_app(&[("app/models/shipment.rb", SHIPMENT)])).into_iter().map(|d| d.message).collect();
-    assert_eq!(found, ["Mongoid model not supported (all targets): Shipment is queried only by a chain that one expression writes out, and only the ruby and spinel targets keep one"]);
+    assert_eq!(found, ["Mongoid model not supported (all targets): Shipment is stored and queried by the ruby and spinel targets alone"]);
 }
 
 #[test]
@@ -293,7 +293,7 @@ fn two_documents_in_one_collection_are_refused() {
     assert_eq!(
         found,
         [
-            "Mongoid model not supported (all targets): Parcel is queried only by a chain that one expression writes out, and only the ruby and spinel targets keep one",
+            "Mongoid model not supported (all targets): Parcel is stored and queried by the ruby and spinel targets alone",
             "Mongoid collection not supported (all targets): Shipment and Parcel are both kept in `shipments`: one collection has one model",
         ]
     );
@@ -433,7 +433,7 @@ fn mongoids_own_source_is_never_compiled() {
                   def missing\n    head :not_found\n  end\nend\n";
     let configure = "Mongoid.configure do |config|\n  config.raise_not_found_error = false\nend\n";
     let service = "class Setup\n  def run\n    Mongoid.configure { |config| config.raise_not_found_error = false }\n  end\nend\n";
-    let no_runtime = "Shipment is queried only by a chain that one expression writes out, and only the ruby and spinel targets keep one";
+    let no_runtime = "Shipment is stored and queried by the ruby and spinel targets alone";
     for (name, files, says) in [
         ("rescue", vec![("app/controllers/application_controller.rb", rescue)], "`Mongoid::Errors::DocumentNotFound` belongs to the mongoid gem"),
         ("initializer", vec![PLAIN_CONTROLLER, ("config/initializers/mongoid.rb", configure)], no_runtime),
@@ -474,9 +474,9 @@ fn a_documents_default_scope_is_not_written_as_sql() {
     assert!(scopes.is_empty(), "{scopes:?}");
 }
 
-/// Every read would return the documents it hides.
+/// One that runs as a scope is no error, and one that stays a declaration is: every read would return what it hides.
 #[test]
-fn a_documents_default_scope_is_refused() {
+fn a_documents_default_scope_is_refused_where_it_cannot_run() {
     let model = |line: &str| format!("class Shipment\n  include Mongoid::Document\n  field :gone, type: Mongoid::Boolean\n{line}\nend\n");
     let scoped = |line: &str| refused(&[("app/models/shipment.rb", &model(line))]);
     assert_eq!(scoped(""), [""; 0]);
@@ -487,9 +487,12 @@ fn a_documents_default_scope_is_refused() {
         "  default_scope do\n    where(gone: false)\n  end",
         "  self.default_scope -> { where(gone: false) }",
         "  default_scope -> { order(gone: 1) }",
-        "  default_scope { order(:gone) }",
     ] {
-        assert_eq!(scoped(line).iter().filter(|found| *found == "default_scope").count(), 1, "{line}: {:?}", scoped(line));
+        assert_eq!(scoped(line), [""; 0], "{line}");
+    }
+    // Mongoid raises for a Symbol.
+    for line in ["  default_scope { order(:gone) }", "  default_scope ->(all) { all }"] {
+        assert!(!scoped(line).is_empty(), "{line}");
     }
     for concern in [
         "module Hidden\n  extend ActiveSupport::Concern\n  included do\n    default_scope -> { where(gone: false) }\n  end\nend\n",
@@ -500,7 +503,7 @@ fn a_documents_default_scope_is_refused() {
     }
     let truck = ("app/models/truck.rb", "class Truck < Shipment\nend\n");
     let found = refused(&[("app/models/shipment.rb", &model("  default_scope -> { where(gone: false) }")), truck]);
-    assert!(found.iter().any(|f| f == "default_scope") && found.iter().any(|f| f == "Mongoid inheritance"), "{found:?}");
+    assert!(found.iter().any(|f| f == "Mongoid inheritance"), "{found:?}");
 }
 
 /// No target's Relation runs a document's scope.
@@ -509,7 +512,6 @@ fn a_documents_scope_is_not_said_to_run() {
     let model = "class Shipment\n  include Mongoid::Document\n  field :name, type: String\n  default_scope -> { where(name: \"x\") }\nend\n";
     let [gemfile, config, routes, base] = APP;
     let printed = transpiled("scope_said", "ruby", &[gemfile, config, routes, base, ("app/models/shipment.rb", model)]).1;
-    assert!(printed.contains("refuses any other query"), "{printed}");
     assert!(!printed.contains("executes on the runtime Relation"), "{printed}");
 }
 

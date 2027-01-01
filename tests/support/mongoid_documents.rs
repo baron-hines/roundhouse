@@ -140,7 +140,7 @@ pub fn documents_app() -> emit_and_run::Overlay {
 
 /// The app's errors are the ones every document model has; an app with no model has none.
 pub fn unsaved_only(errors: &[String]) {
-    let other: Vec<&String> = errors.iter().filter(|e| !e.contains("queried only by a chain that one expression writes out")).collect();
+    let other: Vec<&String> = errors.iter().filter(|e| !e.contains("stored and queried by the ruby and spinel targets alone")).collect();
     assert!(other.is_empty(), "{other:#?}");
 }
 
