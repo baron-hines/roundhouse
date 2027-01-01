@@ -18,7 +18,8 @@ pub(super) fn lower_attr_readonly(app: &mut crate::App, vfs: &dyn crate::vfs::Vf
         return;
     }
     let with_table: Vec<_> = app.models.iter().filter(|m| app.schema.tables.contains_key(&m.table.0)).map(|m| m.name.clone()).collect();
-    for model in &mut app.models {
+    // Mongoid's own does something else (`lower::documents`).
+    for model in app.models.iter_mut().filter(|m| m.storage.is_relational()) {
         if model.parent.as_ref().is_some_and(|parent| with_table.contains(parent)) {
             continue;
         }

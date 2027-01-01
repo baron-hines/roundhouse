@@ -1,12 +1,12 @@
 //! What a document model (`Storage::Document`, `ingest::mongoid_model`)
 //! asks for that no target has yet.
 //!
-//! A document can be made, inserted, found by its id, listed and counted, on
-//! the ruby and spinel targets (`runtime/ruby/mongoid/document.rb`), and
-//! nothing updates, deletes or queries one. The analyzer types those calls as
-//! ActiveRecord's, so nothing else would say so. One error per model does,
-//! until there is a runtime for them; the rest name what stays unsupported
-//! after it.
+//! A document can be made, inserted, updated, deleted, found by its id,
+//! listed and counted, on the ruby and spinel targets
+//! (`runtime/ruby/mongoid/document.rb`), and nothing queries them. The
+//! analyzer types those calls as ActiveRecord's, so nothing else would say
+//! so. One error per model does, until there is a runtime for them; the rest
+//! name what stays unsupported after it.
 
 use crate::app::{App, IncludeGraph};
 use crate::diagnostic::{Diagnostic, DiagnosticKind};
@@ -31,6 +31,8 @@ const UNCOVERED: &[(&str, &[&str])] = &[
     // Their accessors keep a column's variable, which a field has not.
     ("encrypts", &["encrypts"]),
     ("has_json", &["has_json"]),
+    // Mongoid drops what a stored document's are assigned, where ActiveRecord raises.
+    ("attr_readonly", &["attr_readonly"]),
     // Every read would return the documents it hides.
     ("default_scope", &["default_scope"]),
 ];
@@ -56,19 +58,19 @@ const RUNTIME_METHODS: &[&str] = &[
     "_as_json_value", "_assign_attributes_hash", "_assign_mass_attribute", "_assign_undeclared_attribute", "_assign_unlisted_attribute",
     "_attribute_api_read", "_attributes_given", "_attributes_snapshot", "_autosave_belongs_to", "_before_commit", "_before_commits",
     "_before_last_save", "_cast_dirty_pairs", "_cast_dirty_temporal", "_clear_for_dup", "_clear_key_for_dup", "_clear_lazy_dirty",
-    "_columns_to_write", "_delete_row_at_lock", "_destroy_committed", "_detach_for_dup", "_direct_write_landed", "_direct_write_value",
+    "_columns_to_write", "_create_document", "_delete_row_at_lock", "_destroy_committed", "_detach_for_dup", "_direct_write_landed", "_direct_write_value",
     "_dirty_baseline", "_each_attribute_given", "_each_attribute_in_turn", "_eager_row", "_enlist_direct_write", "_enlist_or_run", "_enlist_write",
     "_equality_key", "_forget_before_last_save", "_forget_forced_change", "_forget_rollback_state", "_halted_by_abort", "_has_dirty_baseline",
     "_held_lock", "_hold_lock", "_invalidate_auto_cached_parents", "_json_columns", "_json_of", "_key_given", "_lock_row", "_merge_target",
-    "_missing_attribute", "_move_lock", "_note_hydrated", "_note_hydrated_as_built", "_note_loaded", "_note_lock", "_note_reloaded",
-    "_note_touch_saved", "_note_touched", "_note_unloaded", "_own_serializable_json", "_perform_create_or_update", "_polymorphic_type",
-    "_preload_as_group", "_primary_key_value", "_raise_readonly_record_error", "_raise_unsaved", "_read_attribute", "_reader_replaced", "_readonly_attributes",
+    "_missing_attribute", "_move_lock", "_note_hydrated", "_note_hydrated_as_built", "_note_loaded", "_note_lock", "_note_read", "_note_reloaded", "_note_removed",
+    "_note_touch_saved", "_note_touched", "_note_unloaded", "_note_written", "_own_serializable_json", "_perform_create_or_update", "_polymorphic_type",
+    "_preload_as_group", "_primary_key_value", "_raise_readonly_record_error", "_raise_unsaved", "_read_attribute", "_reader_replaced", "_readonly_attributes", "_refuse_destroyed", "_refuse_unwritable",
     "_reread_held_columns", "_restore_after_rollback", "_restore_attribute_and_unloaded", "_restore_kinds", "_restrict_dependent_destroy_error",
     "_rh_batch_peers", "_rh_clear_destroyed_associations", "_rh_decode_scalar_cell", "_rh_peer_detached_copy", "_rh_set_batch_peers", "_rolled_back",
-    "_run_commit_callbacks", "_save_committed", "_save_in_list", "_seat_inverse_has_many", "_serializable_columns", "_serialized_attributes",
+    "_run_commit", "_run_commit_callbacks", "_save_committed", "_save_in_list", "_save_updated", "_seat_inverse_has_many", "_serializable_columns", "_serialized_attributes",
     "_serialized_record", "_set_inverse_from_queries", "_settle_held_columns", "_shared_assign_attributes_hash", "_shared_attribute_previously_was",
     "_shared_attributes_snapshot", "_shared_initialize", "_shared_saved_change_to_attribute", "_take_unchanged_attributes", "_touch_unnoted",
-    "_typed_store_stored", "_unknown_mass_attribute", "_verify_readonly_attribute", "after_commit", "after_create", "after_create_commit",
+    "_typed_store_stored", "_unknown_mass_attribute", "_update_document", "_verify_readonly_attribute", "after_commit", "after_create", "after_create_commit",
     "after_destroy", "after_destroy_commit", "after_initialize", "after_rollback", "after_save", "after_save_commit", "after_touch", "after_update",
     "after_update_commit", "after_validation", "as_json", "assign_attributes", "assign_from_row", "association", "attribute_before_last_save",
     "attribute_change", "attribute_change_to_be_saved", "attribute_changed", "attribute_in_database", "attribute_names", "attribute_previous_change",
@@ -85,7 +87,7 @@ const RUNTIME_METHODS: &[&str] = &[
     "error_full_messages_for", "error_messages_for", "errors", "errors_json", "fill_timestamps", "global_id_options", "has_attribute",
     "has_changes_to_save", "hash", "id_previously_changed", "increment", "initialize", "initialize_dup", "inspect", "lock", "logger",
     "mark_persisted", "method_missing", "model_name", "new_record", "persisted", "previous_changes", "previously_new_record", "read_attribute",
-    "read_attribute_before_type_cast", "readonly", "reload", "respond_to", "respond_to_missing", "restore_attribute", "restore_attributes", "save",
+    "read_attribute_before_type_cast", "readonly", "reload", "remove_attribute", "respond_to", "respond_to_missing", "restore_attribute", "restore_attributes", "save",
     "save_after_validation", "saved_change_to_attribute", "saved_change_to_id", "saved_changes", "serializable_hash", "singleton_class",
     "singleton_method_added", "slice", "stamps_timestamps", "suppressed_turbo_broadcasts", "to_gid", "to_gid_param", "to_gid_uri", "to_global_id",
     "to_json", "to_key", "to_param", "to_partial_path", "to_sgid", "to_sgid_param", "to_signed_global_id", "toggle", "touch", "touch_later",
@@ -110,7 +112,7 @@ pub(crate) fn configuration_gaps_for_target(app: &App, target: crate::build_targ
 }
 
 /// What the error every document model has says of it.
-const NO_RUNTIME: &str = "not updated, deleted or queried yet, and only the ruby and spinel targets create and load one";
+const NO_RUNTIME: &str = "not queried yet, and only the ruby and spinel targets keep one";
 
 pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
     if !is_document_app(app) {

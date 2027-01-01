@@ -11,6 +11,14 @@
 //! `@__given` has what each field was assigned, before its cast, under the
 //! name it was assigned by.
 //!
+//! `@__changed` is Mongoid's `changed_attributes`: what each field held before
+//! its first change since the document was loaded or saved, by its stored name
+//! and in the order they changed. A list or a Hash is in it, as a copy, from
+//! the first time it is read, as the program may change it in place.
+//! `changes_to_save` has those that differ now. `@__removed` names the fields
+//! `remove_attribute` took out of a stored document, which the next update
+//! unsets.
+//!
 //! `new` follows Mongoid: the id and the fixed defaults first, then what it
 //! was given, in that order, then the defaults that are lambdas or `false`
 //! for the fields still not written.
@@ -37,6 +45,15 @@ pub(super) const APPLY_FIXED_DEFAULTS: &str = "__apply_fixed_defaults";
 pub(super) const APPLY_LATE_DEFAULTS: &str = "__apply_late_defaults";
 pub(super) const STORED: &str = "__stored";
 pub(super) const WRITTEN: &str = "__written";
+/// What each changed field held before.
+pub(super) const CHANGED: &str = "__changed";
+/// The fields taken out of a stored document since it was loaded or saved.
+pub(super) const REMOVED: &str = "__removed";
+/// What a field holds, for `CHANGED`: as `STORED`, but a decimal that was read is a BigDecimal until one is assigned.
+/// Mongoid's is, and equals no Decimal128, so one changed and changed back is sent.
+pub(super) const HELD: &str = "__held";
+/// Makes what the record holds the stored document.
+pub(super) const SETTLE: &str = "__settle";
 /// Takes a stored value that no field has.
 pub(super) const KEEP: &str = "__keep";
 
@@ -89,6 +106,10 @@ fn read(model: &Model, col: &Column) -> String {
         FieldType::Date => format!("MongoidCast.date_value({value})"),
         FieldType::Time => format!("MongoidCast.time_value({value})"),
         FieldType::DateTime => format!("MongoidCast.datetime_value({value})"),
+        // An id's field may hold a list of them.
+        FieldType::Array | FieldType::Hash | FieldType::ObjectId if !col.primary_key => {
+            format!("_note_read({:?}, {value})\n{value}", col.name_in_database().as_str())
+        }
         _ => value,
     }
 }
@@ -124,17 +145,25 @@ fn default_method(col: &Column) -> String {
 /// The statements that store `value` in `col`. The cast comes first: a value it refuses leaves the field unwritten.
 /// `name` is Ruby for the name it is given by.
 fn write(model: &Model, col: &Column, name: &str) -> String {
-    format!("{} = MongoidCast.{}(value)\n@__given[{name}] = value\n{}\n", ivar(col), cast(field_type(model, col)), written(col))
+    format!(
+        "cast_{0} = MongoidCast.{1}(value)\n_note_written({2:?}, cast_{0})\n{3} = cast_{0}\n@__given[{name}] = value\n{4}\n",
+        col.name,
+        cast(field_type(model, col)),
+        col.name_in_database().as_str(),
+        ivar(col),
+        written(col)
+    )
 }
 
 /// Those that store a default, which leaves the field unwritten where its cast is nil.
 fn write_default(model: &Model, col: &Column, value: &str) -> String {
     format!(
-        "default_{0} = MongoidCast.{1}({value})\nunless default_{0}.nil?\n{3} = default_{0}\n{2}\nend\n",
+        "default_{0} = MongoidCast.{1}({value})\nunless default_{0}.nil?\nattribute_will_change!({4:?})\n{3} = default_{0}\n{2}\nend\n",
         col.name,
         cast(field_type(model, col)),
         written(col),
-        ivar(col)
+        ivar(col),
+        col.name_in_database().as_str()
     )
 }
 
@@ -227,7 +256,7 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
     for col in columns() {
         line!("{} = nil", ivar(col));
     }
-    line!("@__written = []\n@__kept = {{}}\n@__given = {{}}");
+    line!("@__written = []\n@__kept = {{}}\n@__given = {{}}\n@__changed = {{}}\n@__removed = []");
     // Not for a stored document, which `mongoid_codec` reads into the record.
     line!("unless attrs.equal?(ActiveRecord::Base::HYDRATE_ATTRS)\n{APPLY_FIXED_DEFAULTS}");
     line!("attrs.each {{ |name, value| _assign_mass_attribute(name.to_s, value) }} unless attrs.nil?");
@@ -237,7 +266,7 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
     }
     line!("end\nend");
 
-    line!("def {APPLY_FIXED_DEFAULTS}\nunless @__written.include?(\"_id\")\n@id = BSON::ObjectId.new\n@__written.push(\"_id\")\nend");
+    line!("def {APPLY_FIXED_DEFAULTS}\nunless @__written.include?(\"_id\")\nattribute_will_change!(\"_id\")\n@id = BSON::ObjectId.new\n@__written.push(\"_id\")\nend");
     for col in fixed {
         let text = col.default.as_deref().unwrap_or_default();
         line!("unless @__written.include?({:?})", col.name_in_database().as_str());
@@ -283,7 +312,7 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
         line!("{}{}", arm(col), read(model, col));
     }
     // Not a copy of a list or a document, which the program may change in place.
-    line!("else\nreturn MongoidCast.nested(attributes, name.to_s) if name.to_s.include?(\".\")\nkept = @__kept[name.to_s]\nkept.is_a?(BSON::Decimal128) ? kept.to_big_decimal : kept\nend\nend");
+    line!("else\nreturn MongoidCast.nested(attributes, name.to_s) if name.to_s.include?(\".\")\nkept = @__kept[name.to_s]\n_note_read(name.to_s, kept)\nkept.is_a?(BSON::Decimal128) ? kept.to_big_decimal : kept\nend\nend");
 
     line!("def []=(name, value)\ncase name.to_s");
     for col in columns() {
@@ -298,6 +327,20 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
     line!("else nil\nend\nend");
     line!("def {WRITTEN}\n@__written\nend");
     line!("def {KEEP}(name, value)\n@__kept[name] = value\n@__written.push(name)\nnil\nend");
+    line!("def {CHANGED}\n@__changed\nend\ndef {REMOVED}\n@__removed\nend");
+    line!("def {HELD}(name)\nvalue = {STORED}(name)\nvalue.is_a?(BSON::Decimal128) && @__kept.key?(name) ? value.to_big_decimal : value\nend");
+    line!("def {SETTLE}\n@__changed.clear\n@__removed.clear\n@__given.clear\nnil\nend");
+    line!("def changes_to_save\nchanges = {{}}\n@__changed.each do |name, before|\nheld = {HELD}(name)\nchanges[name] = [before, held] unless MongoidCodec.same?(before, held)\nend\nchanges\nend");
+    // Answers what the document held, as Mongoid's does.
+    line!("def remove_attribute(name)\nstored = name.to_s\ncase stored");
+    for col in columns().filter(|c| c.name != *c.name_in_database()) {
+        line!("when {:?} then stored = {:?}", col.name.as_str(), col.name_in_database().as_str());
+    }
+    line!("end\n_note_removed(stored)\nremoved = {STORED}(stored)\ncase stored");
+    for col in columns() {
+        line!("when {:?} then {} = nil", col.name_in_database().as_str(), ivar(col));
+    }
+    line!("end\n@__kept.delete(stored)\n@__written.delete(stored)\nremoved\nend");
     line!("def attributes\nfound = {{}}\n@__written.each {{ |name| found[name] = __stored(name) }}\nfound\nend");
     // The runtime's own looks for the variable `@name`, which here is the app's.
     line!("def read_attribute_before_type_cast(name)\nreturn @__given[name.to_s] if @__given.key?(name.to_s)\ncase name.to_s");
@@ -343,17 +386,22 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
     line!(
         "def _assign_attributes_hash(attributes)\nattributes.each {{ |name, value| _assign_mass_attribute(name.to_s, value) }} unless attributes.nil?\nnil\nend"
     );
-    // Mongoid's callbacks: those not given are the time of the insert, `updated_at` first.
+    // Mongoid's callbacks: those not given are the time of the insert, `updated_at` first. An update moves `updated_at`
+    // where something has changed by then and it is not among that.
     let stamps = ["updated_at", "created_at"].map(|name| (name, stamped(model, table, name)));
     if stamps.iter().any(|(_, stamped)| *stamped) {
-        line!("def fill_timestamps(creating)\nnow = ActiveSupport.now");
+        line!("def fill_timestamps(creating)\nnow = ActiveSupport.now\nif creating");
         for (name, _) in stamps.iter().filter(|(_, stamped)| *stamped) {
             line!("self.{name} = now if {STORED}({name:?}).nil?");
         }
-        line!("nil\nend");
+        line!("elsif !destroyed?");
+        if stamps[0].1 {
+            line!("changes = changes_to_save\nself.updated_at = now unless changes.empty? || changes.key?(\"updated_at\")");
+        }
+        line!("end\nnil\nend");
     }
-    line!("def update(attrs)\n_assign_attributes_hash(attrs)\nsave\nend");
-    line!("def update!(attrs)\n_assign_attributes_hash(attrs)\nsave!\nend");
+    line!("def update(attrs = {{}})\n_assign_attributes_hash(attrs)\nsave\nend");
+    line!("def update!(attrs = {{}})\n_assign_attributes_hash(attrs)\n_save_updated!\nend");
     src.push_str("end\n");
     src
 }
@@ -394,7 +442,11 @@ fn signature(model: &Model, table: &Table, name: &str) -> Ty {
         WRITTEN => fn_sig(vec![], Ty::Array { elem: Ty::Str.into() }),
         "attributes" => fn_sig(vec![], Ty::Hash { key: Ty::Str.into(), value: Ty::Untyped.into() }),
         "fill_timestamps" => fn_sig(vec![(sym("creating"), Ty::Bool)], Ty::Nil),
-        APPLY_FIXED_DEFAULTS | APPLY_LATE_DEFAULTS => fn_sig(vec![], Ty::Nil),
+        APPLY_FIXED_DEFAULTS | APPLY_LATE_DEFAULTS | SETTLE => fn_sig(vec![], Ty::Nil),
+        CHANGED | "changes_to_save" => fn_sig(vec![], Ty::Hash { key: Ty::Str.into(), value: Ty::Untyped.into() }),
+        REMOVED => fn_sig(vec![], Ty::Array { elem: Ty::Str.into() }),
+        HELD => fn_sig(vec![(sym("name"), Ty::Str)], Ty::Untyped),
+        "remove_attribute" => fn_sig(vec![(sym("name"), name_or_symbol())], Ty::Untyped),
         KEEP => fn_sig(vec![(sym("name"), Ty::Str), (sym("value"), Ty::Untyped)], Ty::Nil),
         "read_attribute_before_type_cast" => fn_sig(vec![(sym("name"), name_or_symbol())], Ty::Untyped),
         "_new_record_defaults_snapshot" => fn_sig(vec![], Ty::Hash { key: Ty::Str.into(), value: Ty::Untyped.into() }),
@@ -404,7 +456,12 @@ fn signature(model: &Model, table: &Table, name: &str) -> Ty {
         "_assign_mass_attribute" => fn_sig(vec![(sym("name"), Ty::Str), (sym("value"), Ty::Untyped)], Ty::Nil),
         "_unknown_mass_attribute" => fn_sig(vec![(sym("name"), Ty::Str)], Ty::Nil),
         "_assign_attributes_hash" => fn_sig(vec![(sym("attributes"), Ty::Untyped)], Ty::Nil),
-        "update" | "update!" => fn_sig(vec![(sym("attrs"), attrs())], Ty::Bool),
+        "update" | "update!" => Ty::Fn(Box::new(FnTy {
+            params: vec![Param { name: sym("attrs"), ty: attrs().into(), kind: ParamKind::Optional }].into(),
+            block: None,
+            ret: Ty::Bool.into(),
+            effects: Default::default(),
+        })),
         _ if name.ends_with("_raw") => fn_sig(vec![], nilable(Ty::Str)),
         // A lambda default's.
         _ => fn_sig(vec![], Ty::Untyped),

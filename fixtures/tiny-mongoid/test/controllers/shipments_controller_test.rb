@@ -49,6 +49,36 @@ class ShipmentsControllerTest < ActionDispatch::IntegrationTest
     assert_match "Coal", response.body
   end
 
+  test "should get edit" do
+    get edit_shipment_url(@shipment)
+    assert_response :success
+    assert_match "anthracite", response.body
+  end
+
+  test "should update shipment" do
+    patch shipment_url(@shipment), params: { shipment: { name: "Coke", weight_tons: "90" } }
+    assert_redirected_to shipment_url(@shipment)
+
+    @shipment.reload
+    assert_equal "Coke", @shipment.name
+    assert_equal "anthracite", @shipment.cargo
+    assert_equal 90, @shipment.weight_tons
+  end
+
+  test "should not update with an invalid shipment" do
+    patch shipment_url(@shipment), params: { shipment: { name: "" } }
+    assert_response :unprocessable_content
+    assert_equal "Coal", @shipment.reload.name
+  end
+
+  test "should destroy shipment" do
+    assert_difference("Shipment.count", -1) do
+      delete shipment_url(@shipment)
+    end
+
+    assert_redirected_to shipments_url
+  end
+
   test "should not find a missing shipment" do
     get shipment_url("0123456789abcdef01234567")
     assert_response :not_found

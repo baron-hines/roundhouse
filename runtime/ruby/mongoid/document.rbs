@@ -10,7 +10,7 @@ end
 module Mongoid
   module Errors
     class DocumentNotFound < ActiveRecord::RecordNotFound
-      def initialize: (String name, String text) -> void
+      def initialize: (String name, String text, ?String search) -> void
     end
 
     class InvalidFind < StandardError
@@ -25,12 +25,20 @@ module Mongoid
       def document: () -> ActiveRecord::Base
     end
 
+    class Callback < ActiveRecord::RecordNotSaved
+      def initialize: (ActiveRecord::Base document, String method) -> void
+    end
+
+    class DocumentNotDestroyed < ActiveRecord::RecordNotDestroyed
+      def initialize: (ActiveRecord::Base document) -> void
+    end
+
     class ReadonlyDocument < ActiveRecord::ReadOnlyRecord
       def initialize: (String name) -> void
     end
 
-    class Callback < ActiveRecord::RecordNotSaved
-      def initialize: (ActiveRecord::Base document, String method) -> void
+    class ImmutableAttribute < StandardError
+      def initialize: (String name, String text) -> void
     end
   end
 end
@@ -51,14 +59,45 @@ module ActiveRecord
     def save!: (?validate: bool, ?context: Symbol?) -> bool
     def save_after_validation: () -> bool
     def save_after_validation!: () -> bool
+    def new_record?: () -> bool
+    def persisted?: () -> bool
+    def destroy: () -> bool
+    def destroy!: () -> bool
+    def delete: () -> bool
+    def reload: (?untyped options) -> Base
+    def _save_updated!: () -> bool
     def _raise_unsaved: (String method) -> void
+    def _refuse_unwritable: () -> nil
+    def _refuse_destroyed: () -> nil
     def _perform_create_or_update: () -> bool
+    def _create_document: () -> bool
+    def _update_document: () -> bool
+    def _run_commit: () -> nil
+    def attribute_will_change!: (String | Symbol name) -> nil
+    def clear_attribute_change: (String name) -> nil
+    def _note_written: (String name, untyped value) -> nil
+    def _note_read: (String name, untyped value) -> nil
+    def _note_removed: (String name) -> nil
+    def _note_hydrated: () -> nil
+    def __track_saved_changes: (bool was_new) -> nil
+    def __stored: (String name) -> untyped
+    def __held: (String name) -> untyped
+    def __changed: () -> Hash[String, untyped]
+    def __removed: () -> Array[String]
+    def __settle: () -> nil
     def fill_timestamps: (bool creating) -> void
     def __to_bson_document: () -> BSON::Document
+    def __reload_bson_document: (BSON::Document doc) -> nil
     def _adapter_update: () -> void
     def _adapter_touch: () -> void
     def _adapter_delete: () -> void
-    def _adapter_reload: () -> Base?
+    def _adapter_reload: () -> void
+    def self.destroy_all: () -> Array[Base]
+    def update_column: (String | Symbol name, untyped value) -> bool
+    def update_columns: (Hash[untyped, untyped] attributes) -> bool
+    def update_attribute!: (String | Symbol name, untyped value) -> bool?
+    def increment!: (String | Symbol attribute, ?Integer by, ?touch: untyped) -> Base
+    def toggle: (String | Symbol attribute) -> Base
   end
 
   class Relation
@@ -69,6 +108,7 @@ module ActiveRecord
     def find_in_batches: (?batch_size: Integer, ?order: Symbol) ?{ (Array[Base]) -> void } -> Relation
     def load_records: () -> Array[Base]
     def count: () ?{ (Base) -> bool } -> Integer
+    def destroy_all: () -> Array[Base]
     def find_primary_key: (untyped id) -> Base
   end
 end

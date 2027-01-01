@@ -109,17 +109,13 @@ puts "==== databases"
 
 /// Phases to come take these one by one.
 const REFUSED: &str = r#"
-refused("save") { kept.save }
-refused("save!") { kept.save! }
-refused("update") { kept.update(name: "Tea") }
-refused("update!") { kept.update!(name: "Tea") }
-refused("update_attribute") { kept.update_attribute(:name, "Tea") }
 refused("update_columns") { kept.update_columns(name: "Tea") }
+refused("update_column") { kept.update_column(:name, "Tea") }
+refused("update_attribute!") { kept.update_attribute!(:name, "Tea") }
+refused("increment!") { kept.increment!(:weight_tons) }
+refused("toggle") { kept.toggle(:hazardous) }
+refused("toggle!") { kept.toggle!(:hazardous) }
 refused("touch") { kept.touch }
-refused("delete") { kept.delete }
-refused("destroy") { kept.destroy }
-refused("destroy!") { kept.destroy! }
-refused("reload") { kept.reload }
 refused("first") { Shipment.first }
 refused("last") { Shipment.last }
 refused("exists?") { Shipment.exists?(kept.id) }
@@ -131,6 +127,7 @@ refused("offset") { Shipment.offset(1).to_a }
 refused("find_by") { Shipment.find_by(name: "Coal") }
 refused("delete_all") { Shipment.delete_all }
 refused("destroy_all") { Shipment.destroy_all }
+refused("destroy_all of a relation") { Shipment.all.destroy_all }
 refused("find with a Hash") { Shipment.find({ "$gt" => "" }) }
 refused("find with a list") { Shipment.find([kept.id]) }
 refused("find under a scope") { Shipment.all.scoping { Shipment.find(kept.id) } }
@@ -318,7 +315,7 @@ fn tested_app() -> emit_and_run::Overlay {
     tiny_mongoid().write("test/models/shipment_test.rb", &format!("{source}{failing}"))
 }
 
-const PASSED: [&str; 2] = ["ShipmentTest: 8 tests passed", "ShipmentsControllerTest: 7 tests passed"];
+const PASSED: [&str; 2] = ["ShipmentTest: 10 tests passed", "ShipmentsControllerTest: 11 tests passed"];
 
 /// The emitted test files, alone, all at once and twice, and one that fails.
 fn files_in_databases_of_their_own(db: &MongoTestDb, tree: &Path, command: &dyn Fn(usize) -> Command) {

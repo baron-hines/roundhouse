@@ -7600,17 +7600,22 @@ fn synth_update_typed(
     let params_ty = Ty::Class { id: spec.class_id.clone(), args: vec![].into() };
     let ret_ty = match write {
         TypedWrite::Update { bang } => {
+            let document = !model.storage.is_relational();
             stmts.push(Expr::new(
                 Span::synthetic(),
                 ExprNode::Send {
                     recv: None,
-                    method: Symbol::from(if bang { "save!" } else { "save" }),
+                    method: Symbol::from(match bang {
+                        true if document => "_save_updated!",
+                        true => "save!",
+                        false => "save",
+                    }),
                     args: Vec::new(),
                     block: None,
                     parenthesized: false,
                 },
             ));
-            if bang {
+            if bang && !document {
                 // update! returns the record — an explicit self read, not
                 // save!'s Base-typed return (strict targets type the
                 // difference).

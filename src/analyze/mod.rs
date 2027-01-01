@@ -1011,6 +1011,21 @@ impl Analyzer {
                 };
                 cls.instance_methods.insert(Symbol::from(entry.name), ret);
             }
+            // Mongoid's answer whether it was done (runtime/ruby/mongoid/document.rbs), not the record.
+            if !model.storage.is_relational() {
+                for (name, ty) in [
+                    ("save!", Ty::Bool),
+                    ("update!", Ty::Bool),
+                    ("destroy", Ty::Bool),
+                    ("destroy!", Ty::Bool),
+                    ("delete", Ty::Bool),
+                    ("remove_attribute", Ty::Untyped),
+                ] {
+                    if !inherited(name) {
+                        cls.instance_methods.insert(Symbol::from(name), ty);
+                    }
+                }
+            }
             // AR instance methods not (yet) in the catalog: dirty-tracking
             // snapshots, mass assignment, marked-for-destruction, and the
             // timestamp/column writers. `Bool` for predicates/persistence

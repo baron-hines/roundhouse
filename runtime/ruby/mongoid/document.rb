@@ -4,10 +4,15 @@
 # apply_mongoid_tree). Loaded after every other reopen of the two, so these
 # are the ones that count.
 #
-# A new document is written and a stored one is read, by its id or all of
-# them. A save has no transaction around it and nothing to roll back; its
-# commit callbacks run after the write. Whatever would write a stored
-# document again, or read some of them, says that it is not supported yet.
+# A new document is written whole, and of a stored one the fields that have
+# changed. One is read by its id, or all of them. A save has no transaction
+# around it and nothing to roll back; its commit callbacks run after the
+# write. Whatever would read some of the documents, or change one in the
+# database alone, says that it is not supported yet.
+#
+# Which fields have changed is Mongoid's own reckoning: each keeps what it
+# held before its first change (src/lower/document_accessors.rs), and is sent
+# where it holds something else when the document is saved.
 require_relative "store"
 require_relative "cast"
 
@@ -27,11 +32,12 @@ module Mongoid
   # that the server answers it with the same status: 404 and 422.
   module Errors
     class DocumentNotFound < ActiveRecord::RecordNotFound
-      def initialize(name, text)
+      # `search` is the text as the summary has it: `find` puts dots after it, and `reload` does not.
+      def initialize(name, text, search = text + " ...")
         super(
           MongoidDocument.message(
             "Document(s) not found for class " + name + " with id(s) " + text + ".",
-            "When calling " + name + ".find with an id or array of ids, each parameter must match a document in the database or this error will be raised. The search was for the id(s): " + text + " ... (1 total) and the following ids were not found: " + text + ".",
+            "When calling " + name + ".find with an id or array of ids, each parameter must match a document in the database or this error will be raised. The search was for the id(s): " + search + " (1 total) and the following ids were not found: " + text + ".",
             "Search for an id that is in the database or set the Mongoid.raise_not_found_error configuration option to false, which will cause nil to be returned instead of raising this error when searching for a single id, or only the matched documents when searching for multiples."
           ),
           name,
@@ -73,6 +79,33 @@ module Mongoid
       end
     end
 
+    class Callback < ActiveRecord::RecordNotSaved
+      def initialize(document, method)
+        super(
+          MongoidDocument.message(
+            "Calling " + method + " on " + document.class.name.to_s + " resulted in a false return from a callback.",
+            "If a before callback returns false when using Document.create!, Document#save!, or Document#update_attributes! this error will get raised since the document did not actually get saved.",
+            "Double check all before callbacks to make sure they are not unintentionally returning false."
+          ),
+          document
+        )
+      end
+    end
+
+    class DocumentNotDestroyed < ActiveRecord::RecordNotDestroyed
+      def initialize(document)
+        name = document.class.name.to_s
+        super(
+          MongoidDocument.message(
+            name + " with id " + document.id.inspect + " was not destroyed.",
+            "When calling " + name + "#destroy! and a callback halts the destroy callback chain by returning a false value, the deletion will not actually occur.",
+            "Check the before/after destroy callbacks to ensure that the return values are truthy for the chain to continue."
+          ),
+          document
+        )
+      end
+    end
+
     class ReadonlyDocument < ActiveRecord::ReadOnlyRecord
       def initialize(name)
         super(
@@ -85,15 +118,14 @@ module Mongoid
       end
     end
 
-    class Callback < ActiveRecord::RecordNotSaved
-      def initialize(document, method)
+    class ImmutableAttribute < StandardError
+      def initialize(name, text)
         super(
           MongoidDocument.message(
-            "Calling " + method + " on " + document.class.name.to_s + " resulted in a false return from a callback.",
-            "If a before callback returns false when using Document.create!, Document#save!, or Document#update_attributes! this error will get raised since the document did not actually get saved.",
-            "Double check all before callbacks to make sure they are not unintentionally returning false."
-          ),
-          document
+            "Attempted to change the immutable attribute '" + name + "' with the value: " + text + ".",
+            "Immutable attributes can only have values set when the document is a new record.",
+            "Do not attempt to update the value of '" + name + "' after the document is persisted."
+          )
         )
       end
     end
@@ -120,6 +152,15 @@ module ActiveRecord
       document
     end
 
+    # One that was never saved stays new once it is destroyed.
+    def new_record?
+      !@persisted
+    end
+
+    def persisted?
+      @persisted && !@destroyed
+    end
+
     def self.in_batches(of: 1000, order: nil)
       MongoidDocument.refuse("in_batches")
       all
@@ -135,10 +176,9 @@ module ActiveRecord
       all
     end
 
-    # A read-only document is refused before it is validated.
     def save(validate: true, context: nil)
-      _raise_readonly_record_error if readonly?
       return save_after_validation unless validate
+      _refuse_unwritable
       return false unless context.nil? ? valid? : valid?(context)
       _perform_create_or_update
     end
@@ -150,6 +190,7 @@ module ActiveRecord
 
     # What `save(validate: false)` is lowered to. The errors of an earlier validation go once it is written.
     def save_after_validation
+      _refuse_unwritable
       return false unless _perform_create_or_update
       @errors = []
       @error_details = []
@@ -161,8 +202,24 @@ module ActiveRecord
       true
     end
 
+    # Before the validations, as in Mongoid.
+    def _refuse_unwritable
+      _raise_readonly_record_error if readonly?
+      return nil if new_record?
+      before = __changed
+      return nil unless before.key?("_id")
+      raise Mongoid::Errors::ImmutableAttribute.new("_id", id.to_s) unless MongoidCodec.same?(before["_id"], id)
+      nil
+    end
+
     def _raise_readonly_record_error
       raise Mongoid::Errors::ReadonlyDocument.new(self.class.name.to_s)
+    end
+
+    # `update!`, by the name Mongoid gives it in the error.
+    def _save_updated!
+      _raise_unsaved("update_attributes!") unless save
+      true
     end
 
     def _raise_unsaved(method)
@@ -170,10 +227,15 @@ module ActiveRecord
       raise Mongoid::Errors::Callback.new(self, method)
     end
 
-    # The timestamps are set by a callback of Mongoid's, which its `include` puts ahead of the model's own.
+    # The commit callbacks run whether a callback before them halted the write or not.
     def _perform_create_or_update
-      _raise_readonly_record_error if readonly?
-      MongoidDocument.refuse("saving a document that is already stored (" + self.class.name.to_s + ")") unless new_record?
+      saved = new_record? ? _create_document : _update_document
+      _run_commit
+      saved
+    end
+
+    # The timestamps are set by a callback of Mongoid's, which its `include` puts ahead of the model's own.
+    def _create_document
       return false if _halted_by_abort { before_save }
       fill_timestamps(true)
       return false if _halted_by_abort { before_create }
@@ -184,8 +246,114 @@ module ActiveRecord
       __track_saved_changes(true)
       after_create
       after_save
-      _run_commit_callbacks(0)
       true
+    end
+
+    def _update_document
+      return false if _halted_by_abort { before_save }
+      fill_timestamps(false)
+      return false if _halted_by_abort { before_update }
+      _adapter_update unless destroyed?
+      __track_saved_changes(false)
+      after_update
+      after_save
+      true
+    end
+
+    # Mongoid tells what was committed by what the document is: destroyed, just created, or neither, which a new one
+    # whose save was halted is too.
+    def _run_commit
+      _run_commit_callbacks(destroyed? ? 2 : (previously_new_record? ? 0 : 1))
+      nil
+    end
+
+    # The delete is sent for a new document too, and again for one that is gone.
+    def destroy
+      _raise_readonly_record_error if readonly?
+      done = false
+      unless _halted_by_abort { before_destroy }
+        done = delete
+        after_destroy
+      end
+      _run_commit
+      done
+    end
+
+    def destroy!
+      raise Mongoid::Errors::DocumentNotDestroyed.new(self) unless destroy
+      true
+    end
+
+    def delete
+      _raise_readonly_record_error if readonly?
+      _adapter_delete
+      @destroyed = true
+      true
+    end
+
+    # What was assigned is gone, and the errors stay. A record that is marked read-only stays so.
+    def reload(options = nil)
+      _adapter_reload
+      @saved_changes = nil
+      @id_previously_changed = false
+      @__before_last_save = nil
+      self
+    end
+
+    # ---- What has changed ---------------------------------------------------
+
+    # What the field `name` held before its first change is kept, a list or a Hash as a copy.
+    def attribute_will_change!(name)
+      key = name.to_s
+      before = __changed
+      before[key] = MongoidCast.copy(__held(key)) unless before.key?(key)
+      nil
+    end
+
+    # Ahead of an assignment, whose value is `value` once cast.
+    def _note_written(name, value)
+      _refuse_destroyed
+      attribute_will_change!(name) unless __changed.key?(name) || MongoidCodec.same_number?(__held(name), value)
+      __removed.delete(name)
+      nil
+    end
+
+    # Once a list or a Hash has been read, the program may change it in place.
+    def _note_read(name, value)
+      attribute_will_change!(name) if value.is_a?(Array) || value.is_a?(Hash)
+      nil
+    end
+
+    def _note_removed(name)
+      _refuse_destroyed
+      attribute_will_change!(name)
+      __removed.push(name) unless __removed.include?(name)
+      nil
+    end
+
+    # Mongoid freezes the fields of one it has deleted.
+    def _refuse_destroyed
+      raise FrozenError, "can't modify a destroyed " + self.class.name.to_s if destroyed?
+      nil
+    end
+
+    def clear_attribute_change(name)
+      __changed.delete(name)
+      nil
+    end
+
+    # What the document holds now is what is stored: nothing is pending, and the last save's changes are what was.
+    def __track_saved_changes(was_new)
+      @saved_changes = changes_to_save
+      @__before_last_save = attributes
+      __settle
+      @id_previously_changed = was_new
+      nil
+    end
+
+    def _note_hydrated
+      __settle
+      nil
     end
 
     # A model with `Mongoid::Timestamps` has its own (src/lower/document_accessors.rs).
@@ -196,6 +364,33 @@ module ActiveRecord
     # Each document has its own of these four (src/lower/mongoid_codec.rs).
     def __to_bson_document
       raise NotImplementedError, "__to_bson_document: subclasses must override"
+    end
+
+    def __reload_bson_document(doc)
+      raise NotImplementedError, "__reload_bson_document: subclasses must override"
+    end
+
+    # Each has its own of these too (src/lower/document_accessors.rs).
+    def __stored(name)
+      nil
+    end
+
+    def __held(name)
+      nil
+    end
+
+    def __changed
+      {}
+    end
+
+    def __removed
+      none = [""]
+      none.clear
+      none
+    end
+
+    def __settle
+      nil
     end
 
     def self._adapter_find_by_id(id)
@@ -216,22 +411,63 @@ module ActiveRecord
       nil
     end
 
-    # These do nothing for a row's model to fill in, and a document has none yet: `delete` would say that it had deleted.
+    # In the order the fields changed. One removed is unset though it held nothing, and one assigned since is set alone.
     def _adapter_update
-      MongoidDocument.refuse("updating a document")
+      set = {}
+      unset = {}
+      gone = __removed
+      gone.each { |name| unset[name] = true }
+      changed.each { |name| set[name] = MongoidCodec.sent(__stored(name)) unless gone.include?(name) }
+      Mongoid::Store.update(self.class.table_name, id, set, unset)
+      nil
+    end
+
+    def _adapter_delete
+      Mongoid::Store.delete(self.class.table_name, id)
+      nil
+    end
+
+    def _adapter_reload
+      doc = Mongoid::Store.find_one(self.class.table_name, { "_id" => id })
+      raise Mongoid::Errors::DocumentNotFound.new(self.class.name.to_s, id.to_s, id.to_s) if doc.nil?
+      __reload_bson_document(doc)
+      nil
     end
 
     def _adapter_touch
       MongoidDocument.refuse("touching a document")
     end
 
-    def _adapter_delete
-      MongoidDocument.refuse("deleting a document")
+    # Mongoid's answers how many, not which.
+    def self.destroy_all
+      MongoidDocument.refuse("destroy_all")
+      _adapter_all
     end
 
-    def _adapter_reload
-      MongoidDocument.refuse("reloading a document")
+    # ActiveRecord's, of which Mongoid has none. Its `toggle` writes the database.
+    def update_column(name, value)
+      MongoidDocument.refuse("update_column")
+      false
+    end
+
+    def update_columns(attributes)
+      MongoidDocument.refuse("update_columns")
+      false
+    end
+
+    def update_attribute!(name, value)
+      MongoidDocument.refuse("update_attribute!")
       nil
+    end
+
+    def increment!(attribute, by = 1, touch: nil)
+      MongoidDocument.refuse("increment!")
+      self
+    end
+
+    def toggle(attribute)
+      MongoidDocument.refuse("toggle")
+      self
     end
   end
 
@@ -279,6 +515,11 @@ module ActiveRecord
       return 0 if null_relation?
       _refuse_a_query
       key_model._adapter_count
+    end
+
+    def destroy_all
+      MongoidDocument.refuse("destroy_all")
+      load_records
     end
 
     def find_primary_key(id)
