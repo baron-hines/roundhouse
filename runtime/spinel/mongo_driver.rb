@@ -96,6 +96,11 @@ module MongoDriver
     nil
   end
 
+  # What `doc` holds under each of `fields`.
+  def self.row(doc, fields)
+    fields.map { |field| doc[field] }
+  end
+
   def self.page(view, sort, skip, limit)
     view = view.sort(sort) if sort.length > 0
     view = view.skip(skip) if skip > 0

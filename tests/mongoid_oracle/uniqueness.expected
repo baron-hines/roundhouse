@@ -62,22 +62,22 @@ taken: false ["Code has already been taken"]
 == uniqueness of each type
   asked {tr: 7}
   asked {price: decimal 1.5}
-  asked {due: 2026-09-01T10:20:30.000Z}
-  asked {day: 2026-09-01T00:00:00.000Z}
+  asked {due: time 2026-09-01T10:20:30.000Z}
+  asked {day: time 2026-09-01T00:00:00.000Z}
   asked {open: true}
   asked {tags: ["a", "b"]}
 save: true
   asked {tr: 7}
   asked {price: decimal 1.5}
-  asked {due: 2026-09-01T10:20:30.000Z}
-  asked {day: 2026-09-01T00:00:00.000Z}
+  asked {due: time 2026-09-01T10:20:30.000Z}
+  asked {day: time 2026-09-01T00:00:00.000Z}
   asked {open: true}
   asked {tags: ["a", "b"]}
 all taken: false ["Track has already been taken", "Price has already been taken", "Due has already been taken", "Day has already been taken", "Open has already been taken", "Tags has already been taken"]
   asked {tr: 8}
   asked {price: decimal 1.51}
-  asked {due: 2026-09-01T10:20:31.000Z}
-  asked {day: 2026-09-02T00:00:00.000Z}
+  asked {due: time 2026-09-01T10:20:31.000Z}
+  asked {day: time 2026-09-02T00:00:00.000Z}
   asked {tags: ["a"]}
 none: true []
   asked {tr: nil}

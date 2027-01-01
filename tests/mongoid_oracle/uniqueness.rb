@@ -41,7 +41,6 @@ end
 # == app/models/scoped_berth.rb
 class ScopedBerth
   include Mongoid::Document
-  store_in collection: "berths"
   field :code, type: String
   field :yard, type: String
   field :tr, as: :track, type: Integer
@@ -51,7 +50,6 @@ end
 # == app/models/nil_berth.rb
 class NilBerth
   include Mongoid::Document
-  store_in collection: "berths"
   field :code, type: String
   validates :code, uniqueness: { allow_nil: true }
 end
@@ -59,7 +57,6 @@ end
 # == app/models/blank_berth.rb
 class BlankBerth
   include Mongoid::Document
-  store_in collection: "berths"
   field :code, type: String
   validates_uniqueness_of :code, allow_blank: true
 end
@@ -67,7 +64,6 @@ end
 # == app/models/typed_berth.rb
 class TypedBerth
   include Mongoid::Document
-  store_in collection: "typed_berths"
   field :tr, as: :track, type: Integer
   field :price, type: BigDecimal
   field :due, type: Time
@@ -182,7 +178,7 @@ def shown(value)
   when Array then "[" + value.map { |inner| shown(inner) }.join(", ") + "]"
   when BSON::ObjectId then "id " + value.to_s
   when BSON::Decimal128 then "decimal " + value.to_s
-  when Time then value.getutc.strftime("%Y-%m-%dT%H:%M:%S.%LZ")
+  when Time then "time " + value.getutc.strftime("%Y-%m-%dT%H:%M:%S.%LZ")
   else value.inspect
   end
 end
@@ -195,6 +191,18 @@ insert("berths", { "_id" => id("1"), "code" => "AB", "yard" => "east", "tr" => 1
 insert("berths", { "_id" => id("2"), "code" => nil, "yard" => "west" })
 insert("berths", { "_id" => id("3"), "code" => "", "yard" => "west", "tr" => 2 })
 insert("berths", { "_id" => id("4"), "yard" => "east", "code" => "a.c" })
+insert("scoped_berths", { "_id" => id("1"), "code" => "AB", "yard" => "east", "tr" => 1 })
+insert("scoped_berths", { "_id" => id("2"), "code" => nil, "yard" => "west" })
+insert("scoped_berths", { "_id" => id("3"), "code" => "", "yard" => "west", "tr" => 2 })
+insert("scoped_berths", { "_id" => id("4"), "yard" => "east", "code" => "a.c" })
+insert("nil_berths", { "_id" => id("1"), "code" => "AB", "yard" => "east", "tr" => 1 })
+insert("nil_berths", { "_id" => id("2"), "code" => nil, "yard" => "west" })
+insert("nil_berths", { "_id" => id("3"), "code" => "", "yard" => "west", "tr" => 2 })
+insert("nil_berths", { "_id" => id("4"), "yard" => "east", "code" => "a.c" })
+insert("blank_berths", { "_id" => id("1"), "code" => "AB", "yard" => "east", "tr" => 1 })
+insert("blank_berths", { "_id" => id("2"), "code" => nil, "yard" => "west" })
+insert("blank_berths", { "_id" => id("3"), "code" => "", "yard" => "west", "tr" => 2 })
+insert("blank_berths", { "_id" => id("4"), "yard" => "east", "code" => "a.c" })
 puts "== uniqueness of a new document"
 UniquenessChecks.new_ones
 puts "== uniqueness of a stored document"

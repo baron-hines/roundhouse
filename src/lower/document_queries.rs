@@ -141,7 +141,7 @@ pub(crate) fn runtime() -> ClassInfo {
         ("listed", list(Ty::Untyped)),
     ];
     info.class_methods.extend(methods.map(|(name, ty)| (Symbol::from(name), ty)));
-    info.class_methods.extend(["string", "number", "decimal", "boolean", "time", "date", "id", "plain"].map(|name| (Symbol::from(name), Ty::Untyped)));
+    info.class_methods.extend(["string", "number", "decimal", "boolean", "time", "date", "id", "plain", "held"].map(|name| (Symbol::from(name), Ty::Untyped)));
     info
 }
 

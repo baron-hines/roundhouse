@@ -2493,14 +2493,17 @@ fn document_uniqueness_check(
     let stored = |name: &Symbol| table.columns.iter().find(|c| c.name == *name || c.name_in_database() == name).map(|c| c.name_in_database().to_string());
     let fields: Vec<String> = scope.iter().chain([attr]).map(stored).collect::<Option<_>>()?;
     let codec = || class_const(&ClassId(Symbol::from("MongoidCodec")));
-    let held = |name: &String| (text(name), send(codec(), "sent", vec![send(super::self_ref(), "__stored", vec![text(name)])]));
-    let filter = synthetic(ExprNode::Hash { entries: fields.iter().map(held).collect(), kwargs: false });
+    let queries = || class_const(&ClassId(Symbol::from(crate::lower::arel::document_visitor::RUNTIME)));
+    let held = |name: &String| send(codec(), "sent", vec![send(super::self_ref(), "__stored", vec![text(name)])]);
+    let (own, scoped) = fields.split_last()?;
+    let mut entries: Vec<(Expr, Expr)> = scoped.iter().map(|name| (text(name), held(name))).collect();
+    entries.push((text(own), send(queries(), "held", vec![held(own)])));
+    let filter = synthetic(ExprNode::Hash { entries, kwargs: false });
     let is_new = || send(super::self_ref(), "new_record?", vec![]);
     let changed = |name: &String| send(super::self_ref(), "attribute_changed?", vec![text(name)]);
     let asks = fields.iter().fold(is_new(), |asks, name| bool_op(BoolOpKind::Or, asks, changed(name)));
-    let queries = class_const(&ClassId(Symbol::from(crate::lower::arel::document_visitor::RUNTIME)));
     let id = send(super::self_ref(), "id", vec![]);
-    let mut taken = bool_op(BoolOpKind::And, asks, send(queries, "taken?", vec![text(table.name.as_str()), filter, is_new(), id]));
+    let mut taken = bool_op(BoolOpKind::And, asks, send(queries(), "taken?", vec![text(table.name.as_str()), filter, is_new(), id]));
     let blank = if allow_blank {
         let ty = model.attributes.fields.get(attr).filter(|ty| matches!(peel_nilable(Some(ty)).0, Some(Ty::Str | Ty::Array { .. })));
         Some(blank_cond(attr, ty, super::RuntimeRelation::Present))

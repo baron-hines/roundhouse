@@ -58,6 +58,10 @@ module MongoDriver
   %a{abstract}
   def self.read: (Mongo::Collection collection, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, Integer limit, Array[String] fields) { (BSON::Document) -> void } -> void
   %a{abstract}
+  def self.row: (BSON::Document doc, Array[String] fields) -> Array[untyped]
+  %a{abstract}
+  def self.page: (Mongo::Collection::View view, Hash[String, untyped] sort, Integer skip, Integer limit) -> Mongo::Collection::View
+  %a{abstract}
   def self.update: (Mongo::Collection collection, Hash[String, untyped] filter, Hash[String, untyped] change) -> void
   %a{abstract}
   def self.delete: (Mongo::Collection collection, Hash[String, untyped] filter) -> void

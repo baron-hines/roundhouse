@@ -75,7 +75,7 @@ class Said
     crates.map { |crate| crate.name }
   end
 
-  def self.name(crate)
+  def self.name_of(crate)
     crate.nil? ? "none" : crate.name.to_s
   end
 
@@ -91,7 +91,7 @@ end
 class WhereQueries
   ID = "000000000000000000000001"
 
-  def self.run
+  def self.run(given)
     Said.say "a name", Said.names(Crate.where(name: "a"))
     Said.say "by a String key", Said.names(Crate.where("name" => "a"))
     Said.say "a Symbol for text", Said.names(Crate.where(name: :a))
@@ -113,7 +113,7 @@ class WhereQueries
     Said.say "text for true", Said.names(Crate.where(sealed: "1"))
     Said.say "false", Said.names(Crate.where(sealed: false))
     Said.say "an id's text", Said.names(Crate.where(id: ID))
-    Said.say "_id", Said.names(Crate.where(_id: BSON::ObjectId.from_string(ID)))
+    Said.say "_id", Said.names(Crate.where(_id: given))
     Said.say "text that is no id", Said.names(Crate.where(id: "nope"))
     Said.say "no id", Said.names(Crate.where(id: nil))
     Said.say "another's id", Said.names(Crate.where(owner: ID))
@@ -232,12 +232,12 @@ end
 # == app/services/first_queries.rb
 class FirstQueries
   def self.run
-    Said.say "first", Said.name(Crate.first)
-    Said.say "where.first", Said.name(Crate.where(tons: 10).first)
-    Said.say "where.first of none", Said.name(Crate.where(name: "z").first)
-    Said.say "order.first", Said.name(Crate.order(rank: 1).first)
-    Said.say "skip.first", Said.name(Crate.skip(1).first)
-    Said.say "limit.first", Said.name(Crate.limit(2).first)
+    Said.say "first", Said.name_of(Crate.first)
+    Said.say "where.first", Said.name_of(Crate.where(tons: 10).first)
+    Said.say "where.first of none", Said.name_of(Crate.where(name: "z").first)
+    Said.say "order.first", Said.name_of(Crate.order(rank: 1).first)
+    Said.say "skip.first", Said.name_of(Crate.skip(1).first)
+    Said.say "limit.first", Said.name_of(Crate.limit(2).first)
     Said.say "first(2)", Said.names(Crate.first(2))
     Said.say "order.first(2)", Said.names(Crate.order(rank: :desc).first(2))
     Said.say "limit(2).first(3)", Said.names(Crate.limit(2).first(3))
@@ -248,13 +248,13 @@ end
 # == app/services/last_queries.rb
 class LastQueries
   def self.run
-    Said.say "last", Said.name(Crate.last)
-    Said.say "where.last", Said.name(Crate.where(tons: 10).last)
-    Said.say "where.last of none", Said.name(Crate.where(name: "z").last)
-    Said.say "order.last", Said.name(Crate.order(rank: 1).last)
-    Said.say "order by two.last", Said.name(Crate.order(tons: 1, rank: -1).last)
-    Said.say "skip.last", Said.name(Crate.skip(1).last)
-    Said.say "limit.last", Said.name(Crate.limit(2).last)
+    Said.say "last", Said.name_of(Crate.last)
+    Said.say "where.last", Said.name_of(Crate.where(tons: 10).last)
+    Said.say "where.last of none", Said.name_of(Crate.where(name: "z").last)
+    Said.say "order.last", Said.name_of(Crate.order(rank: 1).last)
+    Said.say "order by two.last", Said.name_of(Crate.order(tons: 1, rank: -1).last)
+    Said.say "skip.last", Said.name_of(Crate.skip(1).last)
+    Said.say "limit.last", Said.name_of(Crate.limit(2).last)
     Said.say "last(2)", Said.names(Crate.last(2))
     Said.say "order.last(2)", Said.names(Crate.order(rank: :desc).last(2))
     Said.say "skip.last(2)", Said.names(Crate.order(id: 1).skip(1).last(2))
@@ -279,7 +279,7 @@ end
 class ExistsQueries
   ID = "000000000000000000000001"
 
-  def self.run
+  def self.run(given)
     Said.say "exists?", Crate.exists?
     Said.say "where.exists?", Crate.where(tons: 10).exists?
     Said.say "where.exists? of none", Crate.where(name: "z").exists?
@@ -291,7 +291,7 @@ class ExistsQueries
     Said.say "exists?(text that is no id)", Crate.exists?("nope")
     Said.say "exists?(name: \"c\")", Crate.exists?(name: "c")
     Said.say "where.exists?(name: \"c\")", Crate.where(tons: 10).exists?(name: "c")
-    by_id(BSON::ObjectId.from_string(ID), nil)
+    by_id(given, nil)
   end
 
   def self.by_id(id, none)
@@ -305,9 +305,9 @@ class FindQueries
   ID = "000000000000000000000001"
 
   def self.run
-    Said.say "find", Said.name(Crate.find(ID))
-    Said.say "where.find", Said.name(Crate.where(tons: 10).find(ID))
-    Said.say "order.find", Said.name(Crate.order(rank: 1).find(ID))
+    Said.say "find", Said.name_of(Crate.find(ID))
+    Said.say "where.find", Said.name_of(Crate.where(tons: 10).find(ID))
+    Said.say "order.find", Said.name_of(Crate.order(rank: 1).find(ID))
     Said.raised("where.find of another") { Crate.where(tons: 20).find(ID) }
     Said.raised("where.find of no id") { Crate.where(tons: 20).find("nope") }
     missing(nil)
@@ -512,7 +512,7 @@ insert("crates", { "_id" => id(5), "name" => "e", "tons" => 20, "rank" => 3, "da
 insert("crates", { "_id" => id(6), "name" => "f", "tons" => 10, "tags" => ["bulk", ["dry", "bulk"]] })
 
 puts "", "== where"
-WhereQueries.run
+WhereQueries.run(id(1))
 puts "", "== operators"
 OperatorQueries.run
 puts "", "== in and nin"
@@ -528,7 +528,7 @@ LastQueries.run
 puts "", "== count"
 CountQueries.run
 puts "", "== exists?"
-ExistsQueries.run
+ExistsQueries.run(id(1))
 puts "", "== find"
 FindQueries.run
 puts "", "== find_by"

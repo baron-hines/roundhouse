@@ -165,6 +165,12 @@ module MongoidQuery
     Mongoid::Store.exists?(name, filter, sort, skip)
   end
 
+  # What `uniqueness:` looks for of its own field, which Mongoid reads as the program does: a price of 1.50 is asked for as
+  # 1.5. It asks for a scope's as they are stored.
+  def self.held(stored)
+    stored.is_a?(BSON::Decimal128) ? MongoidCast.decimal(MongoidCast.decimal_value(stored)) : stored
+  end
+
   # Whether a document other than the one with `id` holds what `filter` says.
   def self.taken?(name, filter, new_record, id)
     asked = {}
@@ -218,7 +224,7 @@ module MongoidQuery
   # The stored values of some fields, a list of them for each document.
   def self.values(name, fields, filter, sort, skip, limit)
     found = []
-    Mongoid::Store.read(name, filter, sort, skip, limit, fields) { |doc| found.push(fields.map { |field| doc[field] }) }
+    Mongoid::Store.read(name, filter, sort, skip, limit, fields) { |doc| found.push(MongoDriver.row(doc, fields)) }
     found
   end
 
@@ -227,7 +233,11 @@ module MongoidQuery
   end
 
   def self.pluck_rows(name, fields, types, filter, sort, skip, limit)
-    values(name, fields, filter, sort, skip, limit).map { |row| row.each_with_index.map { |value, i| read(types[i].to_s, value) } }
+    values(name, fields, filter, sort, skip, limit).map do |row|
+      answers = []
+      row.each_with_index { |value, i| answers.push(read(types[i].to_s, value)) }
+      answers
+    end
   end
 
   def self.distinct(name, field, type, filter)
