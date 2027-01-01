@@ -40,8 +40,6 @@ pub(crate) struct Call {
     pub(crate) expr: Expr,
     /// It answers an Array where the source has a criteria, which answers more than one.
     pub(crate) criteria: bool,
-    /// Mongoid counts every document of this one, and the Array has fewer.
-    pub(crate) paged: bool,
 }
 
 impl DocumentVisitor<'_> {
@@ -83,7 +81,7 @@ impl DocumentVisitor<'_> {
                 let args = [conditions].into_iter().chain(page()).collect();
                 let found = of_class(expr, QUERY, args);
                 let expr = if query.reversed { send(at, Some(found), "reverse", Vec::new()) } else { found };
-                Call { expr, criteria: chain.open, paged: query.skip.is_some() || query.select.limit.is_some() }
+                Call { expr, criteria: chain.open }
             }
             ColumnSpec::Count => answer(runtime(at, "count", vec![name, conditions])),
             ColumnSpec::Exists => answer(runtime(at, "exists?", vec![name, conditions, sort(at, &chain), skip(at, query)])),
@@ -145,7 +143,7 @@ fn of_class(expr: &Expr, method: &str, args: Vec<Expr>) -> Expr {
 }
 
 fn answer(expr: Expr) -> Call {
-    Call { expr, criteria: false, paged: false }
+    Call { expr, criteria: false }
 }
 
 fn collection(at: Span, chain: &Chain<'_>) -> Expr {
