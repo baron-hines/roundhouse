@@ -23,6 +23,8 @@ module Mongoid
     def self.update: (String name, untyped id, Hash[String, untyped] set, Hash[String, untyped] unset) -> void
     def self.push: (String name, BSON::ObjectId id, String field, Hash[String, untyped] added, Hash[String, untyped] set) -> void
     def self.delete: (String name, untyped id) -> void
+    def self.update_all: (String name, Hash[String, untyped] filter, Hash[String, untyped] set) -> void
+    def self.delete_all: (String name, Hash[String, untyped] filter) -> Integer
     def self.count: (String name, Hash[String, untyped] filter) -> Integer
     def self.distinct: (String name, String field, Hash[String, untyped] filter) -> Array[untyped]
   end
@@ -73,6 +75,10 @@ module MongoDriver
   def self.update: (Mongo::Collection collection, Hash[String, untyped] filter, Hash[String, untyped] change) -> void
   %a{abstract}
   def self.delete: (Mongo::Collection collection, Hash[String, untyped] filter) -> void
+  %a{abstract}
+  def self.update_all: (Mongo::Collection collection, Hash[String, untyped] filter, Hash[String, untyped] change) -> void
+  %a{abstract}
+  def self.delete_all: (Mongo::Collection collection, Hash[String, untyped] filter) -> Integer
   %a{abstract}
   def self.count: (Mongo::Collection collection, Hash[String, untyped] filter) -> Integer
   %a{abstract}

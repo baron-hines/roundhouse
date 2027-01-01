@@ -139,13 +139,37 @@ fn what_is_not_read_says_why() {
         ("  has_many :docks", "relation", "Dock is no document of this app"),
         ("  has_many :attributes, class_name: \"Port\"", "relation", "a method of its own by that name"),
         ("  field :port, type: String\n  belongs_to :port", "relation", "a field has that name"),
-        ("  belongs_to :port", "relation", "not loaded yet"),
+        ("  has_many :ports, inverse_of: :shipment, dependent: :destroy", "relation", "not done yet"),
     ] {
         let found = refused(line);
         assert!(found.iter().any(|f| f.starts_with(&format!("Mongoid {construct}: ")) && f.contains(why)), "{line}: {found:?}");
     }
     let found = refusals(documents(&[("Train", "  has_many :cars"), ("Car", "")]));
     assert!(found.iter().any(|f| f.contains("Car has no `belongs_to` of Train")), "{found:?}");
+}
+
+/// What a relation's document would be asked that isn't modeled.
+#[test]
+fn a_call_that_is_not_modeled_is_refused() {
+    for (call, why) in [
+        ("cars(true)", "`cars` is read with an argument"),
+        ("cars.build([{}, {}])", "the attributes of one document"),
+        ("cars.build { |car| car }", "the block of `build`"),
+        ("cars.update_all(name: \"a\")", "`update_all`"),
+    ] {
+        let train = format!("  has_many :cars\n  def asked\n    {call}\n  end");
+        let found = refusals(documents(&[("Train", &train), ("Car", "  field :name, type: String\n  belongs_to :train")]));
+        assert!(found.iter().any(|f| f.starts_with("Mongoid ") && f.contains(why)), "{call}: {found:?}");
+    }
+}
+
+#[test]
+fn a_method_by_a_relations_name_is_refused() {
+    for method in ["cars", "car_ids", "has_cars?"] {
+        let train = format!("  has_many :cars\n  def {method}\n    1\n  end");
+        let found = refusals(documents(&[("Train", &train), ("Car", "  belongs_to :train")]));
+        assert!(found.iter().any(|f| f.contains(&format!("the class has a method `{method}` of its own"))), "{method}: {found:?}");
+    }
 }
 
 /// A relation that a concern or `with_options` declares is read as Rails', whose key and options are not checked there.

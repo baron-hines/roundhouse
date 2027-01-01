@@ -1,0 +1,302 @@
+Recorded by loading.rb. Don't edit.
+
+== belongs_to
+  sends insert trains {_id: an id, number: "1"}
+  sends insert trains {_id: an id, number: "2"}
+  sends insert cars {_id: C1, name: "a", train_id: T1}
+  save by object: true
+  sends find trains {_id: T1} limit 1
+  sends insert cars {_id: C2, name: "b", train_id: T1}
+  save by id: true
+  sends find trains {_id: T1} limit 1
+  sends insert cars {_id: C3, name: "c", train_id: T1}
+  save by text id: true
+
+== checking an owner
+  both missing: false Name can't be blank; Train can't be blank
+  sends find trains {_id: an id} limit 1
+  an id of nobody: false Train can't be blank
+  an optional one: true
+  an invalid new owner: false Train is invalid
+  sends find trains {number: "1"}
+  an owner made invalid: false Train is invalid
+
+== loading an owner
+  sends find cars {name: "a"}
+  sends find trains {_id: T1} limit 1
+  load: Train 1
+  again: Train 1
+  sends find cars {_id: C1}
+  sends find trains {_id: T1} limit 1
+  after a reload: Train 1
+  no id: nobody
+  train?: false true true
+  sends find cars {name: "b"}
+  sends find trains {_id: T1} limit 1
+  sends update cars {_id: C2} {$set: {name: "b2"}}
+  update without loading it: true
+  sends find trains {number: "1"}
+  sends find cars {train_id: T1}
+  where by object: a b2 c
+
+== assigning an owner
+  sends find trains {number: "2"}
+  sends find cars {name: "a"}
+  sends find trains {_id: T1} limit 1
+  sends update cars {_id: C1} {$set: {train_id: T2}}
+  assign an object: T2 train_id true
+  sends find trains {number: "1"}
+  sends find trains {_id: T1} limit 1
+  sends update cars {_id: C1} {$set: {train_id: T1}}
+  assign an id: Train 1 true
+  sends find cars {name: "a"}
+  sends find trains {_id: T1} limit 1
+  assign nil: nil false Train can't be blank
+  build_train: Train 9 (new) true
+  sends insert trains {_id: an id, number: "8"}
+  sends insert cars {_id: an id, name: "q", train_id: an id}
+  create_train: Train 8 Car q
+  sends insert cars {_id: an id, name: "n", train_id: an id}
+  a new owner is not saved: true Train 3 (new)
+  sends find cars {}
+  sends delete cars {_id: C1}
+  sends delete cars {_id: C2}
+  sends delete cars {_id: C3}
+  sends delete cars {_id: an id}
+  sends delete cars {_id: an id}
+  sends find trains {}
+  sends delete trains {_id: T1}
+  sends delete trains {_id: T2}
+  sends delete trains {_id: an id}
+
+== has_many
+  sends insert trains {_id: an id, number: "1"}
+  sends insert trains {_id: an id, number: "2"}
+  sends insert cars {_id: C-a, name: "a", train_id: T1}
+  sends insert cars {_id: C-b, name: "b", train_id: T1}
+  sends insert cars {_id: C-c, name: "c", train_id: T1}
+  sends insert cars {_id: C-other, name: "other", train_id: T2}
+  sends count cars {train_id: T1, $and: [{$nor: [{_id: {$in: [C-a, C-b, C-c]}}]}]}
+  sends find cars {train_id: T1}
+  the owner has them: 3 3
+
+== reading a list
+  sends find trains {number: "1"} sort {_id: 1} limit 1
+  sends find trains {_id: T1}
+  sends find cars {train_id: T1}
+  to_a: a b c
+  again: A B C
+  each: a b c
+  sends count cars {train_id: T1}
+  sends count cars {train_id: T1}
+  size, loaded: 3 3
+  empty?, loaded: false true
+  first and last, loaded: Car a Car c
+  sends find trains {number: "1"} sort {_id: 1} limit 1
+  sends find trains {_id: T1}
+  sends count cars {train_id: T1}
+  sends count cars {train_id: T1}
+  sends count cars {train_id: T1}
+  size: 3 3 3
+  sends find cars {train_id: T1} limit 1 fields _id
+  sends find cars {train_id: T1} limit 1 fields _id
+  sends find cars {train_id: T1} limit 1 fields _id
+  sends find cars {train_id: T1} limit 1 fields _id
+  empty?: false true true true
+  sends find cars {train_id: T1} sort {_id: 1} limit 1
+  first: Car a
+  sends find cars {train_id: T1} sort {_id: -1} limit 1
+  last: Car c
+  sends find cars {train_id: T1} sort {_id: 1} limit 1
+  its owner: true
+  sends find cars {train_id: T1, name: "b"}
+  where: b
+  sends find cars {train_id: T1} sort {name: -1} limit 2
+  order_by: c b
+  sends find cars {train_id: T1} fields name
+  pluck: a b c
+  sends find cars {train_id: T1} fields _id
+  car_ids: C-a C-b C-c
+  sends find cars {train_id: T1, name: "c"}
+  find_by: Car c
+  sends find cars {name: "b"}
+  sends find cars {train_id: T1, _id: C-b}
+  find: Car b
+  sends count cars {train_id: T1, $and: [{$nor: [{_id: {$in: [C-b]}}]}]}
+  size after a find: 3
+  sends find cars {name: "other"}
+  sends find cars {train_id: T1, _id: C-other}
+  find another's: not found
+  sends find cars {name: "a"}
+  sends find cars {train_id: T1}
+  include?: true
+  sends find trains {number: "2"}
+  sends find cars {train_id: T2}
+  select: 1
+
+== building
+  sends find trains {number: "1"} sort {_id: 1} limit 1
+  sends find trains {_id: T1}
+  sends count cars {train_id: T1, $and: [{$nor: [{_id: {$in: [C-d]}}]}]}
+  build: Car d (new) T1 4
+  sends find cars {train_id: T1} sort {_id: 1} limit 1
+  first and last when built: Car a Car d (new)
+  the owner's save: true true
+  sends insert cars {_id: C-d, name: "d", train_id: T1}
+  sends count cars {train_id: T1, $and: [{$nor: [{_id: {$in: [C-d]}}]}]}
+  its own: true 4
+  sends insert cars {_id: an id, name: "e", train_id: T1}
+  sends find cars {train_id: T1}
+  create: Car e a b c d e
+  create an invalid one: Car  (new) Name can't be blank
+  the owner then: false Cars is invalid
+  sends find trains {number: "1"} sort {_id: 1} limit 1
+  sends find trains {_id: T1}
+  create! an invalid one: Mongoid::Errors::Validations
+
+== adding
+  sends find trains {number: "1"} sort {_id: 1} limit 1
+  sends find trains {_id: T1}
+  sends insert cars {_id: C-g, name: "g", train_id: T1}
+  <<: false T1
+  sends find cars {name: "other"}
+  sends update cars {_id: C-other} {$set: {train_id: T1}}
+  sends insert cars {_id: C-h, name: "h", train_id: T1}
+  sends insert cars {_id: C-i, name: "i", train_id: T1}
+  sends find cars {train_id: T1}
+  push two: a b c other d e g h i
+
+== a new owner
+  sends insert trains {_id: T4, number: "4"}
+  save with a built one: true true
+  sends count cars {train_id: T5, $and: [{$nor: [{_id: {$in: [C-k]}}]}]}
+  << to a new one: 1 true
+  create of a new one: Attempted to save Car before the parent Train.
+  an invalid built one: false Cars is invalid
+  each asks the other: false Train is invalid, false Number can't be blank
+  sends update all cars {train_id: an id, _id: {$nin: [C-w]}} {$set: {train_id: nil}}
+  sends insert cars {_id: C-w, name: "w", train_id: an id}
+  sends insert trains {_id: an id, number: "7"}
+  create with cars: Car w (new) Train 7 Car w
+
+== removing
+  sends find trains {number: "1"} sort {_id: 1} limit 1
+  sends find trains {_id: T1}
+  sends find cars {name: "a"}
+  sends find cars {train_id: T1, _id: C-a} limit 1 fields _id
+  sends count cars {train_id: T1}
+  delete a required one: Car a nil 9
+  sends find cars {train_id: T1, _id: an id} limit 1 fields _id
+  delete a stranger: none
+  sends find cars {name: "b"}
+  sends update all cars {train_id: T1, _id: {$nin: [C-b, C-new]}} {$set: {train_id: nil}}
+  sends insert cars {_id: C-new, name: "new", train_id: T1}
+  sends find cars {train_id: T1}
+  replace: b new
+  sends find cars {name: "c"} sort {_id: 1} limit 1
+  the others: nil
+  sends find cars {_id: C-b}
+  sends update all cars {train_id: T1, _id: {$nin: [C-b]}} {$set: {train_id: nil}}
+  car_ids=: b
+  sends find trains {number: "4"}
+  sends delete all cars {train_id: T4}
+  sends find cars {train_id: T4}
+  sends count cars {train_id: T4}
+  delete_all: 0 0
+  sends find trains {number: "1"} sort {_id: 1} limit 1
+  sends find trains {_id: T1}
+  sends find cars {train_id: T1}
+  sends delete cars {_id: C-b}
+  sends find cars {train_id: T1}
+  sends count cars {train_id: T1}
+  destroy_all: 1 0
+  sends find trains {_id: T1} limit 1
+  sends insert cars {_id: C-late, name: "late", train_id: T1}
+  kept until a reload: 0
+  sends find trains {_id: T1}
+  sends find cars {train_id: T1}
+  after one: 1
+  sends update all cars {train_id: T1} {$set: {train_id: nil}}
+  sends count cars {train_id: T1}
+  clear: 0
+
+== other names
+  sends insert yards {_id: an id, name: "north"}
+  sends insert wagons {_id: W1, name: "a", home_id: Y1}
+  build: true
+  sends find yards {_id: Y1}
+  sends find wagons {home_id: Y1}
+  load: a
+  sends find wagons {name: "a"}
+  sends find yards {_id: Y1} limit 1
+  back: north
+  sends find yards {_id: Y1}
+  sends find wagons {_id: W1}
+  sends find wagons {home_id: Y1, _id: W1} limit 1 fields _id
+  sends update wagons {_id: W1} {$set: {home_id: nil}}
+  sends count wagons {home_id: Y1}
+  delete an optional one: nil 0
+  sends find cars {}
+  sends delete cars {_id: C-a}
+  sends delete cars {_id: C-c}
+  sends delete cars {_id: C-other}
+  sends delete cars {_id: C-d}
+  sends delete cars {_id: C-e}
+  sends delete cars {_id: C-g}
+  sends delete cars {_id: C-h}
+  sends delete cars {_id: C-i}
+  sends delete cars {_id: C-w}
+  sends delete cars {_id: C-new}
+  sends delete cars {_id: C-late}
+  sends find trains {}
+  sends delete trains {_id: T1}
+  sends delete trains {_id: T2}
+  sends delete trains {_id: T4}
+  sends delete trains {_id: an id}
+
+== has_one
+  sends insert trains {_id: an id, number: "1"}
+  sends find trains {number: "1"} sort {_id: 1} limit 1
+  sends find trains {_id: T1}
+  sends find engines {train_id: T1} limit 1
+  none: none
+  again: none false false
+  sends insert engines {_id: E1, name: "a", train_id: T1}
+  build: Engine a (new) T1 true
+  sends find trains {number: "1"} sort {_id: 1} limit 1
+  sends find trains {_id: T1}
+  sends find engines {train_id: T1} limit 1
+  load: Engine a
+  again: Engine a
+  its owner: Train 1
+  sends find engines {name: "a"}
+  sends find trains {_id: T1} limit 1
+  back and forth: Engine a
+
+== assigning an engine
+  sends find trains {number: "1"} sort {_id: 1} limit 1
+  sends find trains {_id: T1}
+  sends find engines {train_id: T1} limit 1
+  sends update engines {_id: E1} {$set: {train_id: nil}}
+  sends insert engines {_id: an id, name: "b", train_id: T1}
+  sends find engines {name: "a"}
+  create over another: Engine b nil
+  sends update engines {_id: E2} {$set: {train_id: nil}}
+  sends insert engines {_id: E3, name: "c", train_id: T1}
+  assign a new one: Engine c
+  assign it again: Engine c
+  sends insert trains {_id: T2, number: "2"}
+  a new owner's: Engine d (new) true true
+  sends find trains {_id: T2}
+  sends find engines {name: "c"}
+  sends find engines {train_id: T2} limit 1
+  sends find trains {_id: T1} limit 1
+  sends update engines {_id: E3} {$set: {train_id: T2}}
+  sends find engines {name: "c"}
+  assign another's: Engine c T2
+  sends update engines {_id: E3} {$set: {train_id: nil}}
+  sends find engines {name: "c"}
+  assign nil: none nil
+  sends find trains {_id: T2}
+  by the engine: Engine f (new)
+  by another: Engine g (new) T2 Engine g (new)

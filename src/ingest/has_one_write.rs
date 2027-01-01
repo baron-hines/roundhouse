@@ -159,7 +159,8 @@ pub(crate) fn expand(app: &mut App) {
     let sources = app.sources.clone();
     let bases: BTreeMap<ClassId, ClassId> =
         app.library_classes.iter().filter_map(|c| Some((c.name.clone(), c.parent.clone()?))).collect();
-    for model in &mut app.models {
+    // A document's relations are `lower::document_relations`'.
+    for model in app.models.iter_mut().filter(|m| m.storage.is_relational()) {
         let mut inserts: Vec<(usize, Vec<ModelBodyItem>)> = Vec::new();
         for (index, item) in model.body.iter().enumerate() {
             let ModelBodyItem::Association { assoc, .. } = item else { continue };

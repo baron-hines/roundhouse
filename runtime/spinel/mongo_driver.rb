@@ -124,6 +124,17 @@ module MongoDriver
     nil
   end
 
+  # Every document `filter` matches.
+  def self.update_all(collection, filter, change)
+    collection.update_many(filter, change)
+    nil
+  end
+
+  # How many there were.
+  def self.delete_all(collection, filter)
+    collection.delete_many(filter).deleted_count.to_i
+  end
+
   def self.count(collection, filter)
     collection.count_documents(filter)
   end

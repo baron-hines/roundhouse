@@ -36,6 +36,7 @@ use crate::ty::Ty;
 use super::arel::document::{Chain, Document, Documents};
 use super::arel::document_visitor::{DocumentVisitor, asked, constant, filter, reader, send, sort, stored};
 use super::document_queries::{at, receiver_kept};
+use super::document_relations::{self, Relations};
 
 /// The criteria a scope or a class method is called on.
 const CURRENT: &str = "__criteria";
@@ -109,13 +110,15 @@ pub(crate) fn class_name(document: &ClassId) -> ClassId {
 pub(super) fn run(app: &mut App, documents: &Documents, regardless: bool) -> Result<bool, Vec<Diagnostic>> {
     super::default_scope::name_document_scopes(app);
     let scoped: HashMap<ClassId, Vec<Symbol>> = app.models.iter().map(|model| (model.name.clone(), super::default_scope::names(model))).collect();
+    let relations = Relations::of(app);
     let mut plan = survey(app);
+    plan.used.extend(relations.targets());
     // A scope is a method of the document's, whether the app calls it or not.
     plan.used.extend(documents.iter().filter(|d| !d.scopes.is_empty() || !scoped[&d.name].is_empty()).map(|d| d.name.clone()));
     let refused = loop {
         let (mut found, mut refused) = (Found::default(), Vec::new());
         each_body(app, &mut |i, owner, body| {
-            let mut pass = Pass { documents, plan: &plan, body: i, owner, known: assigned(body, &plan.roles[i]), found: &mut found, refused: &mut refused, changed: false, answers: false };
+            let mut pass = Pass { documents, relations: &relations, plan: &plan, body: i, owner, known: assigned(body, &plan.roles[i]), found: &mut found, refused: &mut refused, changed: false, answers: false };
             pass.body(&mut body.clone());
         });
         let before = (plan.criteria.len(), plan.under.len(), plan.used.len());
@@ -135,7 +138,7 @@ pub(super) fn run(app: &mut App, documents: &Documents, regardless: bool) -> Res
     let mut rewrite = |owner: Option<&ClassId>, body: &mut Expr| {
         let known = assigned(body, &plan.roles[i]);
         let (mut found, mut refused) = (Found::default(), Vec::new());
-        let mut pass = Pass { documents, plan: &plan, body: i, owner, known, found: &mut found, refused: &mut refused, changed: false, answers: false };
+        let mut pass = Pass { documents, relations: &relations, plan: &plan, body: i, owner, known, found: &mut found, refused: &mut refused, changed: false, answers: false };
         pass.body(body);
         changed |= pass.changed;
         i += 1;
@@ -143,6 +146,7 @@ pub(super) fn run(app: &mut App, documents: &Documents, regardless: bool) -> Res
     super::for_each_sided_hook_body(app, &mut |owner, _, body| rewrite(owner, body));
     super::for_each_view_and_test_body(app, &mut |body| rewrite(None, body));
     changed |= declare(app, documents, &plan, &scoped);
+    changed |= relations.declare(app);
     if changed {
         retype(app, documents, &plan);
     }
@@ -240,6 +244,7 @@ struct Found {
 
 struct Pass<'a> {
     documents: &'a Documents,
+    relations: &'a Relations,
     plan: &'a Plan,
     body: usize,
     owner: Option<&'a ClassId>,
@@ -449,6 +454,9 @@ impl<'a> Pass<'a> {
 
     /// `kept` says that what is done with an answer is known to take an Array.
     fn rewrite(&mut self, expr: &mut Expr, kept: bool) {
+        if self.related(expr, kept) {
+            return;
+        }
         let visitor = DocumentVisitor { documents: self.documents, owner: self.owner };
         // It reads a chain from the class, which is not where one starts here.
         let under_way = self.own().is_some_and(|document| self.under_way(document));
@@ -493,6 +501,69 @@ impl<'a> Pass<'a> {
         self.children(expr);
     }
 
+    /// The documents of a has_many, `train.cars`, and what its own class does with them (`document_relations`). Anything
+    /// else is asked of their Array, or is a query.
+    fn related(&mut self, expr: &mut Expr, kept: bool) -> bool {
+        if let ExprNode::Send { recv, method, args, .. } = &*expr.node
+            && !args.is_empty()
+            && self.asked(recv.as_ref(), method).is_some_and(|owner| self.relations.reads(owner, method))
+        {
+            let why = format!("`{method}` is read with an argument, which is not modeled");
+            self.refused.push(Diagnostic::unsupported(expr.span, None, "Mongoid relation", why));
+        }
+        if let ExprNode::Send { recv: Some(recv), .. } = &*expr.node
+            && let Some(target) = self.documents_of(recv)
+        {
+            let target = target.name.clone();
+            match document_relations::on_list(expr, &target) {
+                Ok(Some(mut call)) => {
+                    let ExprNode::Send { recv: Some(recv), args, .. } = &mut *call.node else { unreachable!("made there") };
+                    self.list(recv);
+                    args.iter_mut().for_each(|arg| self.rewrite(arg, true));
+                    self.put(expr, call);
+                    return true;
+                }
+                Ok(None) => {}
+                Err(why) => self.refused.push(Diagnostic::unsupported(expr.span, None, "Mongoid relation", why)),
+            }
+        }
+        if self.documents_of(expr).is_none() || !kept {
+            return false;
+        }
+        let at = expr.span;
+        let mut list = expr.clone();
+        self.list(&mut list);
+        self.put(expr, send(at, Some(list), "to_a", Vec::new()));
+        true
+    }
+
+    /// `train.cars` itself, which is no Array now.
+    fn list(&mut self, expr: &mut Expr) {
+        expr.ty = None;
+        if let ExprNode::Send { recv: Some(recv), .. } = &mut *expr.node {
+            self.rewrite(recv, true);
+        }
+    }
+
+    /// The class of the document that `method` is called on, which may be `self`.
+    fn asked<'e>(&'e self, recv: Option<&'e Expr>, method: &Symbol) -> Option<&'e ClassId> {
+        match recv {
+            Some(recv) if !matches!(&*recv.node, ExprNode::SelfRef) => one_of(recv.ty.as_ref()?),
+            _ if self.role().class.is_some() && self.own().is_some_and(|own| own.declared.contains(method)) => None,
+            _ => self.owner,
+        }
+    }
+
+    /// The document `expr` has a list of, where it reads a has_many.
+    fn documents_of(&self, expr: &Expr) -> Option<&'a Document> {
+        let ExprNode::Send { recv, method, args, block: None, .. } = &*expr.node else { return None };
+        if !args.is_empty() {
+            return None;
+        }
+        let target = self.relations.list(self.asked(recv.as_ref(), method)?, method)?;
+        self.documents.iter().find(|document| &document.name == target)
+    }
+
     fn children(&mut self, expr: &mut Expr) {
         let receiver = receiver_kept(expr);
         if let ExprNode::Send { recv, method, args, block, .. } = &mut *expr.node {
@@ -517,6 +588,9 @@ impl<'a> Pass<'a> {
 
     /// What `expr` reads that may hold a criteria, by its type, and of which document.
     fn holder(&self, expr: &Expr) -> Option<(Holder, &'a Document)> {
+        if self.documents_of(expr).is_some() {
+            return None;
+        }
         let document = relation_of(expr.ty.as_ref()?, self.documents)?;
         let holder = match &*expr.node {
             ExprNode::Var { name, .. } if self.known.contains(name) => Holder::Local(self.body, name.clone()),
@@ -546,6 +620,9 @@ impl<'a> Pass<'a> {
 
     /// The document `expr` is a criteria of, or the class of.
     fn source(&self, expr: &Expr) -> Option<&'a Document> {
+        if let Some(target) = self.documents_of(expr) {
+            return Some(target);
+        }
         if let Some(document) = matches!(&*expr.node, ExprNode::Const { .. } | ExprNode::SelfRef).then(|| self.class(Some(expr))).flatten() {
             return Some(document);
         }
@@ -618,6 +695,11 @@ impl<'a> Pass<'a> {
     /// `expr` as a criteria, with what gave it its value as one too.
     fn criteria(&mut self, expr: &Expr) -> Option<Expr> {
         let at = expr.span;
+        if self.documents_of(expr).is_some() {
+            let mut list = expr.clone();
+            self.list(&mut list);
+            return Some(send(at, Some(list), document_relations::CRITERIA, Vec::new()));
+        }
         if matches!(&*expr.node, ExprNode::Const { .. } | ExprNode::SelfRef) {
             let document = self.class(Some(expr))?;
             return Some(self.start(at, document));
@@ -801,6 +883,15 @@ fn relation_of<'a>(ty: &Ty, documents: &'a Documents) -> Option<&'a Document> {
     }
 }
 
+/// The class a value of this type is an instance of, nil apart.
+fn one_of(ty: &Ty) -> Option<&ClassId> {
+    match ty {
+        Ty::Class { id, .. } => Some(id),
+        Ty::Union { variants } => variants.iter().find_map(one_of),
+        _ => None,
+    }
+}
+
 fn has_else(arms: &[Arm]) -> bool {
     arms.iter().any(|arm| arm.pattern == Pattern::Wildcard && arm.guard.is_none())
 }
@@ -933,6 +1024,9 @@ fn class(document: &Document, default_scopes: &[Symbol]) -> Option<LibraryClass>
     line!("def initialize(filter, order, skipped, limited, defaults)\n@filter = filter\n@order = order\n@skipped = skipped\n@limited = limited\n@defaults = defaults\nend");
     let all = default_scopes.iter().fold(format!("{class}.new({{}}, {{}}, 0, 0, [])"), |on, scope| format!("{model}.{scope}({on})"));
     line!("def self.all\n{all}{}\nend", if default_scopes.is_empty() { "" } else { ".as_default" });
+    // For the relations (`lower::document_relations`): one the server has, in no order, and those that are not of `ids`.
+    line!("def one\n{model}.{QUERY_FIRST}(@filter, @order, @skipped)\nend");
+    line!("def except(ids)\n{class}.new(MongoidCriteria.except(@filter, ids), @order, @skipped, @limited, @defaults)\nend");
     line!("def as_default\n{class}.new(@filter, @order, @skipped, @limited, @filter.keys)\nend");
     line!("def narrow(conditions)\n{class}.new(MongoidCriteria.narrowed(@filter, conditions, @defaults), @order, @skipped, @limited, MongoidCriteria.left(@defaults, conditions))\nend");
     line!("def matching(conditions)\nnarrow(MongoidCriteria.conditions(conditions, {class}.fields))\nend");
@@ -944,6 +1038,9 @@ fn class(document: &Document, default_scopes: &[Symbol]) -> Option<LibraryClass>
         if column.name.as_str() != stored {
             line!("{:?} => [{stored:?}, {cast:?}],", column.name.as_str());
         }
+    }
+    for (owner, key) in &document.owners {
+        line!("{:?} => [{:?}, \"id\"],", owner.as_str(), key.as_str());
     }
     line!("}}\nend");
     line!("def sorted(more)\n{class}.new(@filter, MongoidCriteria.sorted(@order, more), @skipped, @limited, @defaults)\nend");
@@ -988,7 +1085,7 @@ fn class(document: &Document, default_scopes: &[Symbol]) -> Option<LibraryClass>
 }
 
 /// The source has none of it: not its constants, and nothing at its places.
-fn generated(expr: &mut Expr) {
+pub(super) fn generated(expr: &mut Expr) {
     expr.span = Span::synthetic();
     if matches!(&*expr.node, ExprNode::Const { .. }) {
         expr.decisions |= crate::expr::GENERATED_CONST_REF;
@@ -1008,6 +1105,7 @@ pub(crate) fn runtime() -> ClassInfo {
         ("sorted", hash()),
         ("keyed", hash()),
         ("backward", hash()),
+        ("except", hash()),
         ("left", Ty::Array { elem: Ty::Str.into() }),
         ("number", Ty::Int),
     ] {
@@ -1027,6 +1125,7 @@ fn signature(document: &Document, method: &str, params: &[Param]) -> Ty {
             "conditions" if method == "narrow" => hash(Ty::Untyped),
             "skipped" | "limited" => Ty::Int,
             "defaults" | "fields" | "types" => list(Ty::Str),
+            "ids" => list(Ty::Untyped),
             "asked" => list(list(Ty::Untyped)),
             "field" | "type" => Ty::Str,
             _ => Ty::Untyped,
@@ -1037,7 +1136,7 @@ fn signature(document: &Document, method: &str, params: &[Param]) -> Ty {
         "initialize" => Ty::Nil,
         "fields" => hash(list(Ty::Str)),
         "to_a" | "first_of" | "last_of" => list(one()),
-        "first" | "last" => Ty::Union { variants: vec![one(), Ty::Nil].into() },
+        "first" | "last" | "one" => Ty::Union { variants: vec![one(), Ty::Nil].into() },
         "find" | "find_by" => one(),
         "count" => Ty::Int,
         "exists?" | "empty?" | "id?" => Ty::Bool,

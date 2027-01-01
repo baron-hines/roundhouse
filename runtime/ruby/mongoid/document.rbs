@@ -38,6 +38,10 @@ module Mongoid
       def initialize: (String name) -> void
     end
 
+    class UnsavedDocument < StandardError
+      def initialize: (String owner, String name) -> void
+    end
+
     class ImmutableAttribute < StandardError
       def initialize: (String name, String text) -> void
     end
@@ -47,6 +51,12 @@ end
 module ActiveRecord
   class Base
     def self.find: (untyped id) -> Base
+    @__asking: bool?
+    def __save_given: () -> nil
+    def __forget_relations: () -> nil
+    def __allows?: (Base other) -> bool
+    def __asking?: () -> bool
+    def self.create: (?Hash[Symbol, untyped] attrs) -> Base
     def self.create!: (?Hash[Symbol, untyped] attrs) -> Base
     def self._adapter_find_by_id: (untyped id) -> Base?
     def self._adapter_all: () -> Array[Base]

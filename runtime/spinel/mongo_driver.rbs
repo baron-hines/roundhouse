@@ -23,6 +23,8 @@ module MongoDriver
   def self.page: (Mongo::Collection::View view, Hash[String, untyped] sort, Integer skip, Integer limit) -> Mongo::Collection::View
   def self.update: (Mongo::Collection collection, Hash[String, untyped] filter, Hash[String, untyped] change) -> void
   def self.delete: (Mongo::Collection collection, Hash[String, untyped] filter) -> void
+  def self.update_all: (Mongo::Collection collection, Hash[String, untyped] filter, Hash[String, untyped] change) -> void
+  def self.delete_all: (Mongo::Collection collection, Hash[String, untyped] filter) -> Integer
   def self.count: (Mongo::Collection collection, Hash[String, untyped] filter) -> Integer
   def self.distinct: (Mongo::Collection collection, String field, Hash[String, untyped] filter) -> Array[untyped]
 end
@@ -72,6 +74,8 @@ module Mongo
     def insert_one: (Hash[String | Symbol, untyped] document, ?Hash[Symbol, untyped] opts) -> Mongo::Operation::Insert::Result
     def update_one: (Hash[String | Symbol, untyped] filter, Hash[String | Symbol, untyped] update, ?Hash[Symbol, untyped] options) -> Mongo::Operation::Update::Result
     def delete_one: (?Hash[String | Symbol, untyped]? filter, ?Hash[Symbol, untyped] options) -> Mongo::Operation::Delete::Result
+    def update_many: (Hash[String | Symbol, untyped] filter, Hash[String | Symbol, untyped] update, ?Hash[Symbol, untyped] options) -> Mongo::Operation::Update::Result
+    def delete_many: (?Hash[String | Symbol, untyped]? filter, ?Hash[Symbol, untyped] options) -> Mongo::Operation::Delete::Result
     def count_documents: (?Hash[String | Symbol, untyped] filter, ?Hash[Symbol, untyped] options) -> Integer
     def distinct: (String | Symbol field_name, ?Hash[String | Symbol, untyped]? filter, ?Hash[Symbol, untyped] options) -> Array[untyped]
     def drop: (?Hash[Symbol, untyped] opts) -> (Mongo::Operation::Result | false)
@@ -107,6 +111,7 @@ module Mongo
 
     class Delete
       class Result < Mongo::Operation::Result
+        def deleted_count: () -> Integer
       end
     end
   end

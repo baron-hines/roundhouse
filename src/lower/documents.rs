@@ -57,8 +57,8 @@ pub(crate) fn is_document_app(app: &App) -> bool {
 /// their place: `error_details` is where a validation puts what it finds. `tests/mongoid_codec_runtime.rs` compares them
 /// with the emitted trees'.
 const RUNTIME_METHODS: &[&str] = &[
-    "__apply_fixed_defaults", "__apply_late_defaults", "__call_runtime_callback", "__database_name", "__inspected", "__keep", "__load_bson_document", "__run_runtime_callbacks",
-    "__run_runtime_callbacks_once", "__runtime_callback_condition", "__stored", "__to_bson_document", "__track_saved_changes", "__written",
+    "__allows", "__apply_fixed_defaults", "__apply_late_defaults", "__asking", "__call_runtime_callback", "__database_name", "__forget_relations", "__inspected", "__keep", "__load_bson_document", "__run_runtime_callbacks",
+    "__run_runtime_callbacks_once", "__runtime_callback_condition", "__save_given", "__stored", "__to_bson_document", "__track_saved_changes", "__written",
     "_adapter_delete", "_adapter_delete_row", "_adapter_insert", "_adapter_reload", "_adapter_touch", "_adapter_update", "_adapter_update_row",
     "_add_in_list", "_adjust_loaded_parent_counter_caches", "_around_exits", "_as_json_include_pairs", "_as_json_only", "_as_json_only_without_dates",
     "_as_json_value", "_assign_attributes_hash", "_assign_mass_attribute", "_assign_undeclared_attribute", "_assign_unlisted_attribute",
@@ -205,8 +205,9 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
         }
         for (span, assoc) in model.spanned_associations() {
             let relation = assoc.name();
-            let why = relation_gap(app, model, assoc).unwrap_or_else(|| "relations are read, and not loaded yet".to_string());
-            out.push(Diagnostic::unsupported(span, None, "Mongoid relation", format!("`{relation}` of {name}: {why}")));
+            if let Some(why) = relation_gap(app, model, assoc) {
+                out.push(Diagnostic::unsupported(span, None, "Mongoid relation", format!("`{relation}` of {name}: {why}")));
+            }
         }
     }
     for model in app.models.iter().filter(|m| is_record(app, m)) {
@@ -245,8 +246,9 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
     out
 }
 
-/// Why a relation the ingest read can't be one: its class is no document here, its key is in neither, or its name is taken.
-fn relation_gap(app: &App, model: &Model, assoc: &Association) -> Option<String> {
+/// Why a relation the ingest read can't be one: its class is no document here, its key is in neither, its name is taken, or
+/// it has an option no target has yet. `lower::document_relations` writes the others.
+pub(super) fn relation_gap(app: &App, model: &Model, assoc: &Association) -> Option<String> {
     let name = assoc.name().as_str();
     if mongoid_codec::is_generated(name) || RUNTIME_METHODS.contains(&name) {
         return Some("every document has a method of its own by that name".to_string());
@@ -274,8 +276,15 @@ fn relation_gap(app: &App, model: &Model, assoc: &Association) -> Option<String>
     if let Some(Err(why)) = mongoid_model::inverse_key(app, model, assoc) {
         return Some(why);
     }
-    let key = key.filter(|key| !has_field(app, other, key))?;
-    Some(format!("it looks by `{key}`, which is no field of {}", target.0))
+    if let Some(key) = key.filter(|key| !has_field(app, other, key)) {
+        return Some(format!("it looks by `{key}`, which is no field of {}", target.0));
+    }
+    if let Association::HasMany { dependent, .. } | Association::HasOne { dependent, .. } = assoc
+        && *dependent != Dependent::None
+    {
+        return Some("its `dependent:` is read, and not done yet".to_string());
+    }
+    super::document_relations::taken(app, model, assoc)
 }
 
 /// Whether the relation holds what only ActiveRecord's has here, or what Mongoid's does by other rules.
