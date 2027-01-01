@@ -1084,8 +1084,7 @@ const FATES: &[(&str, GemFate)] = &[
     ("addressable", GemFate::Unknown),
     // Not Modeled: its routes depend on the modules every model and gem registers, which only its own source draws.
     ("devise", GemFate::Unknown),
-    // Not Modeled: `ingest/mongoid_model` reads a document's fields, but no runtime keeps documents yet.
-    ("mongoid", GemFate::Unknown),
+    ("mongoid", GemFate::Modeled), // ingest/mongoid_model, mongoid_criteria, mongoid_yml + lower/document*, mongoid_codec + runtime/ruby/mongoid: documents, their fields, queries, callbacks and change tracking, on the ruby and spinel targets; no relations, indexes or aggregation (docs/data/mongoid.md)
     ("bcrypt", GemFate::Modeled),      // catalog/gems: BCrypt::*; has_secure_password
     ("closure_tree", GemFate::Modeled), // ingest/closure_tree: has_closure_tree -> the associations over <model>_hierarchies, its callbacks and readers
     ("commonmarker", GemFate::Modeled), // catalog/gems: Commonmarker, Commonmarker::Node

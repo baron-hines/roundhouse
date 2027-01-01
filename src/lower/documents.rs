@@ -36,6 +36,10 @@ const UNCOVERED: &[(&str, &[&str])] = &[
     ("attr_readonly", &["attr_readonly"]),
     // One left where it was: a concern's, or one with parameters. Every read would return the documents it hides.
     ("default_scope", &["default_scope"]),
+    // ActiveRecord's would run the block with no transaction about it.
+    ("Mongoid transaction", &["transaction", "with_session"]),
+    ("Mongoid storage options", &["with"]),
+    ("Mongoid index", &["index", "create_indexes", "remove_indexes", "remove_undefined_indexes"]),
 ];
 
 /// The query methods whose String argument is SQL.
