@@ -18,13 +18,15 @@ use std::fmt::Write;
 use crate::analyze::ClassInfo;
 use crate::app::App;
 use crate::dialect::{Association, Dependent, LibraryClass, MethodDef, Model, ModelBodyItem, Param, Validation, ValidationRule};
-use crate::expr::{Expr, ExprNode};
+use crate::det::HashSet;
+use crate::expr::{Expr, ExprNode, Literal};
 use crate::ident::{ClassId, Symbol};
 use crate::lower::model_to_library::fn_sig;
 use crate::schema::{Column, Table};
 use crate::span::Span;
 use crate::ty::{FnTy, ParamKind, Ty};
 
+use super::arel::build::column_name_arg;
 use super::arel::document_visitor::{constant, send};
 use super::document_accessors::{ivar, parse};
 use super::document_criteria::{class_name, generated};
@@ -89,6 +91,32 @@ fn key_of(assoc: &Association) -> Option<(&ClassId, &Symbol)> {
     }
 }
 
+/// The relations the app's `includes` name.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Included {
+    /// `trains` and `trains.cars`, each after what it is of.
+    pub(super) paths: Vec<String>,
+    /// The documents it is called on.
+    pub(super) of: HashSet<ClassId>,
+    /// Each relation, by its owner and its name.
+    relations: HashSet<(ClassId, Symbol)>,
+}
+
+impl Included {
+    pub(super) fn extend(&mut self, more: Self) {
+        self.of.extend(more.of);
+        self.relations.extend(more.relations);
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.of.len() + self.relations.len()
+    }
+
+    fn has(&self, related: &Related) -> bool {
+        self.relations.contains(&(related.owner.clone(), related.name.clone()))
+    }
+}
+
 impl Relations {
     pub(super) fn of(app: &App) -> Self {
         let documents = || app.models.iter().filter(|m| !m.storage.is_relational());
@@ -143,8 +171,77 @@ impl Relations {
         self.all.iter().any(|r| &r.owner == owner && &r.name == name)
     }
 
+    /// What the arguments of an `includes` of `owner`'s documents name, or why that isn't known.
+    pub(super) fn included(&self, owner: &ClassId, args: &[Expr]) -> Result<Included, String> {
+        let mut found = Included::default();
+        found.of.insert(owner.clone());
+        args.iter().try_for_each(|arg| self.include(owner, "", arg, &mut found))?;
+        Ok(found)
+    }
+
+    fn include(&self, owner: &ClassId, under: &str, named: &Expr, found: &mut Included) -> Result<(), String> {
+        let name = match &*named.node {
+            ExprNode::Lit { value: Literal::Sym { value } } => value.clone(),
+            ExprNode::Lit { value: Literal::Str { value } } => Symbol::from(value.as_str()),
+            ExprNode::Array { elements, .. } => return elements.iter().try_for_each(|one| self.include(owner, under, one, found)),
+            ExprNode::Hash { entries, .. } => {
+                return entries.iter().try_for_each(|(name, nested)| {
+                    self.include(owner, under, name, found)?;
+                    let related = column_name_arg(name).and_then(|name| self.all.iter().find(|r| &r.owner == owner && r.name == name));
+                    let Some(related) = related else { return Err("names relations that are not written out".to_string()) };
+                    self.include(&related.target, &format!("{under}{}.", related.name), nested, found)
+                });
+            }
+            _ => return Err("names relations that are not written out".to_string()),
+        };
+        if !self.reads(owner, &name) {
+            return Err(format!("names `{name}`, which is no relation of {} that is modeled", owner.0));
+        }
+        found.relations.insert((owner.clone(), name.clone()));
+        let path = format!("{under}{name}");
+        if !found.paths.contains(&path) {
+            found.paths.push(path);
+        }
+        Ok(())
+    }
+
+    /// The class methods that load what an `includes` names of documents of `owner`'s.
+    fn includers(&self, owner: &ClassId, included: &Included) -> Vec<ModelBodyItem> {
+        let own: Vec<&Related> = self.all.iter().filter(|r| &r.owner == owner && included.has(r)).collect();
+        if own.is_empty() {
+            return Vec::new();
+        }
+        let mut src = String::from("class Document\n");
+        own.iter().for_each(|related| related.includer(&mut src));
+        macro_rules! line { ($($arg:tt)*) => { writeln!(src, $($arg)*).expect("write to a String") } }
+        // One query for each, and then those of what they found.
+        line!("def self.__include_all(documents, paths)\nnames = MongoidCriteria.heads(paths)\nnames.each do |name|");
+        for related in &own {
+            line!("__include_{0}(documents) if name == {1:?}", related.name, related.name.as_str());
+        }
+        line!("end");
+        for related in own.iter().filter(|r| self.all.iter().any(|next| next.owner == r.target && included.has(next))) {
+            let (name, target) = (related.name.as_str(), &related.target.0);
+            line!("within = MongoidCriteria.under(paths, {name:?})\nunless within.empty?");
+            match related.kind {
+                Kind::HasMany => line!("{target}.__include_all(documents.flat_map {{ |document| document.{name}.to_a }}, within)"),
+                _ => line!("{target}.__include_all(documents.map {{ |document| document.{name} }}.compact, within)"),
+            }
+            line!("end");
+        }
+        line!("nil\nend\nend");
+        let mut made = methods(&src, owner, &|_, _, _| Ty::Nil);
+        for item in &mut made {
+            if let ModelBodyItem::Method { method, .. } = item {
+                let typed = |param: &str| Ty::Array { elem: if param == "paths" { Ty::Str } else { class(owner) }.into() };
+                method.signature = Some(signed(&method.params, typed, Ty::Nil));
+            }
+        }
+        made
+    }
+
     /// Puts the methods in the place of the associations, and says whether there is one.
-    pub(super) fn declare(&self, app: &mut App) -> bool {
+    pub(super) fn declare(&self, app: &mut App, included: &Included) -> bool {
         for model in app.models.iter_mut().filter(|m| !m.storage.is_relational()) {
             let own: Vec<&Related> = self.all.iter().filter(|r| r.owner == model.name).collect();
             if own.is_empty() {
@@ -175,9 +272,10 @@ impl Relations {
                 "__release_dependents" => Ty::Bool,
                 _ => Ty::Untyped,
             }));
+            body.extend(self.includers(&model.name, included));
             model.body = body;
         }
-        app.library_classes.extend(self.all.iter().filter(|r| matches!(r.kind, Kind::HasMany)).filter_map(Related::list_class));
+        app.library_classes.extend(self.all.iter().filter(|r| matches!(r.kind, Kind::HasMany)).filter_map(|r| r.list_class(included.has(r))));
         !self.all.is_empty()
     }
 }
@@ -281,6 +379,8 @@ pub(super) fn on_list(expr: &Expr, target: &ClassId) -> Result<Option<Expr>, Str
         ("destroy_all", [], None) => call("destroy_each", Vec::new()),
         ("clear", [], None) => call("remove_keys", Vec::new()),
         ("+" | "-" | "&" | "|" | "delete_if", ..) => Err(format!("`{name}` of its documents is not modeled")),
+        // A query (`document_criteria`), which says what it can't load.
+        ("includes", [_, ..], None) => Ok(None),
         _ if super::document_queries::unmodeled(name, block.is_some()) => Err(format!("`{name}` of its documents is not modeled")),
         _ => Ok(None),
     }
@@ -530,6 +630,31 @@ impl Related {
         matches!(self.dependent, Dependent::DeleteAll | Dependent::Destroy)
     }
 
+    /// Loads it for all of `documents` by one query.
+    fn includer(&self, src: &mut String) {
+        macro_rules! line { ($($arg:tt)*) => { writeln!(src, $($arg)*).expect("write to a String") } }
+        let (name, key) = (self.name.as_str(), self.key.name.as_str());
+        let (own, other, stored) = match self.kind {
+            Kind::BelongsTo { .. } => (key, "id", "_id"),
+            _ => ("id", key, self.key.name_in_database().as_str()),
+        };
+        line!("def self.__include_{name}(documents)\nkeys = MongoidCriteria.keys(documents.map {{ |document| document.{own} }})");
+        // Nothing is asked where none has a key.
+        if matches!(self.kind, Kind::BelongsTo { .. }) {
+            line!("documents.each {{ |document| document.__seat_{name}(nil) }}");
+        }
+        line!("return nil if keys.empty?\nfound = {}.to_a", self.criteria(&format!("{stored:?} => {{ \"$in\" => keys }}")));
+        line!("held = {{}}");
+        if matches!(self.kind, Kind::HasMany) {
+            line!("found.each do |one|\nkey = one.{other}.to_s\nif held.key?(key)\nheld[key].push(one)\nelse\nheld[key] = [one]\nend\nend");
+            line!("documents.each {{ |document| document.{name}.hold(held.fetch(document.{own}.to_s, [])) }}");
+        } else {
+            // The last of several.
+            line!("found.each {{ |one| held[one.{other}.to_s] = one }}\ndocuments.each {{ |document| document.__seat_{name}(held[document.{own}.to_s]) }}");
+        }
+        line!("nil\nend");
+    }
+
     /// Before the owner is deleted by its `destroy`.
     fn release(&self, src: &mut String) {
         macro_rules! line { ($($arg:tt)*) => { writeln!(src, $($arg)*).expect("write to a String") } }
@@ -571,7 +696,7 @@ impl Related {
 
     /// The class of a has_many's documents. Its methods have no name that a pass for ActiveRecord's knows, but for those
     /// a criteria has too.
-    fn list_class(&self) -> Option<LibraryClass> {
+    fn list_class(&self, included: bool) -> Option<LibraryClass> {
         let name = list_name(&self.owner, &self.name);
         let (class_name, owner, target, collection) = (name.0.as_str(), &self.owner.0, &self.target.0, &self.collection);
         let (key, stored) = (self.key.name.as_str(), self.key.name_in_database().as_str());
@@ -581,7 +706,12 @@ impl Related {
         };
         let mut src = String::new();
         macro_rules! line { ($($arg:tt)*) => { writeln!(src, $($arg)*).expect("write to a String") } }
-        line!("class {class_name}\ndef initialize(owner)\n@owner = owner\n@loaded = false\n@held = []\n@added = []\nend");
+        line!("class {class_name}\ndef initialize(owner)\n@owner = owner\n@loaded = false\n@held = []\n@added = []\n{}end", if included { "@given = false\n" } else { "" });
+        // One that `includes` loaded asks the server no more.
+        let given = |answer: &str| if included { format!("return {answer} if @given\n") } else { String::new() };
+        if included {
+            line!("def hold(documents)\n@held = documents.map {{ |document| known(document) }}\n@loaded = true\n@given = true\nnil\nend");
+        }
         line!("def {CRITERIA}\n{}\nend", self.criteria(&format!("{stored:?} => @owner.id")));
         // The one added since, where it is the same.
         line!("def known(document)\n@added.each {{ |had| return had if MongoidCodec.same?(had.id, document.id) }}\n{}document\nend", seat("document", "@owner"));
@@ -590,11 +720,11 @@ impl Related {
         // What is looked for is found before the list is, so this is no `to_a.include?` at the call.
         line!("def include?(document)\nto_a.include?(document)\nend");
         // The server is asked each time, as Mongoid does.
-        line!("def size\nreturn {CRITERIA}.count if @added.empty?\n{CRITERIA}.except(@added.map {{ |document| document.id }}).count + @added.size\nend");
+        line!("def size\n{}return {CRITERIA}.count if @added.empty?\n{CRITERIA}.except(@added.map {{ |document| document.id }}).count + @added.size\nend", given("@held.size + @added.size"));
         line!("def count\n{CRITERIA}.count\nend\ndef exists?\n{CRITERIA}.exists?\nend");
         line!("def empty?\nreturn @held.empty? && @added.empty? if @loaded\n@added.empty? && !{CRITERIA}.exists?\nend\ndef any?\n!empty?\nend");
-        line!("def first\nreturn @held.first unless @held.empty?\nfound = {CRITERIA}.first\nfound.nil? ? @added.first : known(found)\nend");
-        line!("def last\nreturn @added.last unless @added.empty?\nreturn @held.last unless @held.empty?\nfound = {CRITERIA}.last\nfound.nil? ? nil : known(found)\nend");
+        line!("def first\nreturn @held.first unless @held.empty?\n{}found = {CRITERIA}.first\nfound.nil? ? @added.first : known(found)\nend", given("@added.first"));
+        line!("def last\nreturn @added.last unless @added.empty?\nreturn @held.last unless @held.empty?\n{}found = {CRITERIA}.last\nfound.nil? ? nil : known(found)\nend", given("nil"));
         line!("def find(id)\nfound = known({CRITERIA}.find(id))\nnote(found)\nfound\nend");
         line!("def note(document)\n@added.push(document) unless among?(@held, document.id) || among?(@added, document.id)\nnil\nend");
         line!("def add_built(document)\ndocument.{key} = @owner.id\n{}note(document)\ndocument\nend", seat("document", "@owner"));
@@ -619,8 +749,10 @@ impl Related {
         line!("release_all({{ {stored:?} => @owner.id, \"_id\" => {{ \"$nin\" => kept }} }})");
         line!("(@held + @added).each do |document|\nnext if among?(given, document.id)\ndrop(document)\nreleased(document)\nend");
         line!("add_all(given.reject {{ |document| MongoidCodec.same?(document.{key}, @owner.id) }})\nnil\nend");
-        line!("def remove_keys\nrelease_all({{ {stored:?} => @owner.id }})\n(@held + @added).each {{ |document| released(document) }}\nforget\nself\nend");
-        line!("def forget\n@loaded = false\n@held = []\n@added = []\nnil\nend");
+        // Mongoid takes the key it empties for saved, so the document is saved again where it is put back.
+        let settled = if self.is_destructive() { String::new() } else { format!("document.clear_attribute_change({stored:?})\n") };
+        line!("def remove_keys\nrelease_all({{ {stored:?} => @owner.id }})\n(@held + @added).each do |document|\nreleased(document)\n{settled}end\nforget\nself\nend");
+        line!("def forget\n@loaded = {}\n@held = []\n@added = []\nnil\nend", if included { "@given" } else { "false" });
         line!("def remove_all\ngone = Mongoid::Store.delete_all({collection:?}, {{ {stored:?} => @owner.id }})\nforget\nto_a\ngone\nend");
         line!("def destroy_each\nfound = {CRITERIA}.to_a\nfound.each {{ |document| document.destroy }}\nforget\nto_a\nfound.size\nend");
         line!("def allowed?\n(@held + @added).all? {{ |document| @owner.__allows?(document) }}\nend\nend");

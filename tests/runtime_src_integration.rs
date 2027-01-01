@@ -1708,7 +1708,8 @@ fn every_runtime_method_body_concretely_typed() {
     // MEASURED 2233 with what a has_many holds that isn't stored (mongoid/criteria.rb, mongoid/query.rb), +4: the same.
     // MEASURED 2234 with the error a `dependent: :restrict_with_exception` raises (mongoid/document.rb), +1: its `super`, as of
     // the others there.
-    const CEILING: usize = 2234;
+    // MEASURED 2237 with the keys `includes` looks for (mongoid/criteria.rb), +3: a key is of any class.
+    const CEILING: usize = 2237;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"

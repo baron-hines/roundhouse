@@ -36,7 +36,7 @@ use crate::ty::Ty;
 use super::arel::document::{Chain, Document, Documents};
 use super::arel::document_visitor::{DocumentVisitor, asked, constant, filter, reader, send, sort, stored};
 use super::document_queries::{at, receiver_kept};
-use super::document_relations::{self, Relations};
+use super::document_relations::{self, Included, Relations};
 
 /// The criteria a scope or a class method is called on.
 const CURRENT: &str = "__criteria";
@@ -62,6 +62,8 @@ struct Role {
     /// The document whose class `self` is.
     class: Option<ClassId>,
     scope: bool,
+    /// It is a `default_scope`.
+    default: bool,
 }
 
 #[derive(Default)]
@@ -77,6 +79,8 @@ struct Plan {
     under: HashSet<(ClassId, Symbol)>,
     /// The documents that need the class.
     used: HashSet<ClassId>,
+    /// What `includes` loads.
+    included: Included,
 }
 
 impl Plan {
@@ -123,13 +127,14 @@ pub(super) fn run(app: &mut App, documents: &Documents, regardless: bool) -> Res
             let mut pass = Pass { documents, relations: &relations, plan: &plan, body: i, owner, known: assigned(body, &plan.roles[i]), found: &mut found, refused: &mut refused, changed: false, answers: false };
             pass.body(&mut body.clone());
         });
-        let before = (plan.criteria.len(), plan.lists.len(), plan.under.len(), plan.used.len());
+        let before = (plan.criteria.len(), plan.lists.len(), plan.under.len(), plan.used.len(), plan.included.len());
         plan.criteria.extend(found.criteria);
         plan.lists.extend(found.lists);
         plan.under.extend(found.under);
         plan.used.extend(found.used);
+        plan.included.extend(found.included);
         plan.share();
-        if before != (plan.criteria.len(), plan.lists.len(), plan.under.len(), plan.used.len()) {
+        if before != (plan.criteria.len(), plan.lists.len(), plan.under.len(), plan.used.len(), plan.included.len()) {
             continue;
         }
         break refused;
@@ -149,7 +154,7 @@ pub(super) fn run(app: &mut App, documents: &Documents, regardless: bool) -> Res
     super::for_each_sided_hook_body(app, &mut |owner, _, body| rewrite(owner, body));
     super::for_each_view_and_test_body(app, &mut |body| rewrite(None, body));
     changed |= declare(app, documents, &plan, &scoped);
-    changed |= relations.declare(app);
+    changed |= relations.declare(app, &plan.included);
     if changed {
         retype(app, documents, &plan);
     }
@@ -176,6 +181,7 @@ fn survey(app: &App) -> Plan {
         params: method.params.iter().map(|p| p.name.clone()).collect(),
         class,
         scope: false,
+        default: false,
     };
     for model in &app.models {
         let document = (!model.storage.is_relational()).then(|| model.name.clone());
@@ -187,7 +193,7 @@ fn survey(app: &App) -> Plan {
                 }
                 ModelBodyItem::Scope { scope, .. } => {
                     let params = scope.params.iter().map(|p| p.name.clone()).collect();
-                    named.insert(&scope.body, Role { method: None, params, class: document.clone(), scope: document.is_some() });
+                    named.insert(&scope.body, Role { method: None, params, class: document.clone(), scope: document.is_some(), default: super::default_scope::names(model).contains(&scope.name) });
                 }
                 _ => {}
             }
@@ -201,7 +207,7 @@ fn survey(app: &App) -> Plan {
         match item {
             Item::Action { action, .. } => {
                 let params = action.params.fields.keys().cloned().chain(action.opt_params.iter().map(|(name, _)| name.clone())).collect();
-                named.insert(&action.body, Role { method: Some(action.name.clone()), params, class: None, scope: false });
+                named.insert(&action.body, Role { method: Some(action.name.clone()), params, class: None, scope: false, default: false });
             }
             Item::ClassMethod { method, .. } => {
                 named.insert(&method.body, of(method, None));
@@ -244,6 +250,7 @@ struct Found {
     lists: HashSet<Holder>,
     under: HashSet<(ClassId, Symbol)>,
     used: HashSet<ClassId>,
+    included: Included,
 }
 
 struct Pass<'a> {
@@ -266,6 +273,8 @@ enum Link {
     Query(Canonical),
     /// A scope's or a class method's.
     Declared,
+    /// `includes`, and the relations it names.
+    Included(Included),
 }
 
 impl<'a> Pass<'a> {
@@ -506,6 +515,9 @@ impl<'a> Pass<'a> {
 
     /// `kept` says that what is done with an answer is known to take an Array.
     fn rewrite(&mut self, expr: &mut Expr, kept: bool) {
+        if let Some((_, Err(why))) = self.included(expr) {
+            self.refused.push(Diagnostic::unsupported(expr.span, None, "Mongoid query", format!("`includes` {why}")));
+        }
         if self.related(expr, kept) {
             return;
         }
@@ -690,6 +702,7 @@ impl<'a> Pass<'a> {
         match self.link(expr) {
             Some((document, Link::Query(call))) if is_open(&call) => Some(document),
             Some((document, Link::Declared)) if self.answers_a_criteria(expr, document) => Some(document),
+            Some((document, Link::Included(_))) => Some(document),
             Some(_) => None,
             None => self.holder(expr).map(|(_, document)| document),
         }
@@ -712,6 +725,7 @@ impl<'a> Pass<'a> {
                 let ExprNode::Send { method, .. } = &*expr.node else { return false };
                 document.scopes.contains(method)
             }
+            Some((_, Link::Included(_))) => true,
             None => false,
         }
     }
@@ -720,6 +734,25 @@ impl<'a> Pass<'a> {
     fn under_way(&self, document: &Document) -> bool {
         let role = self.role();
         role.class.as_ref() == Some(&document.name) && role.scope || role.class.as_ref().zip(role.method.as_ref()).is_some_and(|(class, method)| class == &document.name && self.plan.under.contains(&(class.clone(), method.clone())))
+    }
+
+    /// What an `includes` names, or why that isn't known.
+    fn included(&self, expr: &Expr) -> Option<(&'a Document, Result<Included, String>)> {
+        let ExprNode::Send { recv, method, args, block: None, .. } = &*expr.node else { return None };
+        if method.as_str() != "includes" || args.is_empty() {
+            return None;
+        }
+        let document = match self.class(recv.as_ref()) {
+            Some(document) => document,
+            None => self.source(recv.as_ref()?)?,
+        };
+        if document.declared.contains(method) {
+            return None;
+        }
+        if self.role().default {
+            return Some((document, Err("of a `default_scope` is not modeled".to_string())));
+        }
+        Some((document, self.relations.included(&document.name, args)))
     }
 
     /// The call `expr` makes on a criteria or on a document's class.
@@ -743,6 +776,9 @@ impl<'a> Pass<'a> {
         }
         if document.declared.contains(method) {
             return None;
+        }
+        if let Some((document, Ok(included))) = self.included(expr) {
+            return Some((document, Link::Included(included)));
         }
         // Neither counts what the limit leaves.
         let name = if matches!(method.as_str(), "size" | "length") && args.is_empty() && self.class(recv).is_none() { "count" } else { method.as_str() };
@@ -779,6 +815,14 @@ impl<'a> Pass<'a> {
         let call = match link {
             Link::Query(call) if is_open(&call) => call,
             Link::Query(_) => return None,
+            Link::Included(included) => {
+                let on = self.receiver(at, recv.as_ref(), document)?;
+                let paths = included.paths.iter().map(|path| Expr::new(at, ExprNode::Lit { value: Literal::Str { value: path.clone() } }));
+                let paths = Expr::new(at, ExprNode::Array { elements: paths.collect(), style: Default::default() });
+                self.found.used.insert(document.name.clone());
+                self.found.included.extend(included);
+                return Some(send(at, Some(on), "including", vec![paths]));
+            }
             Link::Declared => {
                 let on_class = self.class(recv.as_ref()).is_some();
                 let takes = document.scopes.contains(method) || !on_class || self.under_way(document);
@@ -914,7 +958,7 @@ impl<'a> Pass<'a> {
     /// A class method the app calls on a criteria too, or whose queries are of the one the body is called on.
     fn declared(&mut self, expr: &Expr) -> Option<Expr> {
         let ExprNode::Send { recv, method, args, parenthesized, .. } = &*expr.node else { return None };
-        let (document, _) = self.link(expr)?;
+        let (document, Link::Declared) = self.link(expr)? else { return None };
         if document.scopes.contains(method) {
             return None;
         }
@@ -1008,7 +1052,7 @@ fn declare(app: &mut App, documents: &Documents, plan: &Plan, scoped: &HashMap<C
     }
     for document in documents.iter().filter(|document| plan.used.contains(&document.name)) {
         let default_scopes = scoped.get(&document.name).map(Vec::as_slice).unwrap_or_default();
-        app.library_classes.extend(class(document, default_scopes));
+        app.library_classes.extend(class(document, default_scopes, plan.included.of.contains(&document.name)));
         changed = true;
     }
     changed
@@ -1077,22 +1121,25 @@ fn method_of(scope: &Scope, class: &ClassId) -> MethodDef {
 
 /// The class of one document's criteria. None of its methods has the name of an ActiveRecord link, which the passes for
 /// relations know by the name alone.
-fn class(document: &Document, default_scopes: &[Symbol]) -> Option<LibraryClass> {
+fn class(document: &Document, default_scopes: &[Symbol], includes: bool) -> Option<LibraryClass> {
     let model = document.name.0.as_str();
     let name = class_name(&document.name);
     let class = name.0.as_str();
     let collection = document.table.name.as_str();
     let mut src = String::new();
     macro_rules! line { ($($arg:tt)*) => { writeln!(src, $($arg)*).expect("write to a String") } }
+    // What `includes` names goes along, where the app calls it on one of these.
+    let (given, kept, none) = if includes { (", included", ", @included", ", []") } else { ("", "", "") };
     line!("class {class}");
-    line!("def initialize(filter, order, skipped, limited, defaults)\n@filter = filter\n@order = order\n@skipped = skipped\n@limited = limited\n@defaults = defaults\nend");
-    let all = default_scopes.iter().fold(format!("{class}.new({{}}, {{}}, 0, 0, [])"), |on, scope| format!("{model}.{scope}({on})"));
+    line!("def initialize(filter, order, skipped, limited, defaults{given})\n@filter = filter\n@order = order\n@skipped = skipped\n@limited = limited\n@defaults = defaults");
+    line!("{}end", if includes { "@included = included\n" } else { "" });
+    let all = default_scopes.iter().fold(format!("{class}.new({{}}, {{}}, 0, 0, []{none})"), |on, scope| format!("{model}.{scope}({on})"));
     line!("def self.all\n{all}{}\nend", if default_scopes.is_empty() { "" } else { ".as_default" });
     // For the relations (`lower::document_relations`): one the server has, in no order, and those that are not of `ids`.
     line!("def one\n{model}.{QUERY_FIRST}(@filter, @order, @skipped)\nend");
-    line!("def except(ids)\n{class}.new(MongoidCriteria.except(@filter, ids), @order, @skipped, @limited, @defaults)\nend");
-    line!("def as_default\n{class}.new(@filter, @order, @skipped, @limited, @filter.keys)\nend");
-    line!("def narrow(conditions)\n{class}.new(MongoidCriteria.narrowed(@filter, conditions, @defaults), @order, @skipped, @limited, MongoidCriteria.left(@defaults, conditions))\nend");
+    line!("def except(ids)\n{class}.new(MongoidCriteria.except(@filter, ids), @order, @skipped, @limited, @defaults{kept})\nend");
+    line!("def as_default\n{class}.new(@filter, @order, @skipped, @limited, @filter.keys{kept})\nend");
+    line!("def narrow(conditions)\n{class}.new(MongoidCriteria.narrowed(@filter, conditions, @defaults), @order, @skipped, @limited, MongoidCriteria.left(@defaults, conditions){kept})\nend");
     line!("def matching(conditions)\nnarrow(MongoidCriteria.conditions(conditions, {class}.fields))\nend");
     line!("def self.fields\n{{");
     for column in &document.table.columns {
@@ -1107,17 +1154,27 @@ fn class(document: &Document, default_scopes: &[Symbol]) -> Option<LibraryClass>
         line!("{:?} => [{:?}, \"id\"],", owner.as_str(), key.as_str());
     }
     line!("}}\nend");
-    line!("def sorted(more)\n{class}.new(@filter, MongoidCriteria.sorted(@order, more), @skipped, @limited, @defaults)\nend");
-    line!("def at_most(count)\n{class}.new(@filter, @order, @skipped, MongoidCriteria.number(count, @limited), @defaults)\nend");
-    line!("def skip(count)\n{class}.new(@filter, @order, MongoidCriteria.number(count, @skipped), @limited, @defaults)\nend");
-    line!("def to_a\n{model}.{QUERY}(@filter, @order, @skipped, @limited)\nend");
-    line!("def first\n{model}.{QUERY_FIRST}(@filter, MongoidCriteria.keyed(@order), @skipped)\nend");
-    line!("def last\n{model}.{QUERY_FIRST}(@filter, MongoidCriteria.backward(@order), @skipped)\nend");
-    line!("def first_of(count)\n{model}.{QUERY}(@filter, MongoidCriteria.keyed(@order), @skipped, MongoidCriteria.number(count, 0))\nend");
-    line!("def last_of(count)\n{model}.{QUERY}(@filter, MongoidCriteria.backward(@order), @skipped, MongoidCriteria.number(count, 0)).reverse\nend");
+    line!("def sorted(more)\n{class}.new(@filter, MongoidCriteria.sorted(@order, more), @skipped, @limited, @defaults{kept})\nend");
+    line!("def at_most(count)\n{class}.new(@filter, @order, @skipped, MongoidCriteria.number(count, @limited), @defaults{kept})\nend");
+    line!("def skip(count)\n{class}.new(@filter, @order, MongoidCriteria.number(count, @skipped), @limited, @defaults{kept})\nend");
+    let all = |found: String| if includes { format!("loaded({found})") } else { found };
+    let one = |found: String, missing: &str| match includes {
+        true => format!("found = {found}\n{model}.__include_all([found], @included){missing}\nfound"),
+        false => found,
+    };
+    let none_found = " unless found.nil?";
+    if includes {
+        line!("def including(paths)\n{class}.new(@filter, @order, @skipped, @limited, @defaults, MongoidCriteria.joined(@included, paths))\nend");
+        line!("def loaded(documents)\n{model}.__include_all(documents, @included)\ndocuments\nend");
+    }
+    line!("def to_a\n{}\nend", all(format!("{model}.{QUERY}(@filter, @order, @skipped, @limited)")));
+    line!("def first\n{}\nend", one(format!("{model}.{QUERY_FIRST}(@filter, MongoidCriteria.keyed(@order), @skipped)"), none_found));
+    line!("def last\n{}\nend", one(format!("{model}.{QUERY_FIRST}(@filter, MongoidCriteria.backward(@order), @skipped)"), none_found));
+    line!("def first_of(count)\n{}\nend", all(format!("{model}.{QUERY}(@filter, MongoidCriteria.keyed(@order), @skipped, MongoidCriteria.number(count, 0))")));
+    line!("def last_of(count)\n{}\nend", all(format!("{model}.{QUERY}(@filter, MongoidCriteria.backward(@order), @skipped, MongoidCriteria.number(count, 0)).reverse")));
     // `find` and `find_by` add to the filter they are given.
-    line!("def find(id)\n{model}.{QUERY_FIND}(MongoidCriteria.copied(@filter), @order, @skipped, @limited, id)\nend");
-    line!("def find_by(asked)\n{model}.{QUERY_BY}(MongoidCriteria.without(@filter, @defaults, asked), @order, @skipped, @limited, asked)\nend");
+    line!("def find(id)\n{}\nend", one(format!("{model}.{QUERY_FIND}(MongoidCriteria.copied(@filter), @order, @skipped, @limited, id)"), ""));
+    line!("def find_by(asked)\n{}\nend", one(format!("{model}.{QUERY_BY}(MongoidCriteria.without(@filter, @defaults, asked), @order, @skipped, @limited, asked)"), ""));
     line!("def count\nMongoidQuery.count({collection:?}, @filter)\nend");
     line!("def exists?\nMongoidQuery.exists?({collection:?}, @filter, @order, @skipped)\nend");
     line!("def empty?\n!exists?\nend");
@@ -1171,6 +1228,10 @@ pub(crate) fn runtime() -> ClassInfo {
         ("backward", hash()),
         ("except", hash()),
         ("left", Ty::Array { elem: Ty::Str.into() }),
+        ("joined", Ty::Array { elem: Ty::Str.into() }),
+        ("heads", Ty::Array { elem: Ty::Str.into() }),
+        ("under", Ty::Array { elem: Ty::Str.into() }),
+        ("keys", Ty::Array { elem: Ty::Untyped.into() }),
         ("number", Ty::Int),
     ] {
         info.class_methods.insert(Symbol::from(method), answer);
@@ -1188,7 +1249,8 @@ fn signature(document: &Document, method: &str, params: &[Param]) -> Ty {
             "filter" | "order" | "more" => hash(Ty::Untyped),
             "conditions" if method == "narrow" => hash(Ty::Untyped),
             "skipped" | "limited" => Ty::Int,
-            "defaults" | "fields" | "types" => list(Ty::Str),
+            "defaults" | "fields" | "types" | "included" | "paths" => list(Ty::Str),
+            "documents" => list(one()),
             "ids" => list(Ty::Untyped),
             "asked" => list(list(Ty::Untyped)),
             "field" | "type" => Ty::Str,
@@ -1199,7 +1261,7 @@ fn signature(document: &Document, method: &str, params: &[Param]) -> Ty {
     let answer = match method {
         "initialize" => Ty::Nil,
         "fields" => hash(list(Ty::Str)),
-        "to_a" | "first_of" | "last_of" => list(one()),
+        "to_a" | "first_of" | "last_of" | "loaded" => list(one()),
         "first" | "last" | "one" => Ty::Union { variants: vec![one(), Ty::Nil].into() },
         "find" | "find_by" => one(),
         "count" => Ty::Int,

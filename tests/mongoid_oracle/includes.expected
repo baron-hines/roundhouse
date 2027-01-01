@@ -1,0 +1,242 @@
+Recorded by includes.rb. Don't edit.
+  sends insert routes {_id: an id, name: "north"}
+  sends insert trains {_id: an id, name: "a", route_id: R-north}
+  sends insert cars {_id: an id, name: "a1", train_id: T-a}
+  sends insert bolts {_id: an id, name: "a1", car_id: C-a1}
+  sends insert cars {_id: an id, name: "a2", train_id: T-a}
+  sends insert bolts {_id: an id, name: "a2", car_id: C-a2}
+  sends insert engines {_id: an id, name: "a", train_id: T-a}
+  sends insert signs {_id: an id, lit: true, name: "a", train_id: T-a}
+  sends insert trains {_id: an id, name: "b", route_id: R-north}
+  sends insert cars {_id: an id, name: "b1", train_id: T-b}
+  sends insert bolts {_id: an id, name: "b1", car_id: C-b1}
+  sends insert cars {_id: an id, name: "b2", train_id: T-b}
+  sends insert bolts {_id: an id, name: "b2", car_id: C-b2}
+  sends insert engines {_id: an id, name: "b", train_id: T-b}
+  sends insert signs {_id: an id, lit: false, name: "b", train_id: T-b}
+  sends insert trains {_id: an id, name: "c", route_id: R-north}
+
+== a has_many
+  sends find trains {}
+  sends find cars {train_id: {$in: [T-a, T-b, T-c]}}
+  its cars: a=a1,a2 b=b1,b2 c=
+  sizes: 2false 2false 0true
+  its train: a true
+  sends find cars {train_id: T-a, name: "a2"} sort {_id: 1} limit 1
+  one of them: a2
+  sends count cars {train_id: T-a}
+  counted: 2
+  sends find trains {}
+  sends find cars {train_id: T-a}
+  sends find cars {train_id: T-b}
+  sends find cars {train_id: T-c}
+  without: a=a1,a2 b=b1,b2 c=
+
+== a belongs_to
+  sends find cars {}
+  sends find trains {_id: {$in: [T-a, T-b]}}
+  its train: a1=a a2=a b1=b b2=b
+  the same: true false
+  sends find cars {train_id: T-a}
+  its cars: a1 a2
+  sends insert cars {_id: an id, name: "stray"}
+  sends insert trains {_id: an id, name: "gone"}
+  sends insert cars {_id: an id, name: "lost", train_id: T-gone}
+  sends delete trains {_id: T-gone}
+  sends find cars {name: {$in: ["a1", "stray", "lost"]}}
+  sends find trains {_id: {$in: [T-a, T-gone]}}
+  with none: a1=a stray=none lost=none
+  sends find cars {name: "stray"}
+  no key at all: stray=none
+  sends delete cars {_id: C-stray}
+  sends delete cars {_id: C-lost}
+
+== a has_one
+  sends find trains {}
+  sends find engines {train_id: {$in: [T-a, T-b, T-c]}}
+  its engine: a=a b=b c=none
+  sends find trains {}
+  sends find engines {train_id: {$in: [T-a, T-b, T-c]}}
+  asked: true true false
+  sends find trains {name: "a"}
+  sends insert engines {_id: an id, name: "a again", train_id: T-a}
+  sends find trains {}
+  sends find engines {train_id: {$in: [T-a, T-b, T-c]}}
+  of two: a=a again b=b c=none
+  sends delete engines {_id: E-again}
+
+== several
+  sends find trains {}
+  sends find cars {train_id: {$in: [T-a, T-b, T-c]}}
+  sends find engines {train_id: {$in: [T-a, T-b, T-c]}}
+  two: a=a1,a2a=a b=b1,b2b=b c=c=none
+  sends find trains {}
+  sends find engines {train_id: {$in: [T-a, T-b, T-c]}}
+  sends find cars {train_id: {$in: [T-a, T-b, T-c]}}
+  a list: a=a1,a2a=a b=b1,b2b=b c=c=none
+  sends find trains {}
+  sends find engines {train_id: {$in: [T-a, T-b, T-c]}}
+  sends find cars {train_id: {$in: [T-a, T-b, T-c]}}
+  one by one: a=a1,a2a=a b=b1,b2b=b c=c=none
+  sends find trains {}
+  sends find cars {train_id: {$in: [T-a, T-b, T-c]}}
+  twice: a=a1,a2 b=b1,b2 c=
+
+== nested
+  sends find routes {}
+  sends find trains {route_id: {$in: [R-north]}}
+  sends find cars {train_id: {$in: [T-a, T-b, T-c]}}
+  two deep: a=a1,a2 b=b1,b2 c=
+  sends find routes {}
+  sends find trains {route_id: {$in: [R-north]}}
+  sends find cars {train_id: {$in: [T-a, T-b, T-c]}}
+  sends find engines {train_id: {$in: [T-a, T-b, T-c]}}
+  two of them: a=a1,a2a=a b=b1,b2b=b c=c=none
+  sends find cars {}
+  sends find trains {_id: {$in: [T-a, T-b]}}
+  sends find routes {_id: {$in: [R-north]}}
+  up: north north north north
+  sends find routes {}
+  sends find trains {route_id: {$in: [R-north]}}
+  sends find cars {train_id: {$in: [T-a, T-b, T-c]}}
+  sends find bolts {car_id: {$in: [C-a1, C-a2, C-b1, C-b2]}}
+  three deep: a1 a2
+
+== of a query
+  sends find trains {name: {$in: ["a", "c"]}}
+  sends find cars {train_id: {$in: [T-a, T-c]}}
+  where: a=a1,a2 c=
+  sends find trains {} sort {name: -1} limit 1
+  sends find cars {train_id: {$in: [T-b]}}
+  order and limit: b=b1,b2
+  sends find trains {} sort {_id: 1} limit 1
+  sends find cars {train_id: {$in: [T-a]}}
+  first: a=a1,a2
+  sends find trains {} sort {_id: -1} limit 1
+  sends find cars {train_id: {$in: [T-c]}}
+  last: c=
+  sends find trains {_id: T-a}
+  sends find cars {train_id: {$in: [T-a]}}
+  find: a=a1,a2
+  sends find trains {name: "b"}
+  sends find cars {train_id: {$in: [T-b]}}
+  find_by: b=b1,b2
+  sends find trains {name: "z"}
+  none found: 0
+  sends find trains {name: "z"} sort {_id: 1} limit 1
+  first of none: true
+  sends count trains {}
+  count: 3
+  sends find trains {} limit 1 fields _id
+  exists?: true
+  sends find trains {} fields name
+  pluck: a b c
+
+== used twice
+  sends find trains {} sort {name: 1}
+  sends find cars {train_id: {$in: [T-a, T-b, T-c]}}
+  each: a=a1,a2
+  each: b=b1,b2
+  each: c=
+  sends find trains {} sort {name: 1}
+  sends find cars {train_id: {$in: [T-a, T-b, T-c]}}
+  again: a=a1,a2 b=b1,b2 c=
+
+== in a chain
+  sends find trains {} sort {name: 1}
+  sends find cars {train_id: {$in: [T-a, T-b, T-c]}}
+  a scope: a=a1,a2 b=b1,b2 c=
+  sends find trains {}
+  sends find cars {train_id: {$in: [T-a, T-b, T-c]}}
+  sends find engines {train_id: {$in: [T-a, T-b, T-c]}}
+  a class method: a=a1,a2a=a b=b1,b2b=b c=c=none
+  sends find trains {name: "a"}
+  sends find cars {train_id: {$in: [T-a]}}
+  sends find engines {train_id: {$in: [T-a]}}
+  after one: a=a1,a2a=a
+  sends find routes {} sort {_id: 1} limit 1
+  sends find trains {route_id: R-north}
+  sends find cars {train_id: {$in: [T-a, T-b, T-c]}}
+  of a has_many: a=a1,a2 b=b1,b2 c=
+  sends find trains {route_id: R-north, name: "b"}
+  sends find cars {train_id: {$in: [T-b]}}
+  of some: b=b1,b2
+
+== a default scope
+  sends find trains {}
+  sends find signs {lit: true, train_id: {$in: [T-a, T-b, T-c]}}
+  its signs: a=a b= c=
+
+== changed after
+  sends find trains {} sort {name: 1}
+  sends find cars {train_id: {$in: [T-a, T-b, T-c]}}
+  sends insert cars {_id: an id, name: "a3", train_id: T-a}
+  one more: a=a1,a2,a3
+  sends update cars {_id: C-a3} {$set: {train_id: nil}}
+  one less: a=a1,a2
+  sends delete cars {_id: C-a3}
+  sends find trains {_id: T-a}
+  sends find cars {train_id: T-a}
+  reloaded: a=a1,a2
+  sends find cars {} sort {_id: 1} limit 1
+  sends find trains {_id: {$in: [T-a]}}
+  taken off: a1=none true
+
+== a list changed after
+  sends find trains {name: "a"} sort {_id: 1} limit 1
+  sends find cars {train_id: {$in: [T-a]}}
+  with one built: 3 a=a1,a2,a4
+  sends insert cars {_id: C-a4, name: "a4", train_id: T-a}
+  saved: 3 a=a1,a2,a4
+  any: true a1 a4
+  sends find cars {train_id: T-a} limit 1 fields _id
+  exists?: true
+  sends find cars {train_id: T-a, _id: C-a4}
+  found: a4
+  sends update cars {_id: C-a4} {$set: {train_id: nil}}
+  deleted: a4 2
+  sends delete cars {_id: C-a4}
+  sends find trains {name: "c"} sort {_id: 1} limit 1
+  sends find cars {train_id: {$in: [T-c]}}
+  of none: 0 true false
+  sends insert cars {_id: an id, name: "c1", train_id: T-c}
+  one added to none: 1 c=c1
+  sends delete all cars {train_id: T-c}
+  delete_all: 1
+  after it: 0 c=
+
+== a list emptied after
+  sends find trains {name: "b"} sort {_id: 1} limit 1
+  sends find cars {train_id: {$in: [T-b]}}
+  sends update all cars {train_id: T-b} {$set: {train_id: nil}}
+  clear: 0 b=
+  sends find trains {name: "b"} sort {_id: 1} limit 1
+  sends find cars {train_id: {$in: [T-b]}}
+  sends update all cars {train_id: T-b, _id: {$nin: [C-b1, C-b2]}} {$set: {train_id: nil}}
+  sends update cars {_id: C-b1} {$set: {train_id: T-b}}
+  sends update cars {_id: C-b2} {$set: {train_id: T-b}}
+  given: 2 b=b1,b2
+  sends find trains {name: "b"} sort {_id: 1} limit 1
+  sends find cars {train_id: {$in: [T-b]}}
+  sends update all cars {train_id: T-b, _id: {$nin: [C-b1]}} {$set: {train_id: nil}}
+  replaced: 1 b=b1
+  sends find cars {train_id: T-b}
+  sends delete cars {_id: C-b1}
+  destroy_all: 1
+  after it: 0 b=
+
+== the other way
+  sends find trains {} sort {name: 1} limit 1
+  sends find engines {train_id: {$in: [T-a]}}
+  sends find trains {_id: T-a} limit 1
+  its engine's train: false
+  sends update engines {_id: E-a} {$set: {train_id: nil}}
+  without: a=none
+  sends find routes {} sort {_id: 1} limit 1
+  sends find trains {route_id: {$in: [R-north]}}
+  its trains' route: true true true
+  sends find cars {name: "a1"} sort {_id: 1} limit 1
+  sends find trains {_id: {$in: [T-a]}}
+  sends count cars {train_id: T-a}
+  sends find cars {train_id: T-a}
+  its train's cars: 2 a=a1,a2

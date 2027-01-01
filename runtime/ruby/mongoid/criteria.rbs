@@ -18,6 +18,10 @@ module MongoidCriteria
   def self.conditions: (untyped given, Hash[String, Array[String]] fields) -> Hash[String, untyped]
   def self.except: (Hash[String, untyped] filter, Array[untyped] ids) -> Hash[String, untyped]
   def self.sorted: (Hash[String, untyped] order, Hash[String, untyped] more) -> Hash[String, untyped]
+  def self.joined: (Array[String] paths, Array[String] more) -> Array[String]
+  def self.heads: (Array[String] paths) -> Array[String]
+  def self.under: (Array[String] paths, String head) -> Array[String]
+  def self.keys: (Array[untyped] ids) -> Array[untyped]
   def self.keyed: (Hash[String, untyped] order) -> Hash[String, untyped]
   def self.backward: (Hash[String, untyped] order) -> Hash[String, untyped]
   def self.number: (untyped given, Integer had) -> Integer
