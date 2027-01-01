@@ -446,6 +446,9 @@ fn a_query_put_together_as_the_program_runs_is_no_error() {
     // Every other use of it would be wrong.
     let mixed = refusals(app_of(&["found = Shipment.where(name: \"x\")\n    found = [1] if given\n    found.where(name: \"y\")"]));
     assert!(mixed.iter().any(|f| f.contains("a variable is a criteria in one place and something else here")), "{mixed:?}");
+    // And the rest of the app's are not reported with it.
+    let beside = refusals(app_of(&["found = Shipment.where(name: \"x\")\n    found = [1] if given\n    found.where(name: \"y\")", "Shipment.where(name: \"z\").count"]));
+    assert_eq!(beside, mixed);
 }
 
 /// By its type after analysis, where ingest left the call as it was written.

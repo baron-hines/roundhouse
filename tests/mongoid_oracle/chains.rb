@@ -66,6 +66,23 @@ class Barge
   scope :ranked, -> { order(rank: :asc) }
   scope :heaviest, -> { heavy.order(tons: :desc) }
 
+  scope :light, lambda { |tons = 10| where(:tons.lte => tons) }
+  scope :sealed_over, ->(tons:) { over(tons).where(sealed: true) }
+  scope :ranked_light, -> { light.ranked }
+
+  def siblings
+    Barge.where(sealed: sealed).ranked
+  end
+
+  def heavier
+    Barge.over(tons).ranked.map(&:name)
+  end
+
+  def self.pages(size)
+    return all if size.nil?
+    limit(size).ranked
+  end
+
   def self.sealed_ones
     where(sealed: true)
   end
@@ -195,6 +212,138 @@ class Defaults
   def self.fresh = Lighter.new(name: "z").sunk
 end
 
+# == app/services/ways.rb
+class Ways
+  def initialize(tons)
+    @tons = tons
+    @base = Barge.over(tons)
+  end
+
+  def found
+    @found ||= @base.ranked
+  end
+
+  def found_names = found.map { |barge| barge.name }
+  def found_sealed = found.where(sealed: true).map { |barge| barge.name }
+
+  def local_memo
+    query = (@memo ||= Barge.light.ranked)
+    query.where(sealed: true).map(&:name) + query.map(&:name)
+  end
+
+  def begun
+    @begun ||= begin
+      tons = @tons + 6
+      Barge.over(tons)
+    end
+  end
+
+  def rescued
+    Barge.over(Integer(@tons))
+  rescue ArgumentError
+    Barge.ranked
+  end
+
+  def rescued_ranked = rescued.ranked.map(&:name)
+
+  def begun_ranked = begun.ranked.map(&:name)
+
+  def unless_set
+    @kept = Barge.ranked unless defined?(@kept)
+    @kept
+  end
+
+  def unless_set_first = unless_set.where(sealed: false).first.name
+
+  def self.names(found)
+    found.map { |barge| barge.name }
+  end
+
+  def self.page(query, number)
+    query.skip(number * 2).limit(2)
+  end
+
+  def self.paged(number) = names(page(Barge.ranked, number))
+  def self.paged_on(number) = names(page(Barge.heavy, number).ranked)
+
+  def self.in_a_loop(names)
+    query = Barge.ranked
+    names.each { |name| query = query.where(:name.ne => name) }
+    names(query)
+  end
+
+  def self.by_case(by)
+    query = case by
+            when "name" then Barge.order(name: :desc)
+            when "tons" then Barge.order(tons: :asc)
+            else Barge.ranked
+            end
+    names(query.where(sealed: true))
+  end
+
+  def self.early(name)
+    return Barge.ranked if name.nil?
+    Barge.where(name: name)
+  end
+
+  def self.early_names(name) = names(early(name).limit(2))
+  def self.twice = [early("a").count, early(nil).count]
+  def self.with_keyword = names(Barge.sealed_over(tons: 11).ranked)
+  def self.with_default = names(Barge.light.ranked)
+  def self.without_default = names(Barge.light(4).ranked)
+  def self.scope_of_scopes = names(Barge.ranked_light)
+  def self.siblings = Barge.find("000000000000000000000001").siblings.where(:tons.gt => 20).map(&:name)
+  def self.heavier = Barge.find("000000000000000000000001").heavier
+  def self.class_pages = [names(Barge.heavy.pages(nil)), names(Barge.heavy.pages(1)), names(Barge.pages(2))]
+  def self.assigned_once(flag)
+    query = Barge.heavy
+    query = query.ranked if flag
+    query.first.name
+  end
+
+  def self.each_one
+    out = []
+    query = Barge.heavy
+    query.ranked.each { |barge| out << barge.name }
+    query.each { |barge| out << barge.name if barge.tons > 20 }
+    out
+  end
+
+  def self.both_ways
+    query = Barge.ranked.where(sealed: true)
+    list = query.to_a
+    [query.count, list.length, query.first.name, query.last.name, query.pluck(:tons), query.map(&:tons).sum, query.include?(list.first)]
+  end
+
+  def self.changed_between
+    query = Barge.heavy
+    before = query.count
+    Barge.create!(name: "e", tons: 99, rank: 9)
+    after = query.count
+    query.where(name: "e").first.destroy
+    [before, after, query.count]
+  end
+
+  def self.or_so(flag)
+    query = flag ? Barge.heavy : Barge.ranked
+    query.limit(1).map(&:name)
+  end
+
+  def self.safe(name)
+    Barge.where(name: name).first&.name
+  end
+
+  def self.limit_twice = names(Barge.ranked.limit(3).limit(1))
+  def self.order_twice = names(Barge.order(sealed: :asc).order(name: :desc))
+  def self.reorder_same = names(Barge.ranked.order(rank: :desc))
+  def self.page_last = Barge.ranked.skip(1).limit(2).last.name
+  def self.negated = names(Barge.heavy.where(sealed: nil))
+  def self.list(given) = names(Barge.ranked.where(name: given))
+  def self.listed(given) = names(Barge.ranked.in(name: given))
+  def self.in_string = "n=" + Barge.heavy.count.to_s + " " + Barge.heavy.ranked.first.name
+  def self.empties = [Barge.named("q").to_a.empty?, Barge.named("q").empty?, Barge.named("q").first.nil?, Barge.named("q").count.zero?]
+end
+
 # == program
 def id(number)
   BSON::ObjectId.from_string(number.to_s.rjust(24, "0"))
@@ -306,3 +455,49 @@ asked("exists?") { Defaults.exists }
 asked("find") { Defaults.find("000000000000000000000001") }
 asked("find outside it") { Defaults.find("000000000000000000000003") }
 asked("fresh") { Defaults.fresh }
+
+puts "", "== built other ways"
+asked('Ways.new(5).rescued_ranked') { Ways.new(5).rescued_ranked }
+asked('Ways.new(x).rescued_ranked') { Ways.new("x").rescued_ranked }
+asked('Ways.new(5).local_memo') { Ways.new(5).local_memo }
+asked('Ways.new(5).begun_ranked') { Ways.new(5).begun_ranked }
+asked('Ways.new(5).unless_set_first') { Ways.new(5).unless_set_first }
+asked('Ways.new(5).found_names') { Ways.new(5).found_names }
+asked('Ways.new(5).found_sealed') { Ways.new(5).found_sealed }
+asked('Ways.paged(1)') { Ways.paged(1) }
+asked('Ways.paged_on(1)') { Ways.paged_on(1) }
+asked('Ways.in_a_loop([a, c])') { Ways.in_a_loop(["a", "c"]) }
+asked('Ways.in_a_loop([])') { Ways.in_a_loop([]) }
+asked('Ways.by_case(name)') { Ways.by_case("name") }
+asked('Ways.by_case(tons)') { Ways.by_case("tons") }
+asked('Ways.by_case(nil)') { Ways.by_case(nil) }
+asked('Ways.early_names(nil)') { Ways.early_names(nil) }
+asked('Ways.early_names(c)') { Ways.early_names("c") }
+asked('Ways.twice') { Ways.twice }
+asked('Ways.with_keyword') { Ways.with_keyword }
+asked('Ways.with_default') { Ways.with_default }
+asked('Ways.without_default') { Ways.without_default }
+asked('Ways.scope_of_scopes') { Ways.scope_of_scopes }
+asked('Ways.siblings') { Ways.siblings }
+asked('Ways.heavier') { Ways.heavier }
+asked('Ways.class_pages') { Ways.class_pages }
+asked('Ways.assigned_once(true)') { Ways.assigned_once(true) }
+asked('Ways.assigned_once(false)') { Ways.assigned_once(false) }
+asked('Ways.each_one') { Ways.each_one }
+asked('Ways.both_ways') { Ways.both_ways }
+asked('Ways.changed_between') { Ways.changed_between }
+asked('Ways.or_so(true)') { Ways.or_so(true) }
+asked('Ways.or_so(false)') { Ways.or_so(false) }
+asked('Ways.safe(a)') { Ways.safe("a") }
+asked('Ways.safe(zz)') { Ways.safe("zz") }
+asked('Ways.limit_twice') { Ways.limit_twice }
+asked('Ways.order_twice') { Ways.order_twice }
+asked('Ways.reorder_same') { Ways.reorder_same }
+asked('Ways.page_last') { Ways.page_last }
+asked('Ways.negated') { Ways.negated }
+asked('Ways.list([a, b])') { Ways.list(["a", "b"]) }
+asked('Ways.list(a)') { Ways.list("a") }
+asked('Ways.listed([a, b])') { Ways.listed(["a", "b"]) }
+asked('Ways.listed(a)') { Ways.listed("a") }
+asked('Ways.in_string') { Ways.in_string }
+asked('Ways.empties') { Ways.empties }

@@ -91,7 +91,7 @@ pub(super) fn receiver_kept(expr: &Expr) -> bool {
 /// Put the calls that run the app's queries in their place, and say whether there is one.
 pub(crate) fn run(app: &mut App) -> bool {
     let documents = Documents::of(app);
-    !documents.is_empty() && super::document_criteria::run(app, &documents).unwrap_or(false)
+    !documents.is_empty() && super::document_criteria::run(app, &documents, false).unwrap_or(false)
 }
 
 /// What `MongoidQuery` answers, for the calls [`run`] leaves.
@@ -128,7 +128,7 @@ pub(super) fn diagnostics(ran: &App, documents: &[&Model], out: &mut Vec<Diagnos
 pub(super) fn ran(app: &App, out: &mut Vec<Diagnostic>) -> App {
     let mut copy = app.clone();
     let documents = Documents::of(app);
-    if let Err(refused) = super::document_criteria::run(&mut copy, &documents) {
+    if let Err(refused) = super::document_criteria::run(&mut copy, &documents, true) {
         out.extend(refused);
     }
     copy

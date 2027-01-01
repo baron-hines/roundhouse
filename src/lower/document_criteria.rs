@@ -25,7 +25,7 @@ use crate::app::App;
 use crate::det::{HashMap, HashSet};
 use crate::diagnostic::Diagnostic;
 use crate::dialect::{LibraryClass, MethodDef, MethodReceiver, Model, ModelBodyItem, Param, Scope};
-use crate::expr::{BoolOpKind, Expr, ExprNode, LValue, Literal};
+use crate::expr::{Arm, BoolOpKind, Expr, ExprNode, LValue, Literal, Pattern};
 use crate::ident::{ClassId, Symbol, VarId};
 use crate::ingest::mongoid_criteria::{Canonical, canonical, enclosing};
 use crate::lower::mongoid_codec::{QUERY, QUERY_BY, QUERY_FIND, QUERY_FIRST};
@@ -105,14 +105,14 @@ pub(crate) fn class_name(document: &ClassId) -> ClassId {
 }
 
 /// Put the app's queries in the form that runs them, and say whether there is one. Where one holds something else than a
-/// query, the app is left as it is and that is what is answered.
-pub(super) fn run(app: &mut App, documents: &Documents) -> Result<bool, Vec<Diagnostic>> {
+/// query, that is what is answered, and the app is left as it is unless the rest is to be rewritten `regardless`.
+pub(super) fn run(app: &mut App, documents: &Documents, regardless: bool) -> Result<bool, Vec<Diagnostic>> {
     super::default_scope::name_document_scopes(app);
     let scoped: HashMap<ClassId, Vec<Symbol>> = app.models.iter().map(|model| (model.name.clone(), super::default_scope::names(model))).collect();
     let mut plan = survey(app);
     // A scope is a method of the document's, whether the app calls it or not.
     plan.used.extend(documents.iter().filter(|d| !d.scopes.is_empty() || !scoped[&d.name].is_empty()).map(|d| d.name.clone()));
-    loop {
+    let refused = loop {
         let (mut found, mut refused) = (Found::default(), Vec::new());
         each_body(app, &mut |i, owner, body| {
             let mut pass = Pass { documents, plan: &plan, body: i, owner, known: assigned(body, &plan.roles[i]), found: &mut found, refused: &mut refused, changed: false, answers: false };
@@ -126,10 +126,10 @@ pub(super) fn run(app: &mut App, documents: &Documents) -> Result<bool, Vec<Diag
         if before != (plan.criteria.len(), plan.under.len(), plan.used.len()) {
             continue;
         }
-        if !refused.is_empty() {
-            return Err(refused);
-        }
-        break;
+        break refused;
+    };
+    if !refused.is_empty() && !regardless {
+        return Err(refused);
     }
     let (mut changed, mut i) = (false, 0);
     let mut rewrite = |owner: Option<&ClassId>, body: &mut Expr| {
@@ -146,7 +146,7 @@ pub(super) fn run(app: &mut App, documents: &Documents) -> Result<bool, Vec<Diag
     if changed {
         retype(app, documents, &plan);
     }
-    Ok(changed)
+    if refused.is_empty() { Ok(changed) } else { Err(refused) }
 }
 
 fn each_body(app: &App, f: &mut impl FnMut(usize, Option<&ClassId>, &Expr)) {
@@ -307,14 +307,17 @@ impl<'a> Pass<'a> {
         match &*expr.node {
             ExprNode::Seq { exprs } => exprs.last().is_some_and(|last| self.may_give_query(last)),
             ExprNode::If { then_branch, else_branch, .. } => self.may_give_query(then_branch) || self.may_give_query(else_branch),
+            ExprNode::Case { arms, .. } => arms.iter().any(|arm| self.may_give_query(&arm.body)),
             ExprNode::Return { value } => self.may_give_query(value),
-            _ => self.source(expr).is_some(),
+            // By its type too: one that is not read here is refused, not left.
+            _ => self.source(expr).is_some() || expr.ty.as_ref().is_some_and(|ty| relation_of(ty, self.documents).is_some()),
         }
     }
 
     fn is_query(&self, expr: &Expr) -> bool {
         match &*expr.node {
             ExprNode::If { then_branch, else_branch, .. } => self.is_query(then_branch) && self.is_query(else_branch),
+            ExprNode::Case { arms, .. } => has_else(arms) && arms.iter().all(|arm| self.is_query(&arm.body)),
             _ => self.is_link(expr),
         }
     }
@@ -333,6 +336,13 @@ impl<'a> Pass<'a> {
                 self.rewrite(cond, true);
                 self.tail(then_branch);
                 self.tail(else_branch);
+            }
+            ExprNode::Case { scrutinee, arms } => {
+                self.choice(scrutinee, arms);
+                arms.iter_mut().for_each(|arm| self.tail(&mut arm.body));
+                if scope && !has_else(arms) {
+                    arms.push(Arm { pattern: Pattern::Wildcard, guard: None, body: current(expr.span) });
+                }
             }
             ExprNode::Return { value } => self.tail(value),
             // `name.present? && where(name: name)`: a scope that answers no criteria answers the one it is called on.
@@ -354,6 +364,19 @@ impl<'a> Pass<'a> {
         }
     }
 
+    /// What a `case` asks before it takes one of its values.
+    fn choice(&mut self, scrutinee: &mut Expr, arms: &mut [Arm]) {
+        self.rewrite(scrutinee, true);
+        for arm in arms {
+            if let Pattern::Expr { expr } = &mut arm.pattern {
+                self.rewrite(expr, true);
+            }
+            if let Some(guard) = &mut arm.guard {
+                self.rewrite(guard, true);
+            }
+        }
+    }
+
     /// `expr` as the value of what holds a criteria.
     fn hold(&mut self, expr: &mut Expr, what: &str) {
         match &mut *expr.node {
@@ -363,6 +386,11 @@ impl<'a> Pass<'a> {
                 self.hold(else_branch, what);
                 return;
             }
+            ExprNode::Case { scrutinee, arms } => {
+                self.choice(scrutinee, arms);
+                arms.iter_mut().for_each(|arm| self.hold(&mut arm.body, what));
+                return;
+            }
             ExprNode::Seq { exprs } if !exprs.is_empty() => {
                 let last = exprs.len() - 1;
                 for (i, expr) in exprs.iter_mut().enumerate() {
@@ -370,7 +398,29 @@ impl<'a> Pass<'a> {
                 }
                 return;
             }
-            ExprNode::Lit { value: Literal::Nil } => return,
+            ExprNode::BeginRescue { body, rescues, else_branch, ensure, .. } => {
+                match else_branch {
+                    Some(value) => {
+                        self.rewrite(body, true);
+                        self.hold(value, what);
+                    }
+                    None => self.hold(body, what),
+                }
+                rescues.iter_mut().for_each(|rescue| self.hold(&mut rescue.body, what));
+                if let Some(ensure) = ensure {
+                    self.rewrite(ensure, true);
+                }
+                return;
+            }
+            ExprNode::Lit { value: Literal::Nil } | ExprNode::Raise { .. } => return,
+            // `@found ||= Barge.heavy` is its value, and so a criteria too.
+            ExprNode::Assign { target, value } | ExprNode::OpAssign { target, value, .. } => {
+                if let Some(holder) = self.assigned_to(target) {
+                    self.found.criteria.insert(holder);
+                    self.hold(value, "a variable");
+                    return;
+                }
+            }
             _ => {}
         }
         match self.criteria(expr) {
@@ -381,6 +431,14 @@ impl<'a> Pass<'a> {
                 self.refused.push(Diagnostic::unsupported(expr.span, None, "Mongoid query", detail));
                 self.rewrite(expr, true);
             }
+        }
+    }
+
+    fn assigned_to(&self, target: &LValue) -> Option<Holder> {
+        match target {
+            LValue::Var { name, .. } => Some(Holder::Local(self.body, name.clone())),
+            LValue::Ivar { name } => Some(Holder::Ivar(name.clone())),
+            _ => None,
         }
     }
 
@@ -404,12 +462,7 @@ impl<'a> Pass<'a> {
             return;
         }
         if let ExprNode::Assign { target, value } | ExprNode::OpAssign { target, value, .. } = &mut *expr.node {
-            let holder = match target {
-                LValue::Var { name, .. } => Some(Holder::Local(self.body, name.clone())),
-                LValue::Ivar { name } => Some(Holder::Ivar(name.clone())),
-                _ => None,
-            };
-            if holder.is_some_and(|holder| self.plan.criteria.contains(&holder)) {
+            if self.assigned_to(target).is_some_and(|holder| self.plan.criteria.contains(&holder)) {
                 self.hold(value, "a variable");
                 return;
             }
@@ -464,14 +517,7 @@ impl<'a> Pass<'a> {
 
     /// What `expr` reads that may hold a criteria, by its type, and of which document.
     fn holder(&self, expr: &Expr) -> Option<(Holder, &'a Document)> {
-        fn of<'a>(ty: &Ty, documents: &'a Documents) -> Option<&'a Document> {
-            match ty {
-                Ty::Relation { of } => documents.iter().find(|document| &document.name == of),
-                Ty::Union { variants } => variants.iter().find_map(|ty| self::holder_type(ty, documents)),
-                _ => None,
-            }
-        }
-        let document = of(expr.ty.as_ref()?, self.documents)?;
+        let document = relation_of(expr.ty.as_ref()?, self.documents)?;
         let holder = match &*expr.node {
             ExprNode::Var { name, .. } if self.known.contains(name) => Holder::Local(self.body, name.clone()),
             ExprNode::Ivar { name } => Holder::Ivar(name.clone()),
@@ -645,7 +691,7 @@ impl<'a> Pass<'a> {
         let mut chain = Chain::blank(document);
         Some(match (method, args) {
             ("all", []) => on,
-            ("where", [given]) if is_given(given) => send(at, Some(on), "where", vec![given.clone()]),
+            ("where", [given]) if is_given(given) => send(at, Some(on), "matching", vec![given.clone()]),
             ("where", [_]) => {
                 chain.link(false, "where", args)?;
                 send(at, Some(on), "narrow", vec![filter(at, &chain)?])
@@ -654,7 +700,7 @@ impl<'a> Pass<'a> {
                 chain.link(false, "order", args)?;
                 send(at, Some(on), "sorted", vec![sort(at, &chain)])
             }
-            ("limit", [count]) => send(at, Some(on), "limit", vec![count.clone()]),
+            ("limit", [count]) => send(at, Some(on), "at_most", vec![count.clone()]),
             ("offset", [count]) => send(at, Some(on), "skip", vec![count.clone()]),
             ("first", [count]) => send(at, Some(on), "first_of", vec![count.clone()]),
             ("last", [count]) => send(at, Some(on), "last_of", vec![count.clone()]),
@@ -708,7 +754,7 @@ impl<'a> Pass<'a> {
             ("exists?", [id]) => send(at, Some(on), "id?", vec![id.clone()]),
             ("pluck", [_]) => {
                 let fields = names(&chain, &args)?;
-                let method = if call.distinct { "distinct" } else { "pluck" };
+                let method = if call.distinct { "distinct_values" } else { "values" };
                 send(at, Some(on), method, vec![stored(at, &chain, &fields[0]), reader(at, &chain, &fields[0])])
             }
             ("pluck", _) if !call.distinct => {
@@ -746,11 +792,17 @@ impl<'a> Pass<'a> {
     }
 }
 
-fn holder_type<'a>(ty: &Ty, documents: &'a Documents) -> Option<&'a Document> {
+/// The document a value of this type is a criteria of, if it is one.
+fn relation_of<'a>(ty: &Ty, documents: &'a Documents) -> Option<&'a Document> {
     match ty {
         Ty::Relation { of } => documents.iter().find(|document| &document.name == of),
+        Ty::Union { variants } => variants.iter().find_map(|ty| relation_of(ty, documents)),
         _ => None,
     }
+}
+
+fn has_else(arms: &[Arm]) -> bool {
+    arms.iter().any(|arm| arm.pattern == Pattern::Wildcard && arm.guard.is_none())
 }
 
 /// Still a criteria, so another link can follow.
@@ -868,7 +920,8 @@ fn method_of(scope: &Scope, class: &ClassId) -> MethodDef {
     }
 }
 
-/// The class of one document's criteria.
+/// The class of one document's criteria. None of its methods has the name of an ActiveRecord link, which the passes for
+/// relations know by the name alone.
 fn class(document: &Document, default_scopes: &[Symbol]) -> Option<LibraryClass> {
     let model = document.name.0.as_str();
     let name = class_name(&document.name);
@@ -882,7 +935,7 @@ fn class(document: &Document, default_scopes: &[Symbol]) -> Option<LibraryClass>
     line!("def self.all\n{all}{}\nend", if default_scopes.is_empty() { "" } else { ".as_default" });
     line!("def as_default\n{class}.new(@filter, @order, @skipped, @limited, @filter.keys)\nend");
     line!("def narrow(conditions)\n{class}.new(MongoidCriteria.narrowed(@filter, conditions, @defaults), @order, @skipped, @limited, MongoidCriteria.left(@defaults, conditions))\nend");
-    line!("def where(conditions)\nnarrow(MongoidCriteria.conditions(conditions, {class}.fields))\nend");
+    line!("def matching(conditions)\nnarrow(MongoidCriteria.conditions(conditions, {class}.fields))\nend");
     line!("def self.fields\n{{");
     for column in &document.table.columns {
         let stored = column.name_in_database().as_str();
@@ -894,7 +947,7 @@ fn class(document: &Document, default_scopes: &[Symbol]) -> Option<LibraryClass>
     }
     line!("}}\nend");
     line!("def sorted(more)\n{class}.new(@filter, MongoidCriteria.sorted(@order, more), @skipped, @limited, @defaults)\nend");
-    line!("def limit(count)\n{class}.new(@filter, @order, @skipped, MongoidCriteria.number(count, @limited), @defaults)\nend");
+    line!("def at_most(count)\n{class}.new(@filter, @order, @skipped, MongoidCriteria.number(count, @limited), @defaults)\nend");
     line!("def skip(count)\n{class}.new(@filter, @order, MongoidCriteria.number(count, @skipped), @limited, @defaults)\nend");
     line!("def to_a\n{model}.{QUERY}(@filter, @order, @skipped, @limited)\nend");
     line!("def first\n{model}.{QUERY_FIRST}(@filter, MongoidCriteria.keyed(@order), @skipped)\nend");
@@ -908,9 +961,9 @@ fn class(document: &Document, default_scopes: &[Symbol]) -> Option<LibraryClass>
     line!("def exists?\nMongoidQuery.exists?({collection:?}, @filter, @order, @skipped)\nend");
     line!("def empty?\n!exists?\nend");
     line!("def id?(id)\nMongoidQuery.id_exists?({collection:?}, MongoidCriteria.copied(@filter), @order, @skipped, id)\nend");
-    line!("def pluck(field, type)\nMongoidQuery.pluck({collection:?}, field, type, @filter, @order, @skipped, @limited)\nend");
+    line!("def values(field, type)\nMongoidQuery.pluck({collection:?}, field, type, @filter, @order, @skipped, @limited)\nend");
     line!("def pluck_rows(fields, types)\nMongoidQuery.pluck_rows({collection:?}, fields, types, @filter, @order, @skipped, @limited)\nend");
-    line!("def distinct(field, type)\nMongoidQuery.distinct({collection:?}, field, type, @filter)\nend\nend");
+    line!("def distinct_values(field, type)\nMongoidQuery.distinct({collection:?}, field, type, @filter)\nend\nend");
 
     let file = format!("app/models/{}.rb", class.split("::").map(crate::naming::underscore).collect::<Vec<_>>().join("/"));
     let (parsed, diags) = crate::ingest::prism::scope(|| crate::ingest::ingest_library_classes(src.as_bytes(), &file));
@@ -988,7 +1041,7 @@ fn signature(document: &Document, method: &str, params: &[Param]) -> Ty {
         "find" | "find_by" => one(),
         "count" => Ty::Int,
         "exists?" | "empty?" | "id?" => Ty::Bool,
-        "pluck" | "distinct" => list(Ty::Untyped),
+        "values" | "distinct_values" => list(Ty::Untyped),
         "pluck_rows" => list(list(Ty::Untyped)),
         _ => class(class_name(&document.name)),
     };

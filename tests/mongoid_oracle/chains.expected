@@ -157,3 +157,113 @@ find: "a"
   find {sunk: false, _id: id 000000000000000000000003} sort {rank: 1}
 find outside it: raises Mongoid::Errors::DocumentNotFound
 fresh: false
+
+== built other ways
+  find {tons: {$gt: 5}} sort {rank: 1}
+Ways.new(5).rescued_ranked: ["c", "a", "d"]
+  find {} sort {rank: 1}
+Ways.new(x).rescued_ranked: ["b", "c", "a", "d"]
+  find {tons: {$lte: 10}, sealed: true} sort {rank: 1}
+  find {tons: {$lte: 10}} sort {rank: 1}
+Ways.new(5).local_memo: ["b", "b"]
+  find {tons: {$gt: 11}} sort {rank: 1}
+Ways.new(5).begun_ranked: ["c", "a", "d"]
+  find {sealed: false} sort {rank: 1} limit 1
+Ways.new(5).unless_set_first: "c"
+  find {tons: {$gt: 5}} sort {rank: 1}
+Ways.new(5).found_names: ["c", "a", "d"]
+  find {tons: {$gt: 5}, sealed: true} sort {rank: 1}
+Ways.new(5).found_sealed: ["a", "d"]
+  find {} sort {rank: 1} skip 2 limit 2
+Ways.paged(1): ["a", "d"]
+  find {tons: {$gt: 10}} sort {rank: 1} skip 2 limit 2
+Ways.paged_on(1): ["d"]
+  find {name: {$ne: "a"}, $and: [{name: {$ne: "c"}}]} sort {rank: 1}
+Ways.in_a_loop([a, c]): ["b", "d"]
+  find {} sort {rank: 1}
+Ways.in_a_loop([]): ["b", "c", "a", "d"]
+  find {sealed: true} sort {name: -1}
+Ways.by_case(name): ["d", "b", "a"]
+  find {sealed: true} sort {tons: 1}
+Ways.by_case(tons): ["b", "a", "d"]
+  find {sealed: true} sort {rank: 1}
+Ways.by_case(nil): ["b", "a", "d"]
+  find {} sort {rank: 1} limit 2
+Ways.early_names(nil): ["b", "c"]
+  find {name: "c"} limit 2
+Ways.early_names(c): ["c"]
+  count {name: "a"}
+  count {}
+Ways.twice: [1, 4]
+  find {tons: {$gt: 11}, sealed: true} sort {rank: 1}
+Ways.with_keyword: ["a", "d"]
+  find {tons: {$lte: 10}} sort {rank: 1}
+Ways.with_default: ["b"]
+  find {tons: {$lte: 4}} sort {rank: 1}
+Ways.without_default: ["b"]
+  find {tons: {$lte: 10}} sort {rank: 1}
+Ways.scope_of_scopes: ["b"]
+  find {_id: id 000000000000000000000001}
+  find {sealed: true, tons: {$gt: 20}} sort {rank: 1}
+Ways.siblings: ["d"]
+  find {_id: id 000000000000000000000001}
+  find {tons: {$gt: 12}} sort {rank: 1}
+Ways.heavier: ["c", "d"]
+  find {tons: {$gt: 10}}
+  find {tons: {$gt: 10}} sort {rank: 1} limit 1
+  find {} sort {rank: 1} limit 2
+Ways.class_pages: [["a", "c", "d"], ["c"], ["b", "c"]]
+  find {tons: {$gt: 10}} sort {rank: 1} limit 1
+Ways.assigned_once(true): "c"
+  find {tons: {$gt: 10}} sort {_id: 1} limit 1
+Ways.assigned_once(false): "a"
+  find {tons: {$gt: 10}} sort {rank: 1}
+  find {tons: {$gt: 10}}
+Ways.each_one: ["c", "a", "d", "c", "d"]
+  find {sealed: true} sort {rank: 1}
+  count {sealed: true}
+  find {sealed: true} sort {rank: 1} limit 1
+  find {sealed: true} sort {rank: -1} limit 1
+  find {sealed: true} sort {rank: 1} read tons
+  find {sealed: true} sort {rank: 1}
+  find {sealed: true} sort {rank: 1}
+Ways.both_ways: [3, 3, "b", "d", [4, 12, 25], 41, true]
+  count {tons: {$gt: 10}}
+  count {tons: {$gt: 10}}
+  find {tons: {$gt: 10}, name: "e"} sort {_id: 1} limit 1
+  count {tons: {$gt: 10}}
+Ways.changed_between: [3, 4, 3]
+  find {tons: {$gt: 10}} limit 1
+Ways.or_so(true): ["a"]
+  find {} sort {rank: 1} limit 1
+Ways.or_so(false): ["b"]
+  find {name: "a"} sort {_id: 1} limit 1
+Ways.safe(a): "a"
+  find {name: "zz"} sort {_id: 1} limit 1
+Ways.safe(zz): nil
+  find {} sort {rank: 1} limit 1
+Ways.limit_twice: ["b"]
+  find {} sort {sealed: 1, name: -1}
+Ways.order_twice: ["c", "d", "b", "a"]
+  find {} sort {rank: -1}
+Ways.reorder_same: ["d", "a", "c", "b"]
+  find {} sort {rank: -1} skip 1 limit 1
+Ways.page_last: "a"
+  find {tons: {$gt: 10}, sealed: nil}
+Ways.negated: []
+  find {name: ["a", "b"]} sort {rank: 1}
+Ways.list([a, b]): []
+  find {name: "a"} sort {rank: 1}
+Ways.list(a): ["a"]
+  find {name: {$in: ["a", "b"]}} sort {rank: 1}
+Ways.listed([a, b]): ["b", "a"]
+  find {name: {$in: ["a"]}} sort {rank: 1}
+Ways.listed(a): ["a"]
+  count {tons: {$gt: 10}}
+  find {tons: {$gt: 10}} sort {rank: 1} limit 1
+Ways.in_string: "n=3 c"
+  find {name: "q"}
+  find {name: "q"} limit 1 read _id
+  find {name: "q"} sort {_id: 1} limit 1
+  count {name: "q"}
+Ways.empties: [true, true, true, true]

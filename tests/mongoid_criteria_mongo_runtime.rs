@@ -201,6 +201,7 @@ constructs! {
     a_pages_size: "a page's size",
     conditions_in_a_variable: "conditions in a variable",
     a_default_scope: "a default scope",
+    built_other_ways: "built other ways",
 }
 
 #[test]
