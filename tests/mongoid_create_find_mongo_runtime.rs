@@ -146,19 +146,19 @@ refused("find_in_batches of all") { Shipment.all.find_in_batches { |batch| batch
 const JSON: &str = r#"
 ship = Shipment.new(name: "s", rate: 1.5)
 puts ship.to_json.sub(ship.id.to_s, "ID")
-puts Shipment.find(kept.id).to_json.include?("\"id\":\"" + kept.id.to_s + "\"")
+puts Shipment.find(kept.id).to_json.include?("\"_id\":\"" + kept.id.to_s + "\"")
 puts [ship].to_json.sub(ship.id.to_s, "ID")
 puts ActiveSupport::JSON.encode({ "id" => ship.id, "in" => [ship.id, { "deep" => [ship.id] }], "price" => BSON::Decimal128.new("1.50") }).gsub(ship.id.to_s, "ID")
 crate = Crate.new(name: "n", tags: [ship.id, { "of" => ship.id, "all" => [ship.id] }])
 puts crate.to_json.gsub(ship.id.to_s, "ID").sub(crate.id.to_s, "OWN")
 "#;
 
-/// Under the names a row has. Mongoid's are the stored ones, `_id` and `wt`.
-const JSON_PRINTED: &str = r#"{"id":"ID","name":"s","cargo":null,"weight_tons":null,"hazardous":null,"rate":1.5,"updated_at":null,"created_at":null}
+/// Under the stored names, `_id` and `wt`, in their order, as Mongoid's.
+const JSON_PRINTED: &str = r#"{"_id":"ID","cargo":null,"created_at":null,"hazardous":null,"name":"s","rate":1.5,"updated_at":null,"weight_tons":null}
 true
-[{"id":"ID","name":"s","cargo":null,"weight_tons":null,"hazardous":null,"rate":1.5,"updated_at":null,"created_at":null}]
+[{"_id":"ID","cargo":null,"created_at":null,"hazardous":null,"name":"s","rate":1.5,"updated_at":null,"weight_tons":null}]
 {"id":"ID","in":["ID",{"deep":["ID"]}],"price":"1.50"}
-{"id":"OWN","name":"n","weight":null,"tags":["ID",{"of":"ID","all":["ID"]}],"seen":[],"updated_at":null,"created_at":null}"#;
+{"_id":"OWN","created_at":null,"name":"n","seen":[],"tags":["ID",{"of":"ID","all":["ID"]}],"updated_at":null,"wt":null}"#;
 
 /// The app's own database is not cleared or dropped, and what a test file gets is.
 const DATABASES: &str = r#"

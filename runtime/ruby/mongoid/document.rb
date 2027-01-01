@@ -21,6 +21,13 @@ module MongoidDocument
     raise "Mongoid: " + what + " is not supported yet"
   end
 
+  # In the order of their names, as Mongoid's `serializable_hash` has them.
+  def self.by_name(fields)
+    sorted = {}
+    fields.keys.sort.each { |name| sorted[name] = fields[name] }
+    sorted
+  end
+
   # Mongoid's three-part text.
   def self.message(problem, summary, resolution)
     "\nmessage:\n  " + problem + "\nsummary:\n  " + summary + "\nresolution:\n  " + resolution
@@ -164,6 +171,12 @@ module ActiveRecord
 
     def persisted?
       @persisted && !@destroyed
+    end
+
+    # A destroyed document keeps its key, and has no `to_param` (src/lower/model_to_library/markers.rs).
+    def to_key
+      return nil unless @persisted || @destroyed
+      [id.to_s]
     end
 
     def self.in_batches(of: 1000, order: nil)
@@ -396,6 +409,76 @@ module ActiveRecord
 
     def __settle
       nil
+    end
+
+    # The stored fields alone. Ruby's own would print a password's plain text.
+    def inspect
+      __inspected
+    end
+
+    def __inspected
+      ""
+    end
+
+    # When it was last changed, in UTC and to the nanosecond.
+    def cache_version
+      changed = self[:updated_at]
+      return nil unless changed.is_a?(Time)
+      changed.getutc.strftime("%Y%m%d%H%M%S") + changed.nsec.to_s.rjust(9, "0")
+    end
+
+    # ---- JSON ---------------------------------------------------------------
+
+    # Every field by its stored name, in the names' order (src/lower/document_accessors.rs), or those `only:` or
+    # `except:` leaves, which are stored names too. What `methods:` names comes after them.
+    def serializable_hash(options = nil)
+      fields = _serializable_columns
+      return fields if options.nil? || options.empty?
+      MongoidDocument.refuse("include: in a document's JSON") if options.key?(:include)
+      only = _json_option(options, :only)
+      except = _json_option(options, :except)
+      kept = {}
+      fields.each do |name, value|
+        kept[name] = value if only.empty? ? !except.include?(name) : only.include?(name)
+      end
+      _json_methods(options[:methods]).each { |name, value| kept[name] = value } if options.key?(:methods)
+      kept
+    end
+
+    # Each model overrides it with its fields.
+    def _serializable_columns
+      {}
+    end
+
+    # A model with its own `serializable_hash` overrides it (src/ingest/own_serializable_hash.rs).
+    def _own_serializable_json(_options)
+      nil
+    end
+
+    def _json_of(hash)
+      out = {}
+      hash.each { |name, value| out[name] = value.respond_to?(:as_json) ? value.as_json : ActiveSupport::JSON.jsonable(value) }
+      out
+    end
+
+    # Each names a method to call, which Spinel cannot do by a name it reads at run time. CRuby's own takes its place
+    # (runtime/spinel/scaffold/ruby_overlay/runtime/active_record_serialization.rb).
+    def _json_methods(_given)
+      MongoidDocument.refuse("methods: in a document's JSON, on Spinel,")
+      {}
+    end
+
+    def _json_option(options, key)
+      given = options[key]
+      return [] if given.nil?
+      return given.map { |name| name.to_s } if given.is_a?(Array)
+      [given.to_s]
+    end
+
+    def as_json(options = {})
+      own = _own_serializable_json(options)
+      return own unless own.nil?
+      _json_of(serializable_hash(options))
     end
 
     def self._adapter_find_by_id(id)

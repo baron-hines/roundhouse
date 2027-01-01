@@ -960,6 +960,8 @@ impl Analyzer {
                     let answer = crate::lower::mongoid_codec::query_answer(&model.name, name).expect("a query's answer");
                     cls.class_methods.insert(Symbol::from(name), answer);
                 }
+                let key = Ty::Union { variants: vec![Ty::Array { elem: Ty::Str.into() }, Ty::Nil].into() };
+                cls.instance_methods.entry(Symbol::from("to_key")).or_insert(key);
             }
             // `attachable_sgid` — the signed GlobalID an
             // `ActionText::Attachable` model mints. Registered for every

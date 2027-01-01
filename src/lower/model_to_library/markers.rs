@@ -15,7 +15,7 @@
 //! matching name it folds the new body into that method's Seq,
 //! preserving source order across sources.
 
-use crate::dialect::{AccessorKind, MethodDef, MethodReceiver, Model, ModelBodyItem, Param, Touch};
+use crate::dialect::{AccessorKind, MethodDef, MethodReceiver, Model, ModelBodyItem, Param, Storage, Touch};
 use crate::schema::Schema;
 use crate::effect::EffectSet;
 use crate::expr::{Expr, ExprNode, LValue, Literal};
@@ -149,7 +149,9 @@ pub(super) fn push_to_param_method(methods: &mut Vec<MethodDef>, model: &Model, 
     }
     // `@cityhash` under `self.primary_key = "cityhash"`, or under a composite table whose key a reopen or ancestor declared.
     let key = model.primary_key.clone().or_else(|| composite_key(table)).unwrap_or_else(|| Symbol::from("id"));
-    let nil_until_saved = table.is_some_and(|t| t.columns.iter().any(|c| c.name == key && c.nil_until_saved));
+    // A document has its id from the start, and is in no URL until it is saved nor once it is destroyed.
+    let document = matches!(model.storage, Storage::Document { .. });
+    let nil_until_saved = document || table.is_some_and(|t| t.columns.iter().any(|c| c.name == key && c.nil_until_saved));
     let of_key = |method: &str, ty: Ty| {
         let slot = Expr::new(Span::synthetic(), ExprNode::Ivar { name: key.clone() });
         let send = ExprNode::Send { recv: Some(slot), method: Symbol::from(method), args: Vec::new(), block: None, parenthesized: false };
@@ -159,7 +161,12 @@ pub(super) fn push_to_param_method(methods: &mut Vec<MethodDef>, model: &Model, 
     let (body, returns) = if nil_until_saved {
         let returns = Ty::Union { variants: vec![Ty::Str, Ty::Nil].into() };
         let nil = with_ty(Expr::new(Span::synthetic(), ExprNode::Lit { value: Literal::Nil }), Ty::Nil);
-        let node = ExprNode::If { cond: of_key("nil?", Ty::Bool), then_branch: nil, else_branch: text };
+        let node = if document {
+            let saved = Expr::new(Span::synthetic(), ExprNode::Send { recv: None, method: Symbol::from("persisted?"), args: Vec::new(), block: None, parenthesized: false });
+            ExprNode::If { cond: with_ty(saved, Ty::Bool), then_branch: text, else_branch: nil }
+        } else {
+            ExprNode::If { cond: of_key("nil?", Ty::Bool), then_branch: nil, else_branch: text }
+        };
         (with_ty(Expr::new(Span::synthetic(), node), returns.clone()), returns)
     } else {
         (text, Ty::Str)
@@ -269,6 +276,9 @@ pub(crate) fn dom_key_text(model: &Model, methods: &[MethodDef]) -> Option<Metho
     let own_key = methods.iter().any(|m| m.name.as_str() == "to_key" && m.receiver == MethodReceiver::Instance);
     let body = if own_key {
         "    key = to_key\n    return \"\" if key.nil?\n    return \"\" unless key.all?\n    key.join(\"_\")\n"
+    } else if matches!(model.storage, Storage::Document { .. }) {
+        // A destroyed one keeps its name.
+        "    @persisted || @destroyed ? @id.to_s : \"\"\n"
     } else {
         "    text = @id.to_s\n    text == \"0\" && !@persisted ? \"\" : text\n"
     };

@@ -54,6 +54,9 @@ pub(super) const REMOVED: &str = "__removed";
 pub(super) const HELD: &str = "__held";
 /// Makes what the record holds the stored document.
 pub(super) const SETTLE: &str = "__settle";
+/// What `inspect` answers, which a model or a module it includes may define itself.
+const INSPECTED: &str = "__inspected";
+const SERIALIZED: &str = crate::ingest::own_serializable_hash::COLUMNS;
 /// Takes a stored value that no field has.
 pub(super) const KEEP: &str = "__keep";
 
@@ -351,6 +354,26 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
     // A new document's defaults are among its changes.
     line!("def self._new_record_defaults_snapshot\n{{}}\nend");
     line!("def has_attribute?(name)\n@__written.include?(name.to_s)\nend");
+    // The fields alone, as they are stored. Ruby's own would print every variable, a password's plain text among them.
+    // A loaded decimal shows as the Decimal128 it is stored as, where Mongoid has the BigDecimal the gem reads it as.
+    line!("def {INSPECTED}\nfields = []");
+    // Those of `Mongoid::Timestamps` come first, as it is included before the class has fields.
+    let (mut shown, declared): (Vec<&Column>, Vec<&Column>) = columns().filter(|c| !c.primary_key).partition(|c| stamped(model, table, c.name.as_str()));
+    shown.sort_by_key(|c| c.name.as_str().to_string());
+    shown.extend(declared);
+    for col in shown {
+        let stored = col.name_in_database().as_str();
+        let label = if col.name.as_str() == stored { format!("{stored}: ") } else { format!("{stored}({}): ", col.name) };
+        line!("fields.push({label:?} + MongoidCodec.sent({STORED}({stored:?})).inspect)");
+    }
+    line!("{:?} + {STORED}(\"_id\").to_s + \", \" + fields.join(\", \") + \">\"\nend", format!("#<{} _id: ", model.name.0));
+    let mut serialized: Vec<&Column> = columns().collect();
+    serialized.sort_by_key(|c| c.name_in_database().as_str().to_string());
+    let pairs: Vec<String> = serialized.iter().map(|c| format!("{:?} => self.{}", c.name_in_database().as_str(), c.name)).collect();
+    // What no field has is there too, and not the name of its class.
+    line!("def {SERIALIZED}\nfields = {{ {} }}", pairs.join(", "));
+    line!("others = @__kept.keys.reject {{ |name| fields.key?(name) || name == \"_type\" }}\nreturn fields if others.empty?");
+    line!("others.each {{ |name| fields[name] = {HELD}(name) }}\nMongoidDocument.by_name(fields)\nend");
     for name in ["attribute_names", "self.attribute_names"] {
         line!("def {name}\n[{}]\nend", attribute_names(table).join(", "));
     }
@@ -450,6 +473,8 @@ fn signature(model: &Model, table: &Table, name: &str) -> Ty {
         KEEP => fn_sig(vec![(sym("name"), Ty::Str), (sym("value"), Ty::Untyped)], Ty::Nil),
         "read_attribute_before_type_cast" => fn_sig(vec![(sym("name"), name_or_symbol())], Ty::Untyped),
         "_new_record_defaults_snapshot" => fn_sig(vec![], Ty::Hash { key: Ty::Str.into(), value: Ty::Untyped.into() }),
+        INSPECTED => fn_sig(vec![], Ty::Str),
+        SERIALIZED => fn_sig(vec![], Ty::Hash { key: Ty::Str.into(), value: Ty::Untyped.into() }),
         "has_attribute?" => fn_sig(vec![(sym("name"), name_or_symbol())], Ty::Bool),
         "attribute_names" => fn_sig(vec![], Ty::Array { elem: Ty::Str.into() }),
         "dup" | "clone" => fn_sig(vec![], Ty::Class { id: model.name.clone(), args: vec![].into() }),

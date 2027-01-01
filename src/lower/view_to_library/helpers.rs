@@ -1276,7 +1276,7 @@ fn link_to_wrapper_parts(
     ctx: &ViewCtx,
     string_ok: bool,
 ) -> Option<(Vec<InterpPart>, Vec<InterpPart>)> {
-    let url_expr = emit_url_arg(url, ctx, string_ok)?;
+    let url_expr = document_url(url, ctx).or_else(|| emit_url_arg(url, ctx, string_ok))?;
     let entries = hash_entries(opts)
         .into_iter()
         .map(|(k, v)| {
@@ -1403,7 +1403,7 @@ fn button_to_wrapper_parts(
     string_ok: bool,
     bind_params_before_block: bool,
 ) -> Option<(Vec<Expr>, Vec<InterpPart>, Vec<InterpPart>)> {
-    let url_expr = match emit_url_arg(url, ctx, string_ok) {
+    let url_expr = match document_url(url, ctx).or_else(|| emit_url_arg(url, ctx, string_ok)) {
         Some(u) => u,
         None if string_ok
             && ctx.form_with_entry
@@ -1662,6 +1662,16 @@ fn typed_record_path(ctx: &ViewCtx, model: &str, record: &Expr) -> Option<Expr> 
     let param = if ctx.slug_models.contains(&singular) { "to_param" } else { "id" };
     let member = send(Some(record.clone()), param, Vec::new(), None, false);
     Some(super::member_path_call(ctx, &helper, member))
+}
+
+/// Where a link or a button to a document goes. An unsaved one has an id already, which Rails doesn't name it by: it is
+/// its collection's page, as a destroyed one's is.
+fn document_url(url: &Expr, ctx: &ViewCtx) -> Option<Expr> {
+    let Some(Ty::Class { id, .. }) = url.ty.as_ref().map(Ty::peel_nilable) else { return None };
+    if !ctx.document_models.contains(id.0.as_str()) {
+        return None;
+    }
+    record_url(url, ctx)
 }
 
 pub(super) fn record_url(record: &Expr, ctx: &ViewCtx) -> Option<Expr> {

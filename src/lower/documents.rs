@@ -52,7 +52,7 @@ pub(crate) fn is_document_app(app: &App) -> bool {
 /// their place: `error_details` is where a validation puts what it finds. `tests/mongoid_codec_runtime.rs` compares them
 /// with the emitted trees'.
 const RUNTIME_METHODS: &[&str] = &[
-    "__apply_fixed_defaults", "__apply_late_defaults", "__call_runtime_callback", "__keep", "__load_bson_document", "__run_runtime_callbacks",
+    "__apply_fixed_defaults", "__apply_late_defaults", "__call_runtime_callback", "__inspected", "__keep", "__load_bson_document", "__run_runtime_callbacks",
     "__run_runtime_callbacks_once", "__runtime_callback_condition", "__stored", "__to_bson_document", "__track_saved_changes", "__written",
     "_adapter_delete", "_adapter_delete_row", "_adapter_insert", "_adapter_reload", "_adapter_touch", "_adapter_update", "_adapter_update_row",
     "_add_in_list", "_adjust_loaded_parent_counter_caches", "_around_exits", "_as_json_include_pairs", "_as_json_only", "_as_json_only_without_dates",
@@ -62,7 +62,7 @@ const RUNTIME_METHODS: &[&str] = &[
     "_columns_to_write", "_create_document", "_delete_row_at_lock", "_destroy_committed", "_detach_for_dup", "_direct_write_landed", "_direct_write_value",
     "_dirty_baseline", "_each_attribute_given", "_each_attribute_in_turn", "_eager_row", "_enlist_direct_write", "_enlist_or_run", "_enlist_write",
     "_equality_key", "_forget_before_last_save", "_forget_forced_change", "_forget_rollback_state", "_halted_by_abort", "_has_dirty_baseline",
-    "_held_lock", "_hold_lock", "_invalidate_auto_cached_parents", "_json_columns", "_json_of", "_key_given", "_lock_row", "_merge_target",
+    "_held_lock", "_hold_lock", "_invalidate_auto_cached_parents", "_json_columns", "_json_methods", "_json_of", "_json_option", "_key_given", "_lock_row", "_merge_target",
     "_missing_attribute", "_move_lock", "_note_hydrated", "_note_hydrated_as_built", "_note_loaded", "_note_lock", "_note_read", "_note_reloaded", "_note_removed",
     "_note_touch_saved", "_note_touched", "_note_unloaded", "_note_written", "_own_serializable_json", "_perform_create_or_update", "_polymorphic_type",
     "_preload_as_group", "_primary_key_value", "_raise_readonly_record_error", "_raise_unsaved", "_read_attribute", "_reader_replaced", "_readonly_attributes", "_refuse_destroyed", "_refuse_unwritable",

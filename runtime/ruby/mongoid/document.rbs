@@ -4,6 +4,7 @@
 # apply_mongoid_tree).
 module MongoidDocument
   def self.refuse: (String what) -> nil
+  def self.by_name: (Hash[String, untyped] fields) -> Hash[String, untyped]
   def self.message: (String problem, String summary, String resolution) -> String
 end
 
@@ -61,6 +62,7 @@ module ActiveRecord
     def save_after_validation!: () -> bool
     def new_record?: () -> bool
     def persisted?: () -> bool
+    def to_key: () -> Array[String]?
     def destroy: () -> bool
     def destroy!: () -> bool
     def delete: () -> bool
@@ -85,6 +87,16 @@ module ActiveRecord
     def __changed: () -> Hash[String, untyped]
     def __removed: () -> Array[String]
     def __settle: () -> nil
+    def __inspected: () -> String
+    def serializable_hash: (?Hash[Symbol, untyped]? options) -> Hash[String, untyped]
+    def _serializable_columns: () -> Hash[String, untyped]
+    def _own_serializable_json: (untyped options) -> Hash[String, untyped]?
+    def _json_of: (Hash[String, untyped] hash) -> Hash[String, untyped]
+    def _json_methods: (untyped given) -> Hash[String, untyped]
+    def _json_option: (Hash[Symbol, untyped] options, Symbol key) -> Array[String]
+    def as_json: (?Hash[Symbol, untyped]? options) -> Hash[String, untyped]
+    def inspect: () -> String
+    def cache_version: () -> String?
     def fill_timestamps: (bool creating) -> void
     def __to_bson_document: () -> BSON::Document
     def __reload_bson_document: (BSON::Document doc) -> nil

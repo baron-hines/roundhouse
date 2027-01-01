@@ -473,11 +473,15 @@ pub fn own_to_param_segments(app: &App) -> crate::det::HashMap<String, Vec<bool>
         .collect()
 }
 
-/// The models that define their own instance `to_param`: Rails fills a route segment from it, not from `id`.
+/// The models that define their own instance `to_param`: Rails fills a route segment from it, not from `id`. A document
+/// has an id before it is saved and after it is destroyed, when its `to_param` is nil.
 pub fn own_to_param_models(models: &[crate::dialect::Model]) -> crate::det::HashSet<String> {
     models
         .iter()
-        .filter(|m| m.methods().any(|d| d.name.as_str() == "to_param" && d.receiver == crate::dialect::MethodReceiver::Instance))
+        .filter(|m| {
+            matches!(m.storage, crate::dialect::Storage::Document { .. })
+                || m.methods().any(|d| d.name.as_str() == "to_param" && d.receiver == crate::dialect::MethodReceiver::Instance)
+        })
         .map(|m| m.name.0.as_str().to_string())
         .collect()
 }

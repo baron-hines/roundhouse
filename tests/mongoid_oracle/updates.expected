@@ -682,3 +682,12 @@ resolution:
   sends update {_id: an id} {$set: {name: "b", updated_at: now}}
   true
   2026-01-02T00:00:00.000Z now
+
+== inspect
+  #<Crate _id: <id>, created_at: nil, updated_at: nil, name: nil, wt(weight): nil, rate: nil, price: nil, sealed: nil, due: nil, day: nil, owner: nil, tags: nil, extra: nil>
+  #<Crate _id: <id>, created_at: nil, updated_at: nil, name: "a \"b\"", wt(weight): 1, rate: 1.5, price: BSON::Decimal128('1.50'), sealed: true, due: 2026-01-02 01:04:05 UTC, day: 2026-01-02 00:00:00 UTC, owner: BSON::ObjectId('64b7f0c2a1d3e4f5a6b7c8d9'), tags: ["x", 1, nil], extra: {"a" => 1, "b" => [1]}>
+  #<Shelf _id: <id>, name: nil, rows: nil, grade: "A", slots: [1], open: false>
+  #<Shelf _id: <id>, name: nil, rows: nil, grade: "A", slots: [], open: false>
+  the entry a
+  #<Crate _id: <id>, created_at: nil, updated_at: nil, name: "a", wt(weight): 1, rate: 1.5, price: BSON::Decimal128('2.0'), sealed: true, due: 2026-01-02 03:04:05 UTC, day: 2026-01-02 00:00:00 UTC, owner: BSON::ObjectId('64b7f0c2a1d3e4f5a6b7c8d9'), tags: ["x", {"deep" => [1, 2]}], extra: {"a" => 1, "b" => [1]}>
+  [true]
