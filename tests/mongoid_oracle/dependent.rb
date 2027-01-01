@@ -186,7 +186,11 @@ class Names
   end
 
   def self.of(id)
-    id.nil? ? "nobody" : all.fetch(id.to_s, "an id")
+    id.nil? ? "nobody" : of_text(id.to_s)
+  end
+
+  def self.of_text(id)
+    all.fetch(id, "an id")
   end
 end
 
@@ -686,7 +690,7 @@ def shown(value)
   case value
   when Hash then "{" + value.map { |k, v| k.to_s + ": " + shown(v) }.join(", ") + "}"
   when Array then "[" + value.map { |v| shown(v) }.join(", ") + "]"
-  when BSON::ObjectId then Names.of(value)
+  when BSON::ObjectId then Names.of_text(value.to_s)
   else value.inspect
   end
 end
