@@ -555,6 +555,9 @@ resolution:
  a default it lacks
   sends update {_id: ID} {$set: {grade: "A", slots: [], open: false}}
   true
+  true
+  false
+  nil
   sends delete {_id: an id}
   raises Mongoid::Errors::DocumentNotFound
 

@@ -22,6 +22,7 @@ mod mongo_probe;
 #[path = "support/mongoid_documents.rs"]
 mod mongoid_documents;
 
+use std::collections::BTreeSet;
 use std::process::Command;
 use std::sync::OnceLock;
 
@@ -31,14 +32,19 @@ use mongoid_documents::{on_cruby_in, on_spin, tiny_mongoid};
 const UPDATES: &str = include_str!("mongoid_oracle/updates.rb");
 const RECORDED: &str = include_str!("mongoid_oracle/updates.expected");
 
-/// tiny-mongoid with the models of the recording.
+/// tiny-mongoid with the models of the recording. What the program calls is named in the app too: a method nothing in it
+/// names isn't emitted.
 fn app() -> emit_and_run::Overlay {
     let mut app = tiny_mongoid();
     for section in UPDATES.split("\n# == ").skip(1) {
         let (path, source) = section.split_once('\n').expect("a section's name");
         if path != "program" {
             app = app.write(path, source);
+            continue;
         }
+        let names: BTreeSet<&str> = source.split(|c: char| !(c.is_ascii_alphanumeric() || "_?!".contains(c))).collect();
+        let names = names.into_iter().collect::<Vec<_>>().join(" ");
+        app = app.write("app/models/named.rb", &format!("class Named\n  NAMES = \"{names}\"\nend\n"));
     }
     app
 }

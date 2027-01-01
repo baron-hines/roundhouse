@@ -327,7 +327,7 @@ module ActiveRecord
     def _note_removed(name)
       _refuse_destroyed
       attribute_will_change!(name)
-      __removed.push(name) unless new_record? || __removed.include?(name)
+      __removed.push(name) unless __removed.include?(name)
       nil
     end
 

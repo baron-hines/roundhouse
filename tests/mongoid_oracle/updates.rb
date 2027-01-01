@@ -538,6 +538,14 @@ shelf.id = SOME
 state(shelf.reload)
 puts "  " + shelf.name.inspect + " " + shelf.grade.inspect
 step("a default it lacks") { shelf.save }
+collection("shelves").delete_many({})
+collection("shelves").insert_one({ "_id" => SOME, "name" => "old", "grade" => 1, "note" => "no field's" })
+shelf.reload
+puts "  " + shelf.attributes.key?("note").to_s
+collection("shelves").delete_many({})
+collection("shelves").insert_one({ "_id" => SOME, "name" => "old", "grade" => 1 })
+puts "  " + shelf.reload.attributes.key?("note").to_s
+puts "  " + shelf["note"].inspect
 other.destroy
 raised { g.reload }
 state(g)
