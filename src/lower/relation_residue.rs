@@ -53,6 +53,7 @@ struct FoldCtx<'a> {
     schema: Schema,
     registry: &'a HashMap<ClassId, ClassInfo>,
     assocs: Vec<AssociationEdge>,
+    documents: Vec<ClassId>,
 }
 
 /// Walk every hook body and ledger each dynamic relation chain.
@@ -68,6 +69,7 @@ pub fn apply_relation_residue_ledger(
         schema: app.schema.clone(),
         registry,
         assocs: crate::lower::model_associations::compute_association_graph(app),
+        documents: app.models.iter().filter(|m| !m.storage.is_relational()).map(|m| m.name.clone()).collect(),
     };
     let mut diags = Vec::new();
     super::for_each_hook_body(app, &mut |body| walk(body, false, &ctx, &mut diags));
@@ -100,6 +102,10 @@ fn walk(e: &Expr, in_chain: bool, ctx: &FoldCtx, diags: &mut Vec<Diagnostic>) {
                 Some(Ty::Relation { of }) => of.0.as_str().to_string(),
                 _ => String::new(),
             };
+            let runs = match e.ty.as_ref() {
+                Some(Ty::Relation { of }) if ctx.documents.contains(of) => "the runtime Relation of a document reads all of them, and refuses any other query",
+                _ => "executes on the runtime Relation in ruby-family targets, unsupported at strict-target emit",
+            };
             diags.push(crate::lower::residue_diagnostic(
                 "relation_residue",
                 "dynamic_relation",
@@ -107,9 +113,7 @@ fn walk(e: &Expr, in_chain: bool, ctx: &FoldCtx, diags: &mut Vec<Diagnostic>) {
                 "unspecialized_relation_chain",
                 format!(
                     "relation chain stays dynamic (`{}` returns Relation[{of}] — \
-                     not folded to SQL at transpile time); executes on the \
-                     runtime Relation in ruby-family targets, unsupported at \
-                     strict-target emit",
+                     not folded to SQL at transpile time); {runs}",
                     method.as_str(),
                 ),
             ));

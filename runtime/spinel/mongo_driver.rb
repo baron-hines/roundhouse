@@ -38,6 +38,31 @@ module MongoDriver
     nil
   end
 
+  def self.new_id
+    BSON::ObjectId.new.to_s
+  end
+
+  def self.database_name(client)
+    client.database.name
+  end
+
+  # Another database of the same server, with the connection and the credentials the client has.
+  def self.use(client, name)
+    client.use(name)
+  end
+
+  # Empties each collection of the client's database, and keeps its indexes.
+  def self.clear(client)
+    client.database.collection_names.each { |name| client[name].delete_many({}) }
+    nil
+  end
+
+  # Drops the client's database.
+  def self.drop(client)
+    client.database.command({ "dropDatabase" => 1 })
+    nil
+  end
+
   def self.collection(client, name)
     client[name]
   end
