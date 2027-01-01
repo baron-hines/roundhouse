@@ -10,7 +10,12 @@
 //! callbacks and methods are read once, by the code that reads
 //! ActiveRecord's.
 //!
-//! A `field` this can't read stays in the body, with the error that says
+//! `belongs_to` adds the key it declares to the table. The Rails walk reads
+//! the relation itself, once [`relation`] finds nothing in it that means
+//! something else to Mongoid, and [`resolve_relation_keys`] gives a
+//! `has_many` or `has_one` the key Mongoid would.
+//!
+//! A `field` or relation this can't read stays in the body, with the error that says
 //! why; it is never a column of a guessed type.
 //!
 //! [`Model`]: crate::dialect::Model
@@ -21,7 +26,7 @@ use indexmap::IndexMap;
 use ruby_prism::{CallNode, ClassNode, Node};
 
 use crate::diagnostic::DiagnosticKind;
-use crate::dialect::{FieldType, ModelBodyItem};
+use crate::dialect::{Association, FieldType, Model, ModelBodyItem};
 use crate::expr::{Expr, ExprNode, Literal};
 use crate::schema::{Column, ColumnType, Schema, Table};
 use crate::vfs::Vfs;
@@ -159,11 +164,11 @@ fn table_of(class: &ClassNode<'_>, name: Symbol) -> Table {
     let mut columns = vec![key];
     let (created, updated) = timestamps(class);
     for stmt in statements(class) {
-        let Some(Ok(field)) = own_call(&stmt).and_then(|call| field(&call)) else { continue };
+        let Some((column, _)) = own_call(&stmt).and_then(|call| declared_column(&call)) else { continue };
         // A field declared again replaces the first, in its place, as in the Hash Mongoid keeps them in.
-        match columns.iter_mut().find(|c| c.name == field.column.name) {
-            Some(earlier) => *earlier = field.column,
-            None => columns.push(field.column),
+        match columns.iter_mut().find(|c| c.name == column.name) {
+            Some(earlier) => *earlier = column,
+            None => columns.push(column),
         }
     }
     for (name, _) in [("updated_at", updated), ("created_at", created)].into_iter().filter(|(_, included)| *included) {
@@ -221,6 +226,122 @@ struct Field<'pr> {
     declared: FieldType,
     /// `default: -> { … }`, which Mongoid runs on each new document. A literal one is the column's own.
     default: Option<Node<'pr>>,
+}
+
+/// The column a `field` or a `belongs_to` declares, and the type it was given.
+fn declared_column(call: &CallNode<'_>) -> Option<(Column, FieldType)> {
+    if let Some(field) = field(call) {
+        return field.ok().map(|f| (f.column, f.declared));
+    }
+    let key = relation(call)?.ok()??;
+    Some((column(&key, ColumnType::ObjectId), FieldType::ObjectId))
+}
+
+/// What a relation macro declares here: the key of a `belongs_to`, `None` for a relation whose key is in the other
+/// document, or why it can't be read. `None` for any other call.
+fn relation(call: &CallNode<'_>) -> Option<Result<Option<String>, String>> {
+    let allowed: &[&str] = match call.name().as_slice() {
+        b"belongs_to" => &["class_name", "foreign_key", "inverse_of", "optional", "required"],
+        b"has_many" | b"has_one" => &["class_name", "foreign_key", "inverse_of", "dependent"],
+        b"has_and_belongs_to_many" => return Some(Err("keys kept in an array are not modeled".to_string())),
+        b"embeds_many" | b"embeds_one" | b"embedded_in" | b"recursively_embeds_many" | b"recursively_embeds_one" => {
+            return Some(Err("embedded documents are not modeled".to_string()));
+        }
+        _ => return None,
+    };
+    Some(read_relation(call, allowed))
+}
+
+fn read_relation(call: &CallNode<'_>, allowed: &[&str]) -> Result<Option<String>, String> {
+    let args = arguments(call);
+    let (name, options) = match args.as_slice() {
+        [name] => (name, Vec::new()),
+        [name, rest] => (name, options(rest)?),
+        _ => return Err("it is not a name and its options".to_string()),
+    };
+    let name = symbol_or_string_value(name).ok_or("its name is not a literal")?;
+    if call.block().is_some() {
+        return Err(format!("the block of `{name}` is not modeled"));
+    }
+    if !super::is_ident(&name) {
+        return Err(format!("`{name}` can't be a relation's name"));
+    }
+    let mut key = None;
+    for (option, value) in options {
+        if !allowed.contains(&option.as_str()) {
+            return Err(format!("`{option}:` of `{name}` is not modeled"));
+        }
+        let literal = match option.as_str() {
+            "optional" | "required" => bool_value(&value).is_some(),
+            // The ones Mongoid has: Rails' `delete` and `destroy_async` are not among them.
+            "dependent" => symbol_value(&value).is_some_and(|how| {
+                matches!(how.as_str(), "destroy" | "delete_all" | "nullify" | "restrict_with_error" | "restrict_with_exception")
+            }),
+            _ => symbol_or_string_value(&value).is_some(),
+        };
+        if !literal {
+            return Err(format!("the `{option}:` of `{name}` is not one Mongoid takes, written out"));
+        }
+        if option == "foreign_key" {
+            key = symbol_or_string_value(&value);
+        }
+    }
+    if call.name().as_slice() != b"belongs_to" {
+        return Ok(None);
+    }
+    let key = key.unwrap_or_else(|| format!("{name}_id"));
+    if !super::is_ident(&key) || key == "id" {
+        return Err(format!("`{key}` can't be an attribute's name"));
+    }
+    Ok(Some(key))
+}
+
+/// Gives each `has_many` and `has_one` of a document that writes no `foreign_key:` the key Mongoid looks by, which is
+/// named for the other side's `belongs_to` and not for this class. One with no such key keeps the Rails one, and
+/// `lower::documents` refuses it.
+pub(super) fn resolve_relation_keys(app: &mut App) {
+    let mut keys = Vec::new();
+    for (m, model) in app.models.iter().enumerate().filter(|(_, model)| !model.storage.is_relational()) {
+        for (i, item) in model.body.iter().enumerate() {
+            if let ModelBodyItem::Association { assoc, .. } = item
+                && let Some(Ok(key)) = inverse_key(app, model, assoc)
+            {
+                keys.push((m, i, key));
+            }
+        }
+    }
+    for (m, i, key) in keys {
+        if let ModelBodyItem::Association { assoc: Association::HasMany { foreign_key, .. } | Association::HasOne { foreign_key, .. }, .. } =
+            &mut app.models[m].body[i]
+        {
+            *foreign_key = key;
+        }
+    }
+}
+
+/// The key of a relation kept in the other document, or why Mongoid finds none; `None` for one written out, and for a
+/// `belongs_to`.
+pub(crate) fn inverse_key(app: &App, model: &Model, assoc: &Association) -> Option<Result<Symbol, String>> {
+    let (Association::HasMany { target, foreign_key_explicit: false, inverse_of, .. }
+    | Association::HasOne { target, foreign_key_explicit: false, inverse_of, .. }) = assoc
+    else {
+        return None;
+    };
+    if let Some(inverse) = inverse_of {
+        return Some(Ok(Symbol::from(format!("{inverse}_id"))));
+    }
+    let owners = app.models.iter().filter(|m| &m.name == target).flat_map(Model::associations);
+    let owners: Vec<&Symbol> = owners
+        .filter_map(|a| match a {
+            Association::BelongsTo { name, target, .. } if target == &model.name => Some(name),
+            _ => None,
+        })
+        .collect();
+    Some(match owners.as_slice() {
+        [owner] => Ok(Symbol::from(format!("{owner}_id"))),
+        [] => Err(format!("{} has no `belongs_to` of {}", target.0, model.name.0)),
+        _ => Err(format!("{} has more than one `belongs_to` of {}, and no `inverse_of:` says which", target.0, model.name.0)),
+    })
 }
 
 /// A `field` call's column, or why it can't be read; `None` for any other call.
@@ -314,7 +435,7 @@ fn column_type(declared: FieldType) -> ColumnType {
 pub(super) fn declared_types(class: &ClassNode<'_>) -> IndexMap<Symbol, FieldType> {
     let (created, updated) = timestamps(class);
     let set = |name: &str| created && name == "created_at" || updated && name == "updated_at";
-    let fields = statements(class).into_iter().filter_map(|stmt| own_call(&stmt).and_then(|call| field(&call)?.ok().map(|f| (f.column.name, f.declared))));
+    let fields = statements(class).into_iter().filter_map(|stmt| own_call(&stmt).and_then(|call| declared_column(&call)).map(|(column, declared)| (column.name, declared)));
     fields.filter(|(name, ty)| !(*ty == FieldType::Time && set(name.as_str()))).collect()
 }
 
@@ -363,7 +484,11 @@ pub(super) fn declaration(stmt: &Node<'_>, file: &str) -> IngestResult<Option<Op
     let Some(call) = own_call(stmt) else { return Ok(None) };
     let refusal = match (field(&call), stored_collection(&call)) {
         (Some(Err(reason)), _) | (_, Some(Err(reason))) => reason,
-        (None, None) => return Ok(None),
+        // The Rails walk reads a relation nothing is wrong with.
+        (None, None) => match relation(&call) {
+            Some(Err(reason)) => reason,
+            _ => return Ok(None),
+        },
         (Some(Ok(Field { column, .. })), _) => return Ok(Some(stored_alias(&column, super::util::node_span(stmt, file)))),
         _ => return Ok(Some(None)),
     };

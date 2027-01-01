@@ -4488,7 +4488,7 @@ end
     for model in &mut app.models {
         crate::dialect::replace_validation_callbacks(&mut model.body);
     }
-    super::sti_validations::apply(&mut app, sti_validations, &owned_validate_calls, belongs_to_required_by_default(vfs, dir));
+    super::sti_validations::apply(&mut app, sti_validations, &owned_validate_calls, document_app || belongs_to_required_by_default(vfs, dir));
     // An app-owned macro, or a call with other unsupported options, did not
     // keep a validation. Report its scheduling fallback only if a callback
     // with that source span remains (including another concern includer).
@@ -4683,10 +4683,14 @@ end
     }
     // After the late splice too, which can bring a concern's validations.
     super::message_translations::write_messages(&mut app);
-    super::belongs_to_default::apply(&mut app, belongs_to_required_by_default(vfs, dir));
+    // Mongoid's setting is its own, and on; `mongoid_yml` refuses one written there.
+    super::belongs_to_default::apply(&mut app, document_app || belongs_to_required_by_default(vfs, dir));
     // After every association splice, the late one above included: the
     // splice rehomes a defaulted key first.
     resolve_inverse_foreign_keys(&mut app);
+    if document_app {
+        super::mongoid_model::resolve_relation_keys(&mut app);
+    }
     super::has_many_hold::report_callbacks_no_target_runs(&mut app);
     // After every splice, since a concern's `included do` declares default
     // scopes too, and before anything reads a model's scopes.

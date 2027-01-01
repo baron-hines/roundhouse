@@ -11,9 +11,10 @@
 
 use crate::app::{App, IncludeGraph};
 use crate::diagnostic::{Diagnostic, DiagnosticKind};
-use crate::dialect::{MethodDef, MethodReceiver, Model, ModelBodyItem, ValidationRule};
+use crate::dialect::{Association, Dependent, MethodDef, MethodReceiver, Model, ModelBodyItem, ValidationRule};
 use crate::expr::{Expr, ExprNode, Literal};
 use crate::ident::{ClassId, Symbol};
+use crate::ingest::mongoid_model;
 use crate::lower::document_accessors::{field_type, has_text_reader};
 use crate::lower::mongoid_codec;
 use crate::lower::secure_password::declared_attr;
@@ -203,7 +204,9 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
             }
         }
         for (span, assoc) in model.spanned_associations() {
-            out.push(Diagnostic::unsupported(span, None, "Mongoid relation", format!("`{}` of {name}", assoc.name())));
+            let relation = assoc.name();
+            let why = relation_gap(app, model, assoc).unwrap_or_else(|| "relations are read, and not loaded yet".to_string());
+            out.push(Diagnostic::unsupported(span, None, "Mongoid relation", format!("`{relation}` of {name}: {why}")));
         }
     }
     for model in app.models.iter().filter(|m| is_record(app, m)) {
@@ -240,6 +243,58 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
     });
     super::document_queries::diagnostics(&ran, &documents, &mut out);
     out
+}
+
+/// Why a relation the ingest read can't be one: its class is no document here, its key is in neither, or its name is taken.
+fn relation_gap(app: &App, model: &Model, assoc: &Association) -> Option<String> {
+    let name = assoc.name().as_str();
+    if mongoid_codec::is_generated(name) || RUNTIME_METHODS.contains(&name) {
+        return Some("every document has a method of its own by that name".to_string());
+    }
+    if has_field(app, model, assoc.name()) {
+        return Some("a field has that name".to_string());
+    }
+    // `ingest::mongoid_model` reads the options of the class's own, and not those a concern or `with_options` brings.
+    if beyond_mongoid(assoc) {
+        return Some("it has an option that is not modeled for a document".to_string());
+    }
+    if let Association::BelongsTo { foreign_key, .. } = assoc
+        && !has_field(app, model, foreign_key)
+    {
+        return Some(format!("its key `{foreign_key}` is a field only when the class itself declares the relation"));
+    }
+    let (target, key) = match assoc {
+        Association::BelongsTo { target, .. } => (target, None),
+        Association::HasMany { target, foreign_key, .. } | Association::HasOne { target, foreign_key, .. } => (target, Some(foreign_key)),
+        Association::HasAndBelongsToMany { .. } => return Some("keys kept in an array are not modeled".to_string()),
+    };
+    let Some(other) = app.models.iter().find(|m| &m.name == target && !m.storage.is_relational()) else {
+        return Some(format!("{} is no document of this app", target.0));
+    };
+    if let Some(Err(why)) = mongoid_model::inverse_key(app, model, assoc) {
+        return Some(why);
+    }
+    let key = key.filter(|key| !has_field(app, other, key))?;
+    Some(format!("it looks by `{key}`, which is no field of {}", target.0))
+}
+
+/// Whether the relation holds what only ActiveRecord's has here, or what Mongoid's does by other rules.
+fn beyond_mongoid(assoc: &Association) -> bool {
+    let rails_only = |how: &Dependent| matches!(how, Dependent::Delete | Dependent::DestroyAsync);
+    match assoc {
+        Association::BelongsTo { polymorphic, default, touch, counter_cache, foreign_type, primary_key, scope, .. } => {
+            *polymorphic || default.is_some() || touch.is_some() || counter_cache.is_some() || foreign_type.is_some() || primary_key.is_some() || scope.is_some()
+        }
+        Association::HasMany { through, source, dependent, as_interface, scope, extension, callbacks, primary_key, .. } => {
+            let named = [through, source, as_interface, primary_key].into_iter().any(Option::is_some);
+            named || scope.is_some() || !extension.is_empty() || !callbacks.is_empty() || rails_only(dependent)
+        }
+        Association::HasOne { through, source, dependent, as_interface, scope, autosave, validate, unvalidated, primary_key, .. } => {
+            let named = [through, source, as_interface, primary_key].into_iter().any(Option::is_some);
+            named || scope.is_some() || *autosave || *validate || *unvalidated || rails_only(dependent)
+        }
+        Association::HasAndBelongsToMany { .. } => true,
+    }
 }
 
 /// A field of the model by the name of a method every document has, or of the text one of its times is read as.
