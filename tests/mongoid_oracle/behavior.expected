@@ -241,6 +241,28 @@ Recorded by behavior.rb. Don't edit.
   after_commit: new_record? false, persisted? false, destroyed? true, changed [], previous_changes of ["tons", "updated_at"], updated_at set
   -> true
 
+== around_save
+ create
+  before_save
+  around_save, before
+  sends insert {_id: an id, name: "a", note: "from around_save"}
+  around_save, after
+  after_save
+  -> true
+ update
+  before_save
+  around_save, before
+  sends update {_id: an id} {$set: {name: "b"}}
+  around_save, after
+  after_save
+  -> true
+ nothing changed
+  before_save
+  around_save, before
+  around_save, after
+  after_save
+  -> true
+
 == throw :abort
   after_initialize
  a new document, at before_validation

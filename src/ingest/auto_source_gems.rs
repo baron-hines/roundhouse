@@ -20,7 +20,7 @@ use std::path::Path;
 
 use crate::app::App;
 use crate::expr::{Expr, ExprNode};
-use crate::gems::GemFate;
+use crate::gems::{fate_of, GemFate};
 use crate::vfs::Vfs;
 
 pub(super) fn candidates<V: Vfs + ?Sized>(app: &App, vfs: &V, dir: &Path) -> Vec<String> {
@@ -33,12 +33,6 @@ pub(super) struct Candidates {
     pub extensions: Vec<String>,
     /// Those of `gems` nothing names: here for a gem they depend on alone.
     pub extenders: Vec<String>,
-}
-
-/// The gem's row in the fate table, but for Mongoid, which is never compiled: `ingest::mongoid_model` reads the documents
-/// themselves, and its own source is not Ruby this compiles. Not when a gem of its (`mongoid-slug`) needs it either.
-fn fate_of(gem: &str) -> GemFate {
-    if gem == "mongoid" { GemFate::Infrastructure } else { crate::gems::fate_of(gem) }
 }
 
 /// [`candidates`], and the gems the same search finds with a C extension that Spinel's C extension layer can build

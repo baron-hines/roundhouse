@@ -188,6 +188,7 @@ constructs! {
     saving_an_invalid_document: "saving an invalid document",
     the_order_of_callbacks: "the order of callbacks",
     what_a_callback_sees: "what a callback sees",
+    around_save: "around_save",
     throw_abort: "throw :abort",
     an_exception_in_a_callback: "an exception in a callback",
     fields_a_callback_assigns: "fields a callback assigns",

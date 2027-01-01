@@ -124,6 +124,32 @@ class Traced
   end
 end
 
+# == app/models/wrapped.rb
+class Wrapped
+  include Mongoid::Document
+  field :name, type: String
+  field :note, type: String
+
+  before_save :before
+  around_save :about_save
+  after_save :after
+
+  def before
+    puts "  before_save"
+  end
+
+  def after
+    puts "  after_save"
+  end
+
+  def about_save
+    puts "  around_save, before"
+    self.note = "from around_save"
+    yield
+    puts "  around_save, after"
+  end
+end
+
 # == app/models/wagon.rb
 class Wagon
   include Mongoid::Document
@@ -291,6 +317,13 @@ step("create") { one.save }
 one.tons = 2
 step("update") { one.save }
 step("destroy") { one.destroy }
+
+puts "", "== around_save"
+one = Wrapped.new(name: "a")
+step("create") { one.save }
+one.name = "b"
+step("update") { one.save }
+step("nothing changed") { one.save }
 
 puts "", "== throw :abort"
 ["before_validation", "before_save", "before_create", "before_save, the second"].each do |at|

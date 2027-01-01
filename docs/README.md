@@ -30,6 +30,8 @@ references explain design, while working plans are point-in-time proposals.
   table for the Active Record surface, plus the gem catalog.
 - [`adapter.md`](data/adapter.md) — the `DatabaseAdapter` trait:
   effect classification and async coloring per database backend.
+- [`mongoid.md`](data/mongoid.md) — apps that keep their data in MongoDB:
+  what of Mongoid runs, what is an error, and where each part lives.
 
 ## Pipeline internals — [`pipeline/`](pipeline/)
 
