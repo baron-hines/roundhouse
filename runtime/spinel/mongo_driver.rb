@@ -80,12 +80,27 @@ module MongoDriver
   # Yields every document found, however many batches they come in. An empty
   # sort, a skip of 0 and a limit of 0 ask for nothing.
   def self.each(collection, filter, sort, skip, limit)
-    view = collection.find(filter)
+    page(collection.find(filter), sort, skip, limit).each { |doc| yield doc }
+    nil
+  end
+
+  def self.first_of(collection, filter, sort, skip, limit)
+    page(collection.find(filter), sort, skip, limit).first
+  end
+
+  # `each`, of documents with their _id and `fields` only.
+  def self.read(collection, filter, sort, skip, limit, fields)
+    read = {}
+    fields.each { |field| read[field] = 1 }
+    page(collection.find(filter, { projection: read }), sort, skip, limit).each { |doc| yield doc }
+    nil
+  end
+
+  def self.page(view, sort, skip, limit)
     view = view.sort(sort) if sort.length > 0
     view = view.skip(skip) if skip > 0
     view = view.limit(limit) if limit > 0
-    view.each { |doc| yield doc }
-    nil
+    view
   end
 
   def self.update(collection, filter, change)

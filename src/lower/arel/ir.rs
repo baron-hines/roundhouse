@@ -266,6 +266,8 @@ pub struct DocumentQuery {
     pub skip: Option<LimitSpec>,
     /// `find` and `find_by!`: no document found is an error, not nil.
     pub raises: bool,
+    /// `last(n)`: read backward, and then turned around.
+    pub reversed: bool,
 }
 
 /// Reference to a column. Just (table, col) for now; joins will

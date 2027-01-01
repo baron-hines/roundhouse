@@ -6,41 +6,117 @@
 //! compares with a recording. `None` for a chain not known in full here:
 //! one on a variable, a scope, a page size from a param.
 
-use crate::analyze::ClassInfo;
-use crate::det::HashMap;
+use crate::app::{App, IncludeGraph};
+use crate::det::HashSet;
+use crate::dialect::{FieldType, MethodReceiver, Model, ModelBodyItem};
 use crate::expr::{Expr, ExprNode, Literal};
 use crate::ident::{ClassId, Symbol, TableRef};
-use crate::ingest::mongoid_criteria::{Canonical, canonical};
-use crate::schema::{Schema, Table};
+use crate::ingest::mongoid_criteria::{Canonical, canonical, enclosing};
+use crate::lower::document_accessors::field_type;
+use crate::schema::{Column, Table};
 
-use super::build::{column_name_arg, const_to_class_id};
+use super::build::column_name_arg;
 use super::ir::{ColRef, ColumnSpec, CompareOp, Direction, DocumentQuery, LimitSpec, Order, Predicate, Select, Value};
 
-/// The query `expr` makes, and the document it is of.
-pub fn try_build_document_query(
-    expr: &Expr,
-    schema: &Schema,
-    registry: &HashMap<ClassId, ClassInfo>,
-) -> Option<(DocumentQuery, ClassId)> {
-    let chain = Chain::of(expr, schema, registry)?;
-    // The class by itself is no query.
-    matches!(&*expr.node, ExprNode::Send { .. }).then_some((chain.query, chain.owner))
+/// What a query needs to know of the app's documents. Its own copy, so that the app can be rewritten beside it.
+pub struct Documents(Vec<Document>);
+
+pub(crate) struct Document {
+    pub(crate) name: ClassId,
+    pub(crate) table: Table,
+    /// Each column's, in their order.
+    types: Vec<FieldType>,
+    /// What the class answers to itself, by a method or a scope of its own or a module's.
+    declared: HashSet<Symbol>,
+    default_scoped: bool,
 }
 
-struct Chain<'a> {
-    query: DocumentQuery,
-    owner: ClassId,
-    table: &'a Table,
+impl Documents {
+    pub fn of(app: &App) -> Self {
+        let includes = IncludeGraph::new(&app.library_classes);
+        let documents = app.models.iter().filter(|m| !m.storage.is_relational()).filter_map(|model| {
+            let table = app.schema.tables.get(&model.table.0).filter(|table| table.is_collection())?.clone();
+            Some(Document {
+                types: table.columns.iter().map(|col| field_type(model, col)).collect(),
+                declared: declared(app, &includes, model),
+                default_scoped: crate::lower::default_scope::default_scope(model).is_some(),
+                name: model.name.clone(),
+                table,
+            })
+        });
+        Self(documents.collect())
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Document> {
+        self.0.iter()
+    }
+
+    /// The document a constant names in a body of `owner`'s.
+    fn named(&self, expr: &Expr, owner: Option<&ClassId>) -> Option<&Document> {
+        let ExprNode::Const { path } = &*expr.node else { return None };
+        enclosing(path, owner, |name| self.0.iter().find(|document| document.name.0.as_str() == name))
+    }
+}
+
+impl Document {
+    pub(crate) fn field_type(&self, col: &Column) -> FieldType {
+        self.types[self.table.columns.iter().position(|c| c.name == col.name).expect("a column of the document's")]
+    }
+
+    pub(crate) fn column(&self, field: &ColRef) -> &Column {
+        self.table.columns.iter().find(|c| c.name == field.column).expect("a field of the document's")
+    }
+}
+
+/// The names `model`'s class has by its own body and by the modules it includes or extends.
+fn declared(app: &App, includes: &IncludeGraph<'_>, model: &Model) -> HashSet<Symbol> {
+    let mut names: HashSet<Symbol> = model.scopes().map(|scope| scope.name.clone()).collect();
+    names.extend(model.methods().filter(|m| m.receiver == MethodReceiver::Class).map(|m| m.name.clone()));
+    let included = includes.model_ancestors(model);
+    let extended = |name: &str| {
+        model.body.iter().any(|item| {
+            let ModelBodyItem::Unknown { expr, .. } = item else { return false };
+            let ExprNode::Send { recv: None, method, args, .. } = &*expr.node else { return false };
+            let last = |arg: &Expr| matches!(&*arg.node, ExprNode::Const { path } if path.last().is_some_and(|s| Some(s.as_str()) == name.rsplit("::").next()));
+            method.as_str() == "extend" && args.iter().any(last)
+        })
+    };
+    for module in app.library_classes.iter().filter(|c| c.is_module) {
+        let name = module.name.0.as_str();
+        let concern = included.contains(&module.name);
+        let whole = extended(name) || name.strip_suffix("::ClassMethods").is_some_and(|of| included.iter().any(|id| id.0.as_str() == of));
+        names.extend(module.methods().filter(|m| whole || concern && m.receiver == MethodReceiver::Class).map(|m| m.name.clone()));
+    }
+    names
+}
+
+/// The query `expr` makes in a body of `owner`'s, and the document it is of.
+pub fn try_build_document_query(expr: &Expr, documents: &Documents, owner: Option<&ClassId>) -> Option<(DocumentQuery, ClassId)> {
+    let chain = Chain::of(expr, documents, owner)?;
+    // The class by itself is no query.
+    matches!(&*expr.node, ExprNode::Send { .. }).then(|| (chain.query, chain.document.name.clone()))
+}
+
+/// A query being built. Of the class by itself, it is one of every document.
+pub(super) struct Chain<'a> {
+    pub(super) query: DocumentQuery,
+    pub(super) document: &'a Document,
     /// Still a criteria, so another link can follow.
-    open: bool,
+    pub(super) open: bool,
 }
 
 impl<'a> Chain<'a> {
-    fn of(expr: &Expr, schema: &'a Schema, registry: &HashMap<ClassId, ClassInfo>) -> Option<Self> {
+    pub(super) fn of(expr: &Expr, documents: &'a Documents, owner: Option<&ClassId>) -> Option<Self> {
         let ExprNode::Send { recv: Some(recv), method, args, block: None, .. } = &*expr.node else {
-            return Self::root(expr, schema, registry);
+            return Self::root(expr, documents, owner);
         };
-        let Canonical { mut distinct, method, args } = canonical(method.as_str(), args).ok()??;
+        // Mongoid's `size` and `length` count what the filter matches, and not what the limit leaves.
+        let counted = matches!(method.as_str(), "size" | "length") && args.is_empty() && matches!(&*recv.node, ExprNode::Send { .. });
+        let Canonical { mut distinct, method, args } = canonical(if counted { "count" } else { method.as_str() }, args).ok()??;
         // `distinct.pluck(:name)` is one call of Mongoid's.
         let recv = match &*recv.node {
             ExprNode::Send { recv: Some(inner), method: link, args, block: None, .. }
@@ -51,12 +127,10 @@ impl<'a> Chain<'a> {
             }
             _ => recv,
         };
-        if let Some(owner) = const_to_class_id(recv, registry)
-            && ClassInfo::source_class_method(registry, &owner, &Symbol::from(method))
-        {
+        if documents.named(recv, owner).is_some_and(|document| document.declared.contains(&Symbol::from(method))) {
             return None;
         }
-        let mut chain = Self::of(recv, schema, registry)?;
+        let mut chain = Self::of(recv, documents, owner)?;
         if !chain.open {
             return None;
         }
@@ -64,16 +138,10 @@ impl<'a> Chain<'a> {
         Some(chain)
     }
 
-    fn root(expr: &Expr, schema: &'a Schema, registry: &HashMap<ClassId, ClassInfo>) -> Option<Self> {
-        let owner = const_to_class_id(expr, registry)?;
-        let info = registry.get(&owner)?;
-        if info.default_scoped {
-            return None;
-        }
-        let name = info.table.as_ref()?.clone();
-        let table = schema.tables.get(&name.0).filter(|table| table.is_collection())?;
+    fn root(expr: &Expr, documents: &'a Documents, owner: Option<&ClassId>) -> Option<Self> {
+        let document = documents.named(expr, owner).filter(|document| !document.default_scoped)?;
         let select = Select {
-            table: name,
+            table: TableRef(document.table.name.clone()),
             columns: ColumnSpec::All,
             conditions: None,
             orders: Vec::new(),
@@ -82,7 +150,7 @@ impl<'a> Chain<'a> {
             single_record: false,
             preloads: Vec::new(),
         };
-        Some(Self { query: DocumentQuery { select, skip: None, raises: false }, owner, table, open: true })
+        Some(Self { query: DocumentQuery { select, skip: None, raises: false, reversed: false }, document, open: true })
     }
 
     fn link(&mut self, distinct: bool, method: &str, args: &[Expr]) -> Option<()> {
@@ -112,17 +180,14 @@ impl<'a> Chain<'a> {
                 self.query.select.limit = Some(literal_count(count)?);
             }
             ("last", []) => {
-                self.sorted()?;
-                for order in &mut self.query.select.orders {
-                    order.direction = match order.direction {
-                        Direction::Asc => Direction::Desc,
-                        Direction::Desc => Direction::Asc,
-                    };
-                }
+                self.backward()?;
                 self.one();
             }
-            // It is read backward and then turned around, which no query says.
-            ("last", _) => return None,
+            ("last", [count]) => {
+                self.backward()?;
+                self.query.select.limit = Some(literal_count(count)?);
+                self.query.reversed = true;
+            }
             ("count", []) => self.query.select.columns = ColumnSpec::Count,
             ("exists?", _) => {
                 if let [asked] = args {
@@ -145,6 +210,17 @@ impl<'a> Chain<'a> {
                 self.query.select.columns = ColumnSpec::Named(fields.collect::<Option<_>>()?);
             }
             _ => return None,
+        }
+        Some(())
+    }
+
+    fn backward(&mut self) -> Option<()> {
+        self.sorted()?;
+        for order in &mut self.query.select.orders {
+            order.direction = match order.direction {
+                Direction::Asc => Direction::Desc,
+                Direction::Desc => Direction::Asc,
+            };
         }
         Some(())
     }
@@ -187,10 +263,13 @@ impl<'a> Chain<'a> {
     }
 
     fn filter(&mut self, filter: &Expr) -> Option<()> {
-        for (name, value) in entries(filter)? {
+        self.conditions(entries(filter)?)
+    }
+
+    pub(super) fn conditions(&mut self, entries_of: &[(Expr, Expr)]) -> Option<()> {
+        for (name, value) in entries_of {
             let field = self.field(&column_name_arg(name)?)?;
-            let operators = entries(value).filter(|operators| operators.iter().any(|(op, _)| operator(op).is_some()));
-            let Some(operators) = operators else {
+            let Some(operators) = operators(value) else {
                 self.and(Predicate::Eq(field, Value::Field { expr: value.clone() }));
                 continue;
             };
@@ -215,19 +294,24 @@ impl<'a> Chain<'a> {
     }
 
     fn key(&self) -> Option<ColRef> {
-        let key = self.table.columns.iter().find(|c| c.primary_key)?;
+        let key = self.document.table.columns.iter().find(|c| c.primary_key)?;
         Some(self.reference(key.name.clone()))
     }
 
     /// A field by its own name or the one it is stored under, either of which Mongoid takes.
-    fn field(&self, name: &Symbol) -> Option<ColRef> {
-        let column = self.table.columns.iter().find(|c| &c.name == name || c.name_in_database() == name)?;
+    pub(super) fn field(&self, name: &Symbol) -> Option<ColRef> {
+        let column = self.document.table.columns.iter().find(|c| &c.name == name || c.name_in_database() == name)?;
         Some(self.reference(column.name.clone()))
     }
 
     fn reference(&self, column: Symbol) -> ColRef {
-        ColRef { table: TableRef(self.table.name.clone()), column }
+        ColRef { table: TableRef(self.document.table.name.clone()), column }
     }
+}
+
+/// The operators a field's condition is made of; none where the field is to equal `value`.
+pub(super) fn operators(value: &Expr) -> Option<&[(Expr, Expr)]> {
+    entries(value).filter(|operators| operators.iter().any(|(op, _)| operator(op).is_some()))
 }
 
 enum Operator {
@@ -250,7 +334,7 @@ fn operator(name: &Expr) -> Option<Operator> {
 }
 
 /// The pairs of a Hash. Not only of keyword arguments: analysis clears that mark where a signature takes a Hash.
-fn entries(expr: &Expr) -> Option<&[(Expr, Expr)]> {
+pub(super) fn entries(expr: &Expr) -> Option<&[(Expr, Expr)]> {
     match &*expr.node {
         ExprNode::Hash { entries, .. } => Some(entries),
         _ => None,

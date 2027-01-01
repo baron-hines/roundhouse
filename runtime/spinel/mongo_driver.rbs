@@ -16,6 +16,9 @@ module MongoDriver
   def self.insert: (Mongo::Collection collection, BSON::Document doc) -> void
   def self.first: (Mongo::Collection collection, Hash[String, untyped] filter) -> BSON::Document?
   def self.each: (Mongo::Collection collection, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, Integer limit) { (BSON::Document) -> void } -> void
+  def self.first_of: (Mongo::Collection collection, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, Integer limit) -> BSON::Document?
+  def self.read: (Mongo::Collection collection, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, Integer limit, Array[String] fields) { (BSON::Document) -> void } -> void
+  def self.page: (Mongo::Collection::View view, Hash[String, untyped] sort, Integer skip, Integer limit) -> Mongo::Collection::View
   def self.update: (Mongo::Collection collection, Hash[String, untyped] filter, Hash[String, untyped] change) -> void
   def self.delete: (Mongo::Collection collection, Hash[String, untyped] filter) -> void
   def self.count: (Mongo::Collection collection, Hash[String, untyped] filter) -> Integer

@@ -2562,15 +2562,15 @@ fn settle_clock_columns(files: &mut Vec<(String, String)>, app: &App) -> Result<
 
 /// `boot.rb` requires what a document's accessors and codec call, only for an app with a Mongoid model. Both Spinel and
 /// the ruby overlay call this, each for the `boot.rb` it wrote last.
-fn inject_mongoid_codec_require(files: &mut [(String, String)], app: &App) -> Result<(), String> {
+fn inject_mongoid_query_require(files: &mut [(String, String)], app: &App) -> Result<(), String> {
     const ANCHOR: &str = "require_relative \"runtime/json_column\"\n";
-    const REQUIRE: &str = "require_relative \"runtime/mongoid/codec\"\n";
+    const REQUIRE: &str = "require_relative \"runtime/mongoid/query\"\n";
     if !crate::lower::documents::is_document_app(app) {
         return Ok(());
     }
-    let (_, boot) = files.iter_mut().rfind(|(path, _)| path == "boot.rb").ok_or("boot.rb missing for the mongoid/codec require")?;
+    let (_, boot) = files.iter_mut().rfind(|(path, _)| path == "boot.rb").ok_or("boot.rb missing for the mongoid/query require")?;
     if !boot.contains(REQUIRE) {
-        let at = boot.find(ANCHOR).ok_or("boot.rb missing the json_column require (mongoid/codec anchor)")?;
+        let at = boot.find(ANCHOR).ok_or("boot.rb missing the json_column require (mongoid/query anchor)")?;
         boot.insert_str(at + ANCHOR.len(), REQUIRE);
     }
     Ok(())
@@ -7803,7 +7803,7 @@ fn ruby_family_runtime_files(
     inject_array_column_require(&mut files, app)?;
     inject_hstore_column_require(&mut files)?;
     inject_active_record_encryption_require(&mut files, app)?;
-    inject_mongoid_codec_require(&mut files, app)?;
+    inject_mongoid_query_require(&mut files, app)?;
     // The overlay's json_column carries the store codec over ActiveSupport's own indifferent Hash, and the serialize
     // coders over CRuby's Psych.
     files.retain(|(p, _)| p != "runtime/json_store.rb" && p != "runtime/serialize_coders.rb");
@@ -15231,6 +15231,8 @@ fn spinel_files(app: &App, fixture: &Path, param_binds: bool, cruby: bool) -> Re
             ("runtime/ruby/mongoid/cast.rbs", "sig/runtime/mongoid/cast.rbs"),
             ("runtime/ruby/mongoid/codec.rb", "runtime/mongoid/codec.rb"),
             ("runtime/ruby/mongoid/codec.rbs", "sig/runtime/mongoid/codec.rbs"),
+            ("runtime/ruby/mongoid/query.rb", "runtime/mongoid/query.rb"),
+            ("runtime/ruby/mongoid/query.rbs", "sig/runtime/mongoid/query.rbs"),
             ("runtime/ruby/mongoid/store.rb", "runtime/mongoid/store.rb"),
             ("runtime/ruby/mongoid/store.rbs", "sig/runtime/mongoid/store.rbs"),
         ] {
@@ -15239,7 +15241,7 @@ fn spinel_files(app: &App, fixture: &Path, param_binds: bool, cruby: bool) -> Re
     } else {
         files.retain(|(p, _)| p != "runtime/mongo_driver.rb");
     }
-    inject_mongoid_codec_require(&mut files, app)?;
+    inject_mongoid_query_require(&mut files, app)?;
 
     // `store :col, coder: JSON`'s indifferent Hash and codec, only for an app that declares one, or whose documents hold one.
     if crate::lower::documents::is_document_app(app) || app.models.iter().any(|m| !crate::lower::serialize::json_store_columns(m).is_empty()) {
@@ -24360,14 +24362,16 @@ mod tests {
         // The adapter comes with `apply_mongoid_tree`, which the Ruby tree has here and the Spinel one gets later.
         const ADAPTER: [&str; 4] =
             ["runtime/mongoid/adapter.rb", "runtime/mongoid/document.rb", "sig/runtime/mongoid/adapter.rbs", "sig/runtime/mongoid/document.rbs"];
-        const SHIPPED: [&str; 8] = [
+        const SHIPPED: [&str; 10] = [
             "runtime/mongo_driver.rb",
             "runtime/mongoid/cast.rb",
             "runtime/mongoid/codec.rb",
+            "runtime/mongoid/query.rb",
             "runtime/mongoid/store.rb",
             "sig/runtime/mongo_driver.rbs",
             "sig/runtime/mongoid/cast.rbs",
             "sig/runtime/mongoid/codec.rbs",
+            "sig/runtime/mongoid/query.rbs",
             "sig/runtime/mongoid/store.rbs",
         ];
         for (fixture, expected) in [("fixtures/tiny-mongoid", &SHIPPED[..]), ("fixtures/tiny-blog", &[])] {
