@@ -225,6 +225,7 @@ fn tiny_blog_round_trips() {
         database_timeouts: Vec::new(),
         database_pool_sizes: Vec::new(),
         databases: Vec::new(),
+        mongoid: None,
         model_databases: Default::default(),
         database_refusals: Vec::new(),
         current_attribute_refusals: Vec::new(),
