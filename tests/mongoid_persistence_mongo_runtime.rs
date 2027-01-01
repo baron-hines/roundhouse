@@ -49,9 +49,16 @@ fn app() -> emit_and_run::Overlay {
     app
 }
 
-/// The recording's program, where every update and delete is printed as the driver gets it.
+/// The recording's program, where every update and delete is printed as the driver gets it. What stops one part is
+/// printed there, and the next goes on.
 fn program(main: &str) -> String {
     let (_, updates) = UPDATES.split_once("\n# == program\n").expect("the program");
+    const PART: &str = "puts \"\", \"== ";
+    let (helpers, parts) = updates.split_once(PART).expect("a part");
+    let parts = parts.split(PART).map(|part| {
+        format!("begin\n{PART}{part}\nrescue StandardError => e\n  puts \"  stopped by \" + e.class.name.to_s + \": \" + e.message.to_s\nend\n")
+    });
+    let updates = format!("{helpers}{}", parts.collect::<String>());
     format!(
         r##"require_relative "{main}"
 ActiveRecord.adapter = MongoAdapter

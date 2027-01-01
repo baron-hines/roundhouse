@@ -278,6 +278,8 @@ fn each_spelling_is_rewritten_into_one() {
     for (source, rewritten) in [
         ("Shipment.order_by(name: 1, rate: -1)", "Shipment.order(name: :asc, rate: :desc)"),
         ("Shipment.order(\"name desc\")", "Shipment.order(name: :desc)"),
+        // A field named again keeps its place and takes the later direction.
+        ("Shipment.order_by(\"rate asc, name asc, rate desc\")", "Shipment.order(rate: :desc, name: :asc)"),
         ("Shipment.skip(2)", "Shipment.offset(2)"),
         ("Shipment.find_by(name: \"x\")", "Shipment.find_by!(name: \"x\")"),
         ("Shipment.where(:rate.gt => 1.5, name: \"x\")", "Shipment.where(rate: { \"$gt\" => 1.5 }, name: \"x\")"),
@@ -325,7 +327,8 @@ fn a_criteria_is_followed_through_variables_scopes_and_self() {
 #[test]
 fn a_documents_own_scopes_and_methods_are_rewritten() {
     let model = "  scope :heavy, -> { where(:weight_tons.gt => 100).order_by(name: 1) }\n  def self.second_page = heavy.skip(10)\n  \
-                 def self.dear = gt(rate: 5)\n  def twin = self.class.where(name: name)\n  def self.skip(n) = n\n  def self.passed = skip(1)\n";
+                 def self.dear = gt(rate: 5)\n  def twin = self.class.where(name: name)\n  def self.skip(n) = n\n  def self.passed = skip(1)\n  \
+                 def lost = find_by(name: name)\n";
     let service = "class Queries\n  def query_0 = Shipment.heavy.find_by(name: \"x\")\nend\n";
     let app = app_with(model, &[("app/services/queries.rb", service)]);
     let shipment = &app.models[0];
@@ -336,7 +339,22 @@ fn a_documents_own_scopes_and_methods_are_rewritten() {
     assert_eq!(method("second_page"), "heavy.skip(10)");
     assert_eq!(method("dear"), "where(rate: { \"$gt\" => 5 })");
     assert_eq!(method("passed"), "skip(1)");
+    // `self` is a record here, not its class.
+    assert_eq!(method("lost"), "find_by(name: name)");
     assert_eq!(ruby(body(&app, 0)), "Shipment.heavy.find_by!(name: \"x\")");
+}
+
+/// A document is found by its short name from the module both are in, as Ruby finds it.
+#[test]
+fn a_document_in_a_module_is_found_from_inside_it() {
+    let fleet = "module Fleet\n  class Crate\n    include Mongoid::Document\n    field :name, type: String\n  end\nend\n";
+    let inside = "module Fleet\n  class Loader\n    def load = Crate.skip(1)\n  end\nend\n";
+    let outside = "class Queries\n  def query_0 = Crate.skip(1)\n  def query_1 = Fleet::Crate.skip(1)\nend\n";
+    let app = app_with("", &[("app/models/fleet/crate.rb", fleet), ("app/services/fleet/loader.rb", inside), ("app/services/queries.rb", outside)]);
+    let loader = app.library_classes.iter().find(|c| c.name.0.as_str() == "Fleet::Loader").expect("Fleet::Loader");
+    assert_eq!(ruby(&loader.methods().next().expect("load").body), "Crate.offset(1)");
+    assert_eq!(ruby(body(&app, 0)), "Crate.skip(1)");
+    assert_eq!(ruby(body(&app, 1)), "Fleet::Crate.offset(1)");
 }
 
 #[test]
@@ -388,6 +406,10 @@ fn anything_else_in_a_criteria_chain_is_refused_by_name() {
         ("Shipment.where(name: \"x\").reload", "`reload` of Shipment: it is not modeled"),
         ("Shipment.asc(:name)", "`asc` of Shipment: it is not modeled"),
         ("Shipment.joins(:port)", "`joins` of Shipment: it is not modeled"),
+        ("Shipment.none_of({ name: \"x\" })", "`none_of` of Shipment: it is not modeled"),
+        ("Shipment.includes(:port)", "`includes` of Shipment: it is not modeled"),
+        ("Shipment.where(name: \"x\").first!", "`first!` of Shipment: it is not modeled"),
+        ("Shipment.take", "`take` of Shipment: it is not modeled"),
         ("Shipment.where(:name.exists => true)", "`where` of Shipment: the operator `exists` is not modeled"),
         ("Shipment.where(name: { \"$regex\" => \"x\" })", "`where` of Shipment: the operator `$regex` is not modeled"),
         ("Shipment.where(name: /x/)", "`where` of Shipment: a Range or a Regexp for `name` is not modeled"),
@@ -412,12 +434,22 @@ fn anything_else_in_a_criteria_chain_is_refused_by_name() {
     }
 }
 
+/// By its type after analysis, where ingest left the call as it was written.
+#[test]
+fn a_query_ingest_did_not_know_is_refused_as_that() {
+    let app = app_with("  def self.every = all\n", &[("app/services/queries.rb", "class Queries\n  def query_0 = Shipment.every.skip(1)\nend\n")]);
+    assert_eq!(ruby(body(&app, 0)), "Shipment.every.skip(1)");
+    assert_eq!(refusals(app), ["`skip` of Shipment: what it is called on is not known to be a query where the source is read"]);
+}
+
 /// Neither Ruby's own loops nor a method the app gives the class.
 #[test]
 fn what_is_not_a_query_is_not_refused() {
     for body in ["Shipment.all.map { |s| s.name }", "Shipment.all.sum { |s| s.rate }", "[3, 1].min", "given.skip(1)", "Shipment.all.each { |s| s }"] {
         assert_eq!(refusals(app_of(&[body])), Vec::<String>::new(), "{body}");
     }
+    // SQL has an error of its own, and only that one.
+    assert_eq!(refusals(app_of(&["Shipment.where(\"name = 'x'\")"])), Vec::<String>::new());
     let found = refusals(app_with("  def self.sum(of) = of\n  def self.total = sum(1)\n", &[]));
     assert_eq!(found, Vec::<String>::new());
 }
@@ -473,6 +505,18 @@ fn a_chain_not_known_in_full_makes_no_query() {
     for (i, source) in bodies.iter().enumerate() {
         let built = try_build_document_query(body(&app, i), &documents, None);
         assert!(built.is_none(), "{source}: {built:?}");
+    }
+}
+
+/// Nor is one made where the class itself says otherwise: a scope every query has, or a method of a query's name.
+#[test]
+fn a_class_with_its_own_answer_makes_no_query() {
+    for (model, made) in [("", true), ("  default_scope -> { where(name: \"x\") }\n", false), ("  def self.first = nil\n", false)] {
+        let mut app = app_with(model, &[("app/services/queries.rb", "class Queries\n  def query_0 = Shipment.first\nend\n")]);
+        let mut analyzer = Analyzer::for_source(&app);
+        analyzer.analyze(&mut app);
+        let built = try_build_document_query(body(&app, 0), &app.schema, analyzer.class_registry());
+        assert_eq!(built.is_some(), made, "{model}: {built:?}");
     }
 }
 

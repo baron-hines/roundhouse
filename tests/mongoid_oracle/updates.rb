@@ -210,6 +210,10 @@ rescue StandardError => e
   puts "  raises " + e.class.name.to_s, e.message.to_s.gsub(/[0-9a-f]{24}/, "<id>")
 end
 
+def saved(document)
+  puts "  previous_changes of " + document.previous_changes.keys.inspect + ", changed " + document.changed.inspect
+end
+
 def refused
   yield
   puts "  raises nothing"
@@ -315,9 +319,6 @@ step("its list") { made.save }
 puts "", "== what the last save changed"
 last = crate
 last.update(name: "b", wt: 2)
-def saved(document)
-  puts "  previous_changes of " + document.previous_changes.keys.inspect + ", changed " + document.changed.inspect
-end
 saved(last)
 puts "  " + last.previous_changes["name"].inspect
 last.name = "c"
@@ -362,6 +363,7 @@ d.tags = d.tags + ["v"]
 step("assigned") { d.save }
 d.extra = { "b" => [1, 2], "c" => nil, "a" => 1 }
 step("a hash in another order") { d.save }
+d.name = "c".dup
 d.name << "!"
 step("a String, in place") { d.save }
 d.tags = [1, 2.0]

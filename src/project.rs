@@ -8877,7 +8877,7 @@ at_exit { Db.exec(\"DROP SCHEMA IF EXISTS \" + TEST_SCHEMA + \" CASCADE\") }\n";
     Ok(())
 }
 
-/// spin.toml's line for the driver. `.github/workflows/mongoid.yml` tests with the same one.
+/// spin.toml's line for the driver. `.forgejo/workflows/mongoid.yml` tests with the same one.
 const SPINEL_MONGO: &str = "mongo = { git = \"https://github.com/baron-hines/spinel-mongo\", ref = \"v0.3.1\" }";
 
 /// The tree of an app whose models are Mongoid's (`lower::documents::is_document_app`): its documents are in MongoDB,
