@@ -2007,6 +2007,10 @@ fn emit_spinel_with_param_binds_inner(app: &App, param_binds: bool, cruby: bool)
         .filter(|m| app.schema.tables.contains_key(&m.table.0))
         .map(|m| format!("{}._adapter_truncate", m.name.0.as_str()))
         .collect();
+    // Documents are in no table: the test file's own database is emptied.
+    if app.models.iter().any(|m| !m.storage.is_relational()) {
+        truncate_lines = vec!["Mongoid::Store.clear".to_string()];
+    }
     // A table with NO model still holds rows a test wrote, and
     // reloading fixtures on top of them is the same bug the shared list
     // above exists to prevent. campfire's `message_search_index` is the

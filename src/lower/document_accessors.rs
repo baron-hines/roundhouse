@@ -343,10 +343,26 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
     line!(
         "def _assign_attributes_hash(attributes)\nattributes.each {{ |name, value| _assign_mass_attribute(name.to_s, value) }} unless attributes.nil?\nnil\nend"
     );
+    // Mongoid's callbacks: those not given are the time of the insert, `updated_at` first.
+    let stamps = ["updated_at", "created_at"].map(|name| (name, stamped(model, table, name)));
+    if stamps.iter().any(|(_, stamped)| *stamped) {
+        line!("def fill_timestamps(creating)\nnow = ActiveSupport.now");
+        for (name, _) in stamps.iter().filter(|(_, stamped)| *stamped) {
+            line!("self.{name} = now if {STORED}({name:?}).nil?");
+        }
+        line!("nil\nend");
+    }
     line!("def update(attrs)\n_assign_attributes_hash(attrs)\nsave\nend");
     line!("def update!(attrs)\n_assign_attributes_hash(attrs)\nsave!\nend");
     src.push_str("end\n");
     src
+}
+
+/// Whether Mongoid sets the field when it inserts the document: `ingest::mongoid_model` adds the timestamps a
+/// `Mongoid::Timestamps` brings, which no `field` declares.
+fn stamped(model: &Model, table: &Table, name: &str) -> bool {
+    let declared = matches!(&model.storage, Storage::Document { types } if types.contains_key(&Symbol::from(name)));
+    !declared && table.columns.iter().any(|c| c.name.as_str() == name)
 }
 
 /// The signature of a method `source` wrote, by its name.
@@ -377,6 +393,7 @@ fn signature(model: &Model, table: &Table, name: &str) -> Ty {
         STORED => fn_sig(vec![(sym("name"), Ty::Str)], Ty::Untyped),
         WRITTEN => fn_sig(vec![], Ty::Array { elem: Ty::Str.into() }),
         "attributes" => fn_sig(vec![], Ty::Hash { key: Ty::Str.into(), value: Ty::Untyped.into() }),
+        "fill_timestamps" => fn_sig(vec![(sym("creating"), Ty::Bool)], Ty::Nil),
         APPLY_FIXED_DEFAULTS | APPLY_LATE_DEFAULTS => fn_sig(vec![], Ty::Nil),
         KEEP => fn_sig(vec![(sym("name"), Ty::Str), (sym("value"), Ty::Untyped)], Ty::Nil),
         "read_attribute_before_type_cast" => fn_sig(vec![(sym("name"), name_or_symbol())], Ty::Untyped),

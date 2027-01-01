@@ -7,6 +7,11 @@ module MongoDriver
   def self.id: (String text) -> BSON::ObjectId
   def self.open: (String uri) -> Mongo::Client
   def self.close: (Mongo::Client client) -> void
+  def self.new_id: () -> String
+  def self.database_name: (Mongo::Client client) -> String
+  def self.use: (Mongo::Client client, String name) -> Mongo::Client
+  def self.clear: (Mongo::Client client) -> void
+  def self.drop: (Mongo::Client client) -> void
   def self.collection: (Mongo::Client client, String name) -> Mongo::Collection
   def self.insert: (Mongo::Collection collection, BSON::Document doc) -> void
   def self.first: (Mongo::Collection collection, Hash[String, untyped] filter) -> BSON::Document?

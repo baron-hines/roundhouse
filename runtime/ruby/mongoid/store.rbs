@@ -3,6 +3,10 @@ module Mongoid
   module Store
     def self.configure: (String uri) -> void
     def self.close: () -> nil
+    def self.isolate: (String file) -> String
+    def self.name_part: (String text, Integer most) -> String
+    def self.clear: () -> nil
+    def self.drop_own: () -> nil
     def self.collection: (String name) -> Mongo::Collection
     def self.insert: (String name, BSON::Document doc) -> void
     def self.find_one: (String name, Hash[String, untyped] filter) -> BSON::Document?
@@ -28,6 +32,16 @@ module MongoDriver
   def self.open: (String uri) -> Mongo::Client
   %a{abstract}
   def self.close: (Mongo::Client client) -> void
+  %a{abstract}
+  def self.new_id: () -> String
+  %a{abstract}
+  def self.database_name: (Mongo::Client client) -> String
+  %a{abstract}
+  def self.use: (Mongo::Client client, String name) -> Mongo::Client
+  %a{abstract}
+  def self.clear: (Mongo::Client client) -> void
+  %a{abstract}
+  def self.drop: (Mongo::Client client) -> void
   %a{abstract}
   def self.collection: (Mongo::Client client, String name) -> Mongo::Collection
   %a{abstract}

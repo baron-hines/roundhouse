@@ -157,12 +157,8 @@ fn table_of(class: &ClassNode<'_>, name: Symbol) -> Table {
     key.nullable = false;
     key.primary_key = true;
     let mut columns = vec![key];
-    let (mut created, mut updated) = (false, false);
+    let (created, updated) = timestamps(class);
     for stmt in statements(class) {
-        for mixin in mixins(&stmt).unwrap_or_default() {
-            created |= matches!(mixin.as_str(), "Mongoid::Timestamps" | "Mongoid::Timestamps::Created");
-            updated |= matches!(mixin.as_str(), "Mongoid::Timestamps" | "Mongoid::Timestamps::Updated");
-        }
         let Some(Ok(field)) = own_call(&stmt).and_then(|call| field(&call)) else { continue };
         // A field declared again replaces the first, in its place, as in the Hash Mongoid keeps them in.
         match columns.iter_mut().find(|c| c.name == field.column.name) {
@@ -186,6 +182,13 @@ fn table_of(class: &ClassNode<'_>, name: Symbol) -> Table {
         virtual_module: None,
         view: None,
     }
+}
+
+/// Whether the class includes what sets `created_at`, and what sets `updated_at`.
+fn timestamps(class: &ClassNode<'_>) -> (bool, bool) {
+    let mixins: Vec<String> = statements(class).iter().flat_map(|stmt| mixins(stmt).unwrap_or_default()).collect();
+    let includes = |own: &str| mixins.iter().any(|mixin| mixin == "Mongoid::Timestamps" || mixin == own);
+    (includes("Mongoid::Timestamps::Created"), includes("Mongoid::Timestamps::Updated"))
 }
 
 /// A field, which holds nil until it is set.
@@ -307,10 +310,12 @@ fn column_type(declared: FieldType) -> ColumnType {
 }
 
 /// The type each declared field of `class` was given, by column. The key and the timestamps, which
-/// no `field` declares, are not in it.
+/// no `field` declares, are not in it, nor is a timestamp that one declares again as the Time it is: Mongoid still sets it.
 pub(super) fn declared_types(class: &ClassNode<'_>) -> IndexMap<Symbol, FieldType> {
+    let (created, updated) = timestamps(class);
+    let set = |name: &str| created && name == "created_at" || updated && name == "updated_at";
     let fields = statements(class).into_iter().filter_map(|stmt| own_call(&stmt).and_then(|call| field(&call)?.ok().map(|f| (f.column.name, f.declared))));
-    fields.collect()
+    fields.filter(|(name, ty)| !(*ty == FieldType::Time && set(name.as_str()))).collect()
 }
 
 /// A literal default as `Column::default` spells one, when it is of the field's own type.

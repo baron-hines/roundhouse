@@ -1,11 +1,12 @@
 //! What a document model (`Storage::Document`, `ingest::mongoid_model`)
 //! asks for that no target has yet.
 //!
-//! A document can be made and its fields read and written, on the ruby
-//! family (`lower::document_accessors`), but nothing saves or loads one.
-//! The analyzer types those calls as ActiveRecord's, so nothing else would
-//! say so. One error per model does, until there is a runtime for them;
-//! the rest name what stays unsupported after it.
+//! A document can be made, inserted, found by its id, listed and counted, on
+//! the ruby and spinel targets (`runtime/ruby/mongoid/document.rb`), and
+//! nothing updates, deletes or queries one. The analyzer types those calls as
+//! ActiveRecord's, so nothing else would say so. One error per model does,
+//! until there is a runtime for them; the rest name what stays unsupported
+//! after it.
 
 use crate::app::{App, IncludeGraph};
 use crate::diagnostic::{Diagnostic, DiagnosticKind};
@@ -30,6 +31,8 @@ const UNCOVERED: &[(&str, &[&str])] = &[
     // Their accessors keep a column's variable, which a field has not.
     ("encrypts", &["encrypts"]),
     ("has_json", &["has_json"]),
+    // Every read would return the documents it hides.
+    ("default_scope", &["default_scope"]),
 ];
 
 /// The query methods whose String argument is SQL.
@@ -59,7 +62,7 @@ const RUNTIME_METHODS: &[&str] = &[
     "_held_lock", "_hold_lock", "_invalidate_auto_cached_parents", "_json_columns", "_json_of", "_key_given", "_lock_row", "_merge_target",
     "_missing_attribute", "_move_lock", "_note_hydrated", "_note_hydrated_as_built", "_note_loaded", "_note_lock", "_note_reloaded",
     "_note_touch_saved", "_note_touched", "_note_unloaded", "_own_serializable_json", "_perform_create_or_update", "_polymorphic_type",
-    "_preload_as_group", "_primary_key_value", "_raise_readonly_record_error", "_read_attribute", "_reader_replaced", "_readonly_attributes",
+    "_preload_as_group", "_primary_key_value", "_raise_readonly_record_error", "_raise_unsaved", "_read_attribute", "_reader_replaced", "_readonly_attributes",
     "_reread_held_columns", "_restore_after_rollback", "_restore_attribute_and_unloaded", "_restore_kinds", "_restrict_dependent_destroy_error",
     "_rh_batch_peers", "_rh_clear_destroyed_associations", "_rh_decode_scalar_cell", "_rh_peer_detached_copy", "_rh_set_batch_peers", "_rolled_back",
     "_run_commit_callbacks", "_save_committed", "_save_in_list", "_seat_inverse_has_many", "_serializable_columns", "_serialized_attributes",
@@ -106,6 +109,9 @@ pub(crate) fn configuration_gaps_for_target(app: &App, target: crate::build_targ
         .collect()
 }
 
+/// What the error every document model has says of it.
+const NO_RUNTIME: &str = "not updated, deleted or queried yet, and only the ruby and spinel targets create and load one";
+
 pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
     if !is_document_app(app) {
         return Vec::new();
@@ -126,7 +132,7 @@ pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
                 let detail = format!("{name} and {} are both kept in `{}`: one collection has one model", first.name.0, model.table.0);
                 Diagnostic::unsupported(model.span, None, "Mongoid collection", detail)
             }
-            None => Diagnostic::unsupported(model.span, None, "Mongoid model", format!("{name} is not saved or loaded yet")),
+            None => Diagnostic::unsupported(model.span, None, "Mongoid model", format!("{name} is {NO_RUNTIME}")),
         });
         // What `ingest::mongoid_model` could not read of the class body, which says why on the statement it kept.
         for item in &model.body {
@@ -248,7 +254,7 @@ fn generated(method: &MethodDef, owner: &str, out: &mut Vec<Diagnostic>) {
 /// (`emit::futamura::routes`): the one at the model's class is on no route's path.
 pub(crate) fn report_no_runtime(app: &App, target: &str) {
     if app.models.iter().any(|m| !m.storage.is_relational()) {
-        crate::emit::diagnostics::report_unsupported(Span::synthetic(), target, "Mongoid", "documents are not saved or loaded yet");
+        crate::emit::diagnostics::report_unsupported(Span::synthetic(), target, "Mongoid", &format!("documents are {NO_RUNTIME}"));
     }
 }
 
@@ -287,9 +293,15 @@ fn uncovered(app: &App, expr: &Expr, own: Option<On<'_>>, documents: &[&Model], 
             if let Some(construct) = construct(method.as_str(), args) {
                 out.push(Diagnostic::unsupported(expr.span, None, construct, format!("`{method}` of a Mongoid document")));
             }
-            // Mongoid runs it before the lambda defaults, and `lower::create_block` after `new`.
-            if method.as_str() == "new" && block.is_some() && on.1 != Some(MethodReceiver::Instance) {
-                out.push(Diagnostic::unsupported(expr.span, None, "Mongoid", "a block given to `new` of a document"));
+            if on.1 != Some(MethodReceiver::Instance) && matches!(method.as_str(), "new" | "create" | "create!") {
+                // Mongoid runs it before the lambda defaults, and `lower::create_block` after `new`.
+                if block.is_some() {
+                    out.push(Diagnostic::unsupported(expr.span, None, "Mongoid", format!("a block given to `{method}` of a document")));
+                }
+                // One document each. ActiveRecord's lowering makes several, in a transaction.
+                if args.first().is_some_and(|arg| matches!(&*arg.node, ExprNode::Array { .. }) || matches!(&arg.ty, Some(Ty::Array { .. }))) {
+                    out.push(Diagnostic::unsupported(expr.span, None, "Mongoid", format!("a list given to `{method}` of a document")));
+                }
             }
         }
     }

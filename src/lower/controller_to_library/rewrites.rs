@@ -5475,6 +5475,11 @@ fn records_a_model(arg: &Expr) -> bool {
     if matches!(&*arg.node, ExprNode::Const { .. }) {
         return false;
     }
+    // A document's id is an object too, and has no `id` of its own.
+    let object_id = crate::schema::ColumnType::object_id_ty();
+    if arg.ty.as_ref().is_some_and(|t| t.peel_nilable() == &object_id) {
+        return false;
+    }
     fn is_record(t: &crate::ty::Ty) -> bool {
         match t {
             crate::ty::Ty::Class { .. } => true,
