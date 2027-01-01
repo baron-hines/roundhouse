@@ -49,6 +49,30 @@ class ShipmentTest < ActiveSupport::TestCase
     assert_raises(Mongoid::Errors::DocumentNotFound) { Shipment.find("nope") }
   end
 
+  test "updates a shipment" do
+    shipment = Shipment.create!(name: "Coal", cargo: "anthracite", rate: 1.5)
+    assert shipment.update(weight_tons: "80", rate: nil)
+    assert_not shipment.update(name: "")
+    assert_raises(Mongoid::Errors::Validations) { shipment.update!(cargo: "") }
+
+    found = Shipment.find(shipment.id)
+    assert_equal ["Coal", "anthracite", 80, nil], [found.name, found.cargo, found.weight_tons, found.rate]
+    assert_equal "Coal", shipment.reload.name
+    assert_not shipment.changed?
+  end
+
+  test "destroys and deletes a shipment" do
+    destroyed = Shipment.create!(name: "Coal", cargo: "anthracite")
+    deleted = Shipment.create!(name: "Steel", cargo: "beams")
+    assert destroyed.destroy
+    assert destroyed.destroyed?
+    assert_not destroyed.persisted?
+    assert_not destroyed.new_record?
+    assert deleted.delete
+    assert_equal 0, Shipment.count
+    assert_raises(Mongoid::Errors::DocumentNotFound) { deleted.reload }
+  end
+
   test "lists every shipment" do
     Shipment.create!(name: "Coal", cargo: "anthracite")
     Shipment.create!(name: "Steel", cargo: "beams")

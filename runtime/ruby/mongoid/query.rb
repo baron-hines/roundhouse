@@ -165,6 +165,14 @@ module MongoidQuery
     Mongoid::Store.exists?(name, filter, sort, skip)
   end
 
+  # Whether a document other than the one with `id` holds what `filter` says.
+  def self.taken?(name, filter, new_record, id)
+    asked = {}
+    filter.each { |field, value| asked[field] = value }
+    asked["_id"] = { "$ne" => id } unless new_record
+    exists?(name, asked, {}, 0)
+  end
+
   # Adds an equality to a filter. A second condition on one field does not replace the first.
   def self.narrow(filter, field, value)
     if filter.key?(field)
@@ -188,7 +196,7 @@ module MongoidQuery
       attributes.push(condition[0].to_s + condition[3].inspect)
     end
     found = Mongoid::Store.first(name, filter, sort, skip, limit)
-    raise Mongoid::Errors::DocumentNotFound.new(model, "", "{" + attributes.join(", ") + "}") if found.nil?
+    raise Mongoid::Errors::DocumentNotFound.new(model, "", "", "{" + attributes.join(", ") + "}") if found.nil?
     found
   end
 

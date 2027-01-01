@@ -14,9 +14,9 @@ module Mongoid
     def self.read: (String name, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, Integer limit, Array[String] fields) { (BSON::Document) -> void } -> void
     def self.exists?: (String name, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip) -> bool
     def self.each: (String name, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, Integer limit) { (BSON::Document) -> void } -> void
-    def self.update: (String name, BSON::ObjectId id, Hash[String, untyped] set, Hash[String, untyped] unset) -> void
+    def self.update: (String name, untyped id, Hash[String, untyped] set, Hash[String, untyped] unset) -> void
     def self.push: (String name, BSON::ObjectId id, String field, Hash[String, untyped] added, Hash[String, untyped] set) -> void
-    def self.delete: (String name, BSON::ObjectId id) -> void
+    def self.delete: (String name, untyped id) -> void
     def self.count: (String name, Hash[String, untyped] filter) -> Integer
     def self.distinct: (String name, String field, Hash[String, untyped] filter) -> Array[untyped]
   end

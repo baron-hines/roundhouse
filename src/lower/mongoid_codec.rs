@@ -18,6 +18,9 @@
 //!
 //! A record and a document share no Array or Hash, either way.
 //!
+//! What a record holds once its fields are read is what it is compared with when it is saved, so the defaults it then
+//! gets are changes, and its next update sends them.
+//!
 //! With them come the three reads of `Mongoid::Store` the runtime can't make without knowing the model:
 //! `self._adapter_all`, `self._adapter_find_by_id(id)` and `self._adapter_count`. `runtime/ruby/mongoid/document.rb` calls
 //! them where a row's model has those that send SQL.
@@ -29,7 +32,9 @@ use std::fmt::Write;
 
 use crate::dialect::{FieldType, MethodDef, Model};
 use crate::ident::{ClassId, Symbol};
-use crate::lower::document_accessors::{field_type, ivar, parse, APPLY_FIXED_DEFAULTS, APPLY_LATE_DEFAULTS, KEEP, STORED, WRITTEN};
+use crate::lower::document_accessors::{
+    field_type, ivar, parse, APPLY_FIXED_DEFAULTS, APPLY_LATE_DEFAULTS, CHANGED, HELD, KEEP, REMOVED, SETTLE, STORED, WRITTEN,
+};
 use crate::lower::model_to_library::fn_sig;
 use crate::lower::model_to_library::schema::model_declares_after_initialize;
 use crate::schema::{Column, Table};
@@ -38,6 +43,7 @@ use crate::ty::Ty;
 const ENCODE: &str = "__to_bson_document";
 const DECODE: &str = "__from_bson_document";
 const LOAD: &str = "__load_bson_document";
+const RELOAD: &str = "__reload_bson_document";
 const ALL: &str = "_adapter_all";
 const FIND: &str = "_adapter_find_by_id";
 const COUNT: &str = "_adapter_count";
@@ -67,7 +73,8 @@ pub(crate) const QUERIES: [&str; 4] = [QUERY, QUERY_FIRST, QUERY_BY, QUERY_FIND]
 
 /// Whether a document has a generated method or instance variable of this name, which the app then can't give it.
 pub(crate) fn is_generated(name: &str) -> bool {
-    matches!(name, ENCODE | DECODE | LOAD | APPLY_FIXED_DEFAULTS | APPLY_LATE_DEFAULTS | STORED | WRITTEN | KEEP | "__kept" | "__given")
+    matches!(name, ENCODE | DECODE | LOAD | RELOAD | APPLY_FIXED_DEFAULTS | APPLY_LATE_DEFAULTS | STORED | WRITTEN | KEEP | "__kept" | "__given")
+        || matches!(name, CHANGED | REMOVED | HELD | SETTLE)
         || QUERIES.contains(&name)
         || name.starts_with("__default_")
 }
@@ -78,7 +85,8 @@ fn load(model: &Model, col: &Column) -> String {
         FieldType::String => ("string", "value.is_a?(String)"),
         FieldType::Integer => ("held_integer", "value.is_a?(Integer)"),
         FieldType::Float => ("float", "value.is_a?(Float)"),
-        FieldType::BigDecimal => ("held_decimal", "value.is_a?(BSON::Decimal128)"),
+        // Kept as it came by either driver, so that a decimal read is told from one assigned (`HELD`).
+        FieldType::BigDecimal => ("held_decimal", "false"),
         FieldType::Boolean => ("boolean", "value == true || value == false"),
         FieldType::Time | FieldType::DateTime => ("time", "value.is_a?(Time)"),
         FieldType::Date => ("date", "value.is_a?(Time)"),
@@ -103,11 +111,16 @@ fn source(model: &Model, table: &Table) -> String {
         line!("when {:?}\n{}", col.name_in_database().as_str(), load(model, col));
     }
     line!("else @__kept[name] = MongoidCodec.kept(value)\nend\n@__written.push(name)\nend");
-    line!("{APPLY_FIXED_DEFAULTS}\n{APPLY_LATE_DEFAULTS}\nmark_persisted!\n_note_hydrated");
+    line!("mark_persisted!\n_note_hydrated\n{APPLY_FIXED_DEFAULTS}\n{APPLY_LATE_DEFAULTS}");
     if model_declares_after_initialize(model) {
         line!("after_initialize");
     }
     line!("nil\nend");
+    line!("def {RELOAD}(doc)");
+    for col in &table.columns {
+        line!("{} = nil", ivar(col));
+    }
+    line!("@__written.clear\n@__kept.clear\n{LOAD}(doc)\nend");
     // Mongoid's commands: neither a sort nor a limit is sent.
     let collection = table.name.as_str();
     line!("def self.{ALL}\nfound = []\nMongoid::Store.each({collection:?}, {{}}, {{}}, 0, 0) {{ |doc| found.push({DECODE}(doc)) }}\nfound\nend");

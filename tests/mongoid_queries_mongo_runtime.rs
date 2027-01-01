@@ -2,7 +2,8 @@
 //!
 //! `tests/mongoid_oracle/queries.rb` was run with Mongoid 9.1.1, which wrote
 //! `queries.expected`: what each query sends, finds and raises. An app with
-//! its files prints the same, one test for each part of it.
+//! its files prints the same, one test for each part of it. `uniqueness.rb`
+//! beside it does that for the validation that queries.
 //!
 //!   SPINEL_MONGO_REPO=https://github.com/baron-hines/spinel-mongo SPINEL_MONGO_REF=v0.3.1 \
 //!   ROUNDHOUSE_MONGO_TEST_URL=mongodb://127.0.0.1:27017 \
@@ -28,11 +29,13 @@ use mongoid_documents::{on_cruby_in, on_spin, tiny_mongoid};
 
 const QUERIES: &str = include_str!("mongoid_oracle/queries.rb");
 const RECORDED: &str = include_str!("mongoid_oracle/queries.expected");
+const UNIQUENESS: &str = include_str!("mongoid_oracle/uniqueness.rb");
+const UNIQUENESS_RECORDED: &str = include_str!("mongoid_oracle/uniqueness.expected");
 
-/// tiny-mongoid with the files of the recording.
+/// tiny-mongoid with the files of the recordings.
 fn app() -> emit_and_run::Overlay {
     let mut app = tiny_mongoid();
-    for section in QUERIES.split("\n# == ").skip(1) {
+    for section in [QUERIES, UNIQUENESS].iter().flat_map(|source| source.split("\n# == ").skip(1)) {
         let (path, source) = section.split_once('\n').expect("a section's name");
         if path != "program" {
             app = app.write(path, source);
@@ -41,9 +44,11 @@ fn app() -> emit_and_run::Overlay {
     app
 }
 
-/// The recording's program, where every query is printed as the driver gets it.
+/// The recordings' programs, where every query is printed as the driver gets it.
 fn program(main: &str) -> String {
     let (_, queries) = QUERIES.split_once("\n# == program\n").expect("the program");
+    // What it defines, the first one has.
+    let (_, uniqueness) = UNIQUENESS.split_once("\n# == program\n").and_then(|(_, rest)| rest.split_once("\ninsert(")).expect("the program");
     format!(
         r##"require_relative "{main}"
 ActiveRecord.adapter = MongoAdapter
@@ -102,6 +107,7 @@ module MongoDriver
 end
 
 {queries}
+insert({uniqueness}
 "##
     )
 }
@@ -160,11 +166,22 @@ fn part<'a>(text: &'a str, name: &str) -> Vec<&'a str> {
     found
 }
 
+/// Of a query `uniqueness:` makes, the recording has the filter alone.
+fn asked(line: &str) -> String {
+    match line.strip_prefix("  find ") {
+        Some(query) => format!("  asked {}", query.rsplit_once('}').map_or(query, |(filter, _)| &query[..filter.len() + 1])),
+        None => line.to_string(),
+    }
+}
+
 fn compare(printed: Option<&str>, name: &str) {
     let Some(printed) = printed else { return };
-    let (printed, recorded) = (part(printed, name), part(RECORDED, name));
+    let (printed, recorded) = match name.starts_with("uniqueness") {
+        true => (part(printed, name).into_iter().map(asked).collect(), part(UNIQUENESS_RECORDED, name)),
+        false => (part(printed, name).into_iter().map(String::from).collect::<Vec<_>>(), part(RECORDED, name)),
+    };
     for (i, line) in recorded.iter().enumerate() {
-        assert_eq!(printed.get(i), Some(line), "line {} of `{name}`, after:\n{}", i + 1, recorded[i.saturating_sub(4)..i].join("\n"));
+        assert_eq!(printed.get(i).map(String::as_str), Some(*line), "line {} of `{name}`, after:\n{}", i + 1, recorded[i.saturating_sub(4)..i].join("\n"));
     }
     assert_eq!(printed.len(), recorded.len(), "`{name}` goes on: {:?}", &printed[recorded.len()..]);
 }
@@ -216,10 +233,15 @@ constructs! {
     casts_to_array: "casts to Array",
     casts_to_hash: "casts to Hash",
     values_of_a_request: "values of a request",
+    uniqueness_of_a_new_document: "uniqueness of a new document",
+    uniqueness_of_a_stored_document: "uniqueness of a stored document",
+    uniqueness_in_a_scope: "uniqueness in a scope",
+    uniqueness_with_nil_and_blank_allowed: "uniqueness with nil and blank allowed",
+    uniqueness_of_each_type: "uniqueness of each type",
 }
 
 #[test]
-fn every_part_of_the_recording_has_a_test() {
-    let recorded: Vec<&str> = parts(RECORDED).into_iter().map(|(name, _)| name).collect();
+fn every_part_of_the_recordings_has_a_test() {
+    let recorded: Vec<&str> = parts(RECORDED).into_iter().chain(parts(UNIQUENESS_RECORDED)).map(|(name, _)| name).collect();
     assert_eq!(recorded, PARTS);
 }

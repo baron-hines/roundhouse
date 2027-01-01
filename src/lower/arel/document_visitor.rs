@@ -19,7 +19,7 @@ use super::build::column_name_arg;
 use super::document::{Chain, Document, Documents, entries, operators};
 use super::ir::{ColRef, ColumnSpec, CompareOp, Direction, DocumentQuery, LimitSpec, Order, Predicate, Value};
 use crate::dialect::FieldType;
-use crate::expr::{Expr, ExprNode, Literal};
+use crate::expr::{Expr, ExprNode, GENERATED_CONST_REF, Literal};
 use crate::ident::{ClassId, Symbol};
 use crate::ingest::mongoid_criteria::canonical;
 use crate::lower::mongoid_codec::{QUERY, QUERY_BY, QUERY_FIND, QUERY_FIRST};
@@ -60,9 +60,9 @@ impl DocumentVisitor<'_> {
                 ("find", [id]) => {
                     let chain = one()?;
                     let args = vec![filter(at, &chain)?, sort(at, &chain), skip(at, &chain.query), limit(at, &chain.query), id.clone()];
-                    return Some(answer(self.of_class(at, &chain, QUERY_FIND, args)));
+                    return Some(answer(of_class(expr, QUERY_FIND, args)));
                 }
-                ("find_by!", [asked]) => return self.find_by(at, one()?, asked),
+                ("find_by!", [asked]) => return find_by(expr, one()?, asked),
                 ("exists?", [id]) if !matches!(&*id.node, ExprNode::Hash { .. } | ExprNode::Lit { .. }) => {
                     let chain = one()?;
                     let args = vec![collection(at, &chain), filter(at, &chain)?, sort(at, &chain), skip(at, &chain.query), id.clone()];
@@ -77,11 +77,11 @@ impl DocumentVisitor<'_> {
         let page = || [sort(at, &chain), skip(at, query), limit(at, query)];
         Some(match &query.select.columns {
             ColumnSpec::All if query.select.single_record => {
-                answer(self.of_class(at, &chain, QUERY_FIRST, vec![conditions, sort(at, &chain), skip(at, query)]))
+                answer(of_class(expr, QUERY_FIRST, vec![conditions, sort(at, &chain), skip(at, query)]))
             }
             ColumnSpec::All => {
                 let args = [conditions].into_iter().chain(page()).collect();
-                let found = self.of_class(at, &chain, QUERY, args);
+                let found = of_class(expr, QUERY, args);
                 let expr = if query.reversed { send(at, Some(found), "reverse", Vec::new()) } else { found };
                 Call { expr, criteria: chain.open, paged: query.skip.is_some() || query.select.limit.is_some() }
             }
@@ -102,34 +102,39 @@ impl DocumentVisitor<'_> {
             _ => return None,
         })
     }
+}
 
-    /// The equalities go as the source has them, which the error names, and are cast as the query is sent.
-    fn find_by(&self, at: Span, mut chain: Chain<'_>, asked: &Expr) -> Option<Call> {
-        let mut equalities = Vec::new();
-        for entry in entries(asked)? {
-            let (name, value) = entry;
-            if operators(value).is_some() || matches!(&*value.node, ExprNode::Hash { .. }) {
-                chain.conditions(std::slice::from_ref(entry))?;
-                continue;
-            }
-            let field = chain.field(&column_name_arg(name)?)?;
-            // Refused here, where it is known to be.
-            cast(value, chain.document.field_type(chain.document.column(&field)))?;
-            let label = match &*name.node {
-                ExprNode::Lit { value: Literal::Str { value } } => format!("{value:?} => "),
-                _ => format!("{}: ", column_name_arg(name)?),
-            };
-            let ty = caster(chain.document.field_type(chain.document.column(&field)));
-            equalities.push(array(at, vec![text(at, &label), stored(at, &chain, &field), text(at, ty), value.clone()]));
+/// The equalities go as the source has them, which the error names, and are cast as the query is sent.
+fn find_by(expr: &Expr, mut chain: Chain<'_>, asked: &Expr) -> Option<Call> {
+    let at = expr.span;
+    let mut equalities = Vec::new();
+    for entry in entries(asked)? {
+        let (name, value) = entry;
+        if operators(value).is_some() || matches!(&*value.node, ExprNode::Hash { .. }) {
+            chain.conditions(std::slice::from_ref(entry))?;
+            continue;
         }
-        let args = vec![filter(at, &chain)?, sort(at, &chain), skip(at, &chain.query), limit(at, &chain.query), array(at, equalities)];
-        Some(answer(self.of_class(at, &chain, QUERY_BY, args)))
+        let field = chain.field(&column_name_arg(name)?)?;
+        // Refused here, where it is known to be.
+        cast(value, chain.document.field_type(chain.document.column(&field)))?;
+        let label = match &*name.node {
+            ExprNode::Lit { value: Literal::Str { value } } => format!("{value:?} => "),
+            _ => format!("{}: ", column_name_arg(name)?),
+        };
+        let ty = caster(chain.document.field_type(chain.document.column(&field)));
+        equalities.push(array(at, vec![text(at, &label), stored(at, &chain, &field), text(at, ty), value.clone()]));
     }
+    let args = vec![filter(at, &chain)?, sort(at, &chain), skip(at, &chain.query), limit(at, &chain.query), array(at, equalities)];
+    Some(answer(of_class(expr, QUERY_BY, args)))
+}
 
-    fn of_class(&self, at: Span, chain: &Chain<'_>, method: &str, args: Vec<Expr>) -> Expr {
-        let path = chain.document.name.0.as_str().split("::").map(Symbol::from).collect();
-        send(at, Some(Expr::new(at, ExprNode::Const { path })), method, args)
+/// On the constant the chain starts with, which names the class where the source is.
+fn of_class(expr: &Expr, method: &str, args: Vec<Expr>) -> Expr {
+    let mut class = expr;
+    while let ExprNode::Send { recv: Some(recv), .. } = &*class.node {
+        class = recv;
     }
+    send(expr.span, Some(class.clone()), method, args)
 }
 
 fn answer(expr: Expr) -> Call {
@@ -332,8 +337,15 @@ fn is_no_value(ty: &Ty) -> bool {
     }
 }
 
+/// One the source does not have at `at`.
+fn constant(at: Span, path: Vec<Symbol>) -> Expr {
+    let mut constant = Expr::new(at, ExprNode::Const { path });
+    constant.decisions |= GENERATED_CONST_REF;
+    constant
+}
+
 fn runtime(at: Span, method: &str, args: Vec<Expr>) -> Expr {
-    send(at, Some(Expr::new(at, ExprNode::Const { path: vec![Symbol::from(RUNTIME)] })), method, args)
+    send(at, Some(constant(at, vec![Symbol::from(RUNTIME)])), method, args)
 }
 
 fn send(at: Span, recv: Option<Expr>, method: &str, args: Vec<Expr>) -> Expr {

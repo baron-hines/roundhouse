@@ -355,22 +355,24 @@ fn views_and_tests_are_rewritten() {
     calls(&app.test_modules[0].tests[0].body, &mut found);
     assert!(found.iter().any(|m| m == "order") && found.iter().any(|m| m == "offset"), "{found:?}");
     assert!(!found.iter().any(|m| m == "order_by" || m == "skip"), "{found:?}");
-    let refused = refusals(app);
-    assert_eq!(refused, ["`order` of Shipment: no target runs this query yet", "`offset` of Shipment: no target runs this query yet"]);
+    assert_eq!(refusals(app), Vec::<String>::new());
 }
 
-/// Each query in scope is an error until a target runs it, one for each call. Not those the document runtime has.
+/// The ruby and spinel targets run each query in scope. One whose answer is no list, or is asked what only a criteria
+/// answers, is an error, one for each call.
 #[test]
-fn a_query_read_in_full_is_refused_until_a_target_runs_it() {
-    let all: Vec<&str> = recorded().iter().map(|(query, _)| *query).collect();
-    for query in all {
-        let found = refusals(app_of(&[query]));
-        let runtimes = matches!(query, "Shipment.all" | "Shipment.count") || query.starts_with("Shipment.find(");
-        assert_eq!(found.is_empty(), runtimes, "{query}: {found:?}");
-        assert!(found.iter().all(|f| f.ends_with("no target runs this query yet")), "{query}: {found:?}");
+fn a_query_read_in_full_is_no_error() {
+    for (query, _) in recorded() {
+        assert_eq!(refusals(app_of(&[query])), Vec::<String>::new(), "{query}");
     }
-    let chain = refusals(app_of(&["Shipment.where(name: \"x\").order_by(name: 1).limit(2)"]));
-    assert_eq!(chain.len(), 3, "{chain:?}");
+    for query in [
+        "Shipment.where(name: \"x\").order_by(name: 1).limit(given)",
+        "Shipment.where(name: 1..2).order_by(name: 1).to_a",
+        "given = Shipment.limit(2)\n    given.size",
+        "given = Shipment.where(name: \"x\").to_a\n    Shipment.where(name: given.first).unknown",
+    ] {
+        assert!(!refusals(app_of(&[query])).is_empty(), "{query}");
+    }
 }
 
 #[test]
@@ -380,6 +382,10 @@ fn anything_else_in_a_criteria_chain_is_refused_by_name() {
         ("Shipment.where(name: \"x\").or(name: \"y\")", "`or` of Shipment: it is not modeled"),
         ("Shipment.where(name: \"x\").sum(:rate)", "`sum` of Shipment: it is not modeled"),
         ("Shipment.where(name: \"x\").delete_all", "`delete_all` of Shipment: it is not modeled"),
+        ("Shipment.delete_all", "`delete_all` of Shipment: it is not modeled"),
+        ("Shipment.destroy_all", "`destroy_all` of Shipment: it is not modeled"),
+        ("Shipment.update_all(name: \"x\")", "`update_all` of Shipment: it is not modeled"),
+        ("Shipment.where(name: \"x\").reload", "`reload` of Shipment: it is not modeled"),
         ("Shipment.asc(:name)", "`asc` of Shipment: it is not modeled"),
         ("Shipment.joins(:port)", "`joins` of Shipment: it is not modeled"),
         ("Shipment.where(:name.exists => true)", "`where` of Shipment: the operator `exists` is not modeled"),

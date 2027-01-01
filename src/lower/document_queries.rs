@@ -42,11 +42,19 @@ const UNMODELED: &[&str] = &[
     "third_to_last", "third_to_last!", "unscoped", "unwind", "with_size", "with_type", "without", "without_options",
     // ActiveRecord's.
     "average", "extending", "find_each", "find_in_batches", "having", "ids", "in_batches", "in_order_of", "invert_where", "joins", "left_joins",
-    "left_outer_joins", "maximum", "minimum", "preload", "references", "reselect", "reverse_order", "rewhere", "select", "sole", "unscope",
+    "left_outer_joins", "maximum", "touch_all", "delete_by", "destroy_by",
+    // Writes to every document that matches.
+    "delete_all", "destroy_all", "update_all",
+    "minimum", "preload", "references", "reselect", "reverse_order", "rewhere", "select", "sole", "unscope",
 ];
 
-/// Writes to every document a criteria matches. On the class itself they are `lower::documents`' to speak for.
-const WRITES: &[&str] = &["delete", "delete_all", "destroy", "destroy_all", "update", "update_all"];
+/// Writes to every document a criteria matches, and not one on the class itself.
+const WRITES: &[&str] = &["build", "create", "create!", "delete", "destroy", "new", "update"];
+
+/// What a criteria answers of itself, which an Array has not. A document or its class may have one of its own.
+const OF_A_CRITERIA: &[&str] = &[
+    "cache_key", "cache_version", "klass", "load", "loaded?", "options", "records", "reload", "reset", "selector", "to_sql", "values",
+];
 
 /// Written by the rewrite as another method, so one still here was on something ingest did not know was a criteria.
 const REWRITTEN: &[&str] = &["order_by", "skip", "find_by", "gt", "gte", "lt", "lte", "ne", "in", "any_in", "nin"];
@@ -125,6 +133,7 @@ pub(crate) fn runtime() -> ClassInfo {
         ("count", Ty::Int),
         ("exists?", Ty::Bool),
         ("id_exists?", Ty::Bool),
+        ("taken?", Ty::Bool),
         ("pluck", list(Ty::Untyped)),
         ("pluck_rows", list(list(Ty::Untyped))),
         ("distinct", list(Ty::Untyped)),
@@ -212,7 +221,7 @@ impl Ledger<'_> {
 fn refusal(recv: Option<&Expr>, method: &str, args: &[Expr], block: bool) -> Option<String> {
     // On the class itself, or `self` of its own methods.
     let on_class = recv.is_none_or(|recv| matches!(&*recv.node, ExprNode::Const { .. } | ExprNode::SelfRef));
-    if UNMODELED.contains(&method) || !on_class && WRITES.contains(&method) {
+    if UNMODELED.contains(&method) || !on_class && (WRITES.contains(&method) || OF_A_CRITERIA.contains(&method)) {
         return Some("it is not modeled".to_string());
     }
     let call = match canonical(method, args) {
