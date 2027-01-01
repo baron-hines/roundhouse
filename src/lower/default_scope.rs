@@ -63,7 +63,8 @@ fn declarations(model: &Model) -> impl Iterator<Item = &Expr> {
 
 /// A claim belongs to the declaration the relation actually uses.
 pub(crate) fn claims(model: &Model, expr: &Expr) -> bool {
-    declarations(model).any(|decl| std::ptr::eq(decl, expr)) && default_scope(model).is_some()
+    // `lower::documents` speaks for a document's.
+    declarations(model).any(|decl| std::ptr::eq(decl, expr)) && (default_scope(model).is_some() || !model.storage.is_relational())
 }
 
 /// The scopes [`name_relation_scopes`] adds, numbered in source order.

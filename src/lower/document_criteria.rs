@@ -76,6 +76,29 @@ struct Plan {
     used: HashSet<ClassId>,
 }
 
+impl Plan {
+    /// A call is known by its method's name alone, so what one method of a name takes the others do.
+    fn share(&mut self) {
+        let mut also = Vec::new();
+        for holder in &self.criteria {
+            let Holder::Local(body, name) = holder else { continue };
+            let role = &self.roles[*body];
+            let (Some(method), Some(place)) = (&role.method, role.params.iter().position(|param| param == name)) else { continue };
+            also.extend(self.bodies[method].iter().filter_map(|body| Some(Holder::Local(*body, self.roles[*body].params.get(place)?.clone()))));
+        }
+        self.criteria.extend(also);
+    }
+
+    fn takes(&self, method: &Symbol, place: usize) -> bool {
+        self.bodies.get(method).is_some_and(|bodies| {
+            bodies.iter().any(|body| {
+                let name = self.roles[*body].params.get(place);
+                name.is_some_and(|name| self.criteria.contains(&Holder::Local(*body, name.clone())))
+            })
+        })
+    }
+}
+
 /// The class of a document's criteria.
 pub(crate) fn class_name(document: &ClassId) -> ClassId {
     ClassId(Symbol::from(format!("{}Criteria", document.0)))
@@ -92,13 +115,14 @@ pub(super) fn run(app: &mut App, documents: &Documents) -> Result<bool, Vec<Diag
     loop {
         let (mut found, mut refused) = (Found::default(), Vec::new());
         each_body(app, &mut |i, owner, body| {
-            let mut pass = Pass { documents, plan: &plan, body: i, owner, known: assigned(body, &plan.roles[i]), found: &mut found, refused: &mut refused, changed: false };
+            let mut pass = Pass { documents, plan: &plan, body: i, owner, known: assigned(body, &plan.roles[i]), found: &mut found, refused: &mut refused, changed: false, answers: false };
             pass.body(&mut body.clone());
         });
         let before = (plan.criteria.len(), plan.under.len(), plan.used.len());
         plan.criteria.extend(found.criteria);
         plan.under.extend(found.under);
         plan.used.extend(found.used);
+        plan.share();
         if before != (plan.criteria.len(), plan.under.len(), plan.used.len()) {
             continue;
         }
@@ -111,7 +135,7 @@ pub(super) fn run(app: &mut App, documents: &Documents) -> Result<bool, Vec<Diag
     let mut rewrite = |owner: Option<&ClassId>, body: &mut Expr| {
         let known = assigned(body, &plan.roles[i]);
         let (mut found, mut refused) = (Found::default(), Vec::new());
-        let mut pass = Pass { documents, plan: &plan, body: i, owner, known, found: &mut found, refused: &mut refused, changed: false };
+        let mut pass = Pass { documents, plan: &plan, body: i, owner, known, found: &mut found, refused: &mut refused, changed: false, answers: false };
         pass.body(body);
         changed |= pass.changed;
         i += 1;
@@ -119,6 +143,9 @@ pub(super) fn run(app: &mut App, documents: &Documents) -> Result<bool, Vec<Diag
     super::for_each_sided_hook_body(app, &mut |owner, _, body| rewrite(owner, body));
     super::for_each_view_and_test_body(app, &mut |body| rewrite(None, body));
     changed |= declare(app, documents, &plan, &scoped);
+    if changed {
+        retype(app, documents, &plan);
+    }
     Ok(changed)
 }
 
@@ -220,6 +247,8 @@ struct Pass<'a> {
     found: &'a mut Found,
     refused: &'a mut Vec<Diagnostic>,
     changed: bool,
+    /// Whether what the body answers is a criteria.
+    answers: bool,
 }
 
 /// What a call on a criteria is.
@@ -240,7 +269,9 @@ impl<'a> Pass<'a> {
         self.found.criteria.extend(held);
         let role = self.role();
         let answers = role.method.as_ref().is_some_and(|name| self.plan.criteria.contains(&Holder::Answer(name.clone())));
-        if role.scope || answers {
+        // Another method of the same name may answer something else.
+        self.answers = role.scope || answers && self.may_give_query(body);
+        if self.answers {
             self.tail(body);
         } else {
             self.rewrite(body, true);
@@ -270,6 +301,15 @@ impl<'a> Pass<'a> {
         walk(self, body, &mut given);
         let role = self.role();
         given.into_iter().filter(|(name, all)| *all && !role.params.contains(name)).map(|(name, _)| Holder::Local(self.body, name)).collect()
+    }
+
+    fn may_give_query(&self, expr: &Expr) -> bool {
+        match &*expr.node {
+            ExprNode::Seq { exprs } => exprs.last().is_some_and(|last| self.may_give_query(last)),
+            ExprNode::If { then_branch, else_branch, .. } => self.may_give_query(then_branch) || self.may_give_query(else_branch),
+            ExprNode::Return { value } => self.may_give_query(value),
+            _ => self.source(expr).is_some(),
+        }
     }
 
     fn is_query(&self, expr: &Expr) -> bool {
@@ -357,6 +397,10 @@ impl<'a> Pass<'a> {
             self.children(expr);
             return;
         }
+        if self.answers && let ExprNode::Return { value } = &mut *expr.node {
+            self.tail(value);
+            return;
+        }
         if let ExprNode::Assign { target, value } | ExprNode::OpAssign { target, value, .. } = &mut *expr.node {
             let holder = match target {
                 LValue::Var { name, .. } => Some(Holder::Local(self.body, name.clone())),
@@ -402,7 +446,7 @@ impl<'a> Pass<'a> {
             }
             for (i, arg) in args.iter_mut().enumerate() {
                 // Of a list only: what else an argument is, the method may take in another call.
-                if self.takes_criteria(method, i) && self.source(arg).is_some() {
+                if self.plan.takes(method, i) && self.source(arg).is_some() {
                     self.hold(arg, "an argument");
                 } else {
                     self.rewrite(arg, true);
@@ -414,15 +458,6 @@ impl<'a> Pass<'a> {
             return;
         }
         expr.node.for_each_child_mut(&mut |child: &mut Expr| self.rewrite(child, true));
-    }
-
-    fn takes_criteria(&self, method: &Symbol, place: usize) -> bool {
-        self.plan.bodies.get(method).is_some_and(|bodies| {
-            bodies.iter().any(|body| {
-                let name = self.plan.roles[*body].params.get(place);
-                name.is_some_and(|name| self.plan.criteria.contains(&Holder::Local(*body, name.clone())))
-            })
-        })
     }
 
     /// What `expr` reads that may hold a criteria, by its type, and of which document.
@@ -770,9 +805,48 @@ fn declare(app: &mut App, documents: &Documents, plan: &Plan, scoped: &HashMap<C
     changed
 }
 
+/// The first analysis wrote what it found in the signatures, where a criteria was a relation.
+fn retype(app: &mut App, documents: &Documents, plan: &Plan) {
+    fn held(ty: &Ty, documents: &Documents, criteria: bool) -> Ty {
+        match ty {
+            Ty::Relation { of } if documents.iter().any(|document| &document.name == of) => match criteria {
+                true => Ty::Class { id: class_name(of), args: vec![].into() },
+                false => Ty::Array { elem: Ty::Class { id: of.clone(), args: vec![].into() }.into() },
+            },
+            Ty::Union { variants } => {
+                let mut kept: Vec<Ty> = Vec::new();
+                for variant in variants.iter().map(|ty| held(ty, documents, criteria)) {
+                    if !kept.contains(&variant) {
+                        kept.push(variant);
+                    }
+                }
+                if kept.len() == 1 { kept.remove(0) } else { Ty::Union { variants: kept.into() } }
+            }
+            _ => ty.clone(),
+        }
+    }
+    let retyped = |method: &mut MethodDef| {
+        let Some(Ty::Fn(signature)) = &mut method.signature else { return };
+        let params = signature.params.iter().enumerate().map(|(i, param)| {
+            crate::ty::Param { ty: held(&param.ty, documents, plan.takes(&method.name, i)).into(), ..param.clone() }
+        });
+        signature.params = params.collect::<Vec<_>>().into();
+        signature.ret = held(&signature.ret, documents, plan.criteria.contains(&Holder::Answer(method.name.clone()))).into();
+    };
+    app.library_classes.iter_mut().flat_map(|class| class.methods_mut()).for_each(retyped);
+    app.test_modules.iter_mut().flat_map(|module| &mut module.helpers).for_each(retyped);
+}
+
 fn method_of(scope: &Scope, class: &ClassId) -> MethodDef {
     let mut params = vec![Param::positional(Symbol::from(CURRENT))];
     params.extend(scope.params.iter().cloned());
+    let criteria = || Ty::Class { id: class_name(class), args: vec![].into() };
+    let mut signature = crate::ty::FnTy { params: Vec::new().into(), block: None, ret: criteria().into(), effects: Default::default() };
+    let typed = params.iter().enumerate().map(|(i, param)| {
+        let ty = if i == 0 { criteria() } else { Ty::Untyped };
+        crate::ty::Param { name: param.name.clone(), ty: ty.into(), kind: param.ty_kind() }
+    });
+    signature.params = typed.collect::<Vec<_>>().into();
     MethodDef {
         name: scope.name.clone(),
         receiver: MethodReceiver::Class,
@@ -783,7 +857,7 @@ fn method_of(scope: &Scope, class: &ClassId) -> MethodDef {
         block_param: None,
         name_span: scope.body.span,
         body: scope.body.clone(),
-        signature: None,
+        signature: Some(Ty::Fn(Box::new(signature))),
         effects: Default::default(),
         enclosing_class: Some(class.0.clone()),
         kind: crate::dialect::AccessorKind::Method,
