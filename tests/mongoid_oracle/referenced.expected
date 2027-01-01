@@ -364,6 +364,34 @@ Recorded by referenced.rb. Don't edit.
   sends find wagons {name: "a"}
   "_id name home_id"
 
+== keys not given
+ found
+  "home_id"
+ named
+  "keeper_id"
+ unread
+  "nobody_id"
+ ambiguous
+  raises Mongoid::Errors::AmbiguousRelationship: message: | Ambiguous associations ...
+ none
+  "_id"
+ keyed
+  "shed_id"
+ one
+  "home_id"
+ the belongs_to's own
+  ["_id home_id", "_id depot_ref"]
+ required: false
+  true
+ required: true beside optional: true
+  false
+ an unknown option
+  Class
+ dependent: :delete
+  raises Mongoid::Errors::InvalidDependentStrategy: message: | Invalid dependent strategy: delete.
+ a taken name
+  raises Mongoid::Errors::InvalidRelation: message: | Defining an association named 'attributes' is not allowed.
+
 == dependent destroy
   sends insert of_destroys {_id: an id, name: "o"}
   sends insert part_destroys {_id: an id, name: "p1", owner_id: O1}

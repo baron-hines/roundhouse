@@ -76,6 +76,39 @@ class Wagon
   belongs_to :home, class_name: "Yard", foreign_key: :home_id, inverse_of: :wagons, optional: true
 end
 
+# The key of a has_many that gives none. Mongoid takes it from the name of the belongs_to it finds.
+class Depot
+  include Mongoid::Document
+  has_many :found, class_name: "Crate"
+  has_many :named, class_name: "Crate", inverse_of: :keeper
+  has_many :unread, class_name: "Crate", inverse_of: :nobody
+  has_many :ambiguous, class_name: "Sack"
+  has_many :none, class_name: "Loose"
+  has_many :keyed, class_name: "Tin"
+  has_one :one, class_name: "Crate"
+end
+
+class Crate
+  include Mongoid::Document
+  belongs_to :home, class_name: "Depot", optional: true
+end
+
+class Sack
+  include Mongoid::Document
+  belongs_to :from, class_name: "Depot", optional: true
+  belongs_to :to, class_name: "Depot", optional: true
+end
+
+class Loose
+  include Mongoid::Document
+end
+
+# Its key is not the one its name gives.
+class Tin
+  include Mongoid::Document
+  belongs_to :shed, class_name: "Depot", foreign_key: :depot_ref, optional: true
+end
+
 # One owner and one owned class for each `dependent:`.
 %w[destroy delete_all nullify restrict_with_error restrict_with_exception].each do |how|
   name = how.camelize
@@ -110,7 +143,7 @@ def step(name)
   r = yield
   puts "  " + told(r)
 rescue StandardError => e
-  puts "  raises " + e.class.name + ": " + NAMES.reduce(e.message.lines.map(&:strip).reject(&:empty?).first(2).join(" | ")) { |m, (id, n)| m.gsub(id.to_s, n) }.gsub(/\h{24}/, "an id")
+  puts "  raises " + e.class.name + ": " + NAMES.reduce(e.message.lines.map(&:strip).reject(&:empty?).first(2).join(" | ")) { |m, (id, n)| m.gsub(id.to_s, n) }.gsub(/\h{24}/, "an id").gsub(/ #<.*/, " ...")
 end
 
 def told(r)
@@ -232,6 +265,16 @@ part "other names" do
   step("back") { Wagon.find_by(name: "a").home }
   step("optional") { named("W2", Wagon.new(name: "b")).save }
   step("the saved order") { Wagon.collection.find(name: "a").first.keys.join(" ") }
+end
+
+part "keys not given" do
+  %w[found named unread ambiguous none keyed one].each { |r| step(r) { Depot.relations[r].foreign_key } }
+  step("the belongs_to's own") { [Crate.fields.keys.join(" "), Tin.fields.keys.join(" ")] }
+  step("required: false") { Class.new { include Mongoid::Document; def self.name = "R1"; belongs_to :train, required: false }.new.valid? }
+  step("required: true beside optional: true") { Class.new { include Mongoid::Document; def self.name = "R2"; belongs_to :train, required: true, optional: true }.new.valid? }
+  step("an unknown option") { Class.new { include Mongoid::Document; def self.name = "R3"; has_many :cars, through: :trains } }
+  step("dependent: :delete") { Class.new { include Mongoid::Document; def self.name = "R4"; has_many :cars, dependent: :delete } }
+  step("a taken name") { Class.new { include Mongoid::Document; def self.name = "R5"; has_many :attributes } }
 end
 
 %w[destroy delete_all nullify restrict_with_error restrict_with_exception].each do |how|

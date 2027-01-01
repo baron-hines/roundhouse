@@ -1,0 +1,156 @@
+//! A document's `belongs_to`, `has_many` and `has_one` read into the same
+//! associations an ActiveRecord class's make, with the keys Mongoid uses
+//! (`tests/mongoid_oracle/referenced.expected`, "keys not given").
+
+use roundhouse::analyze::{diagnose, Analyzer};
+use roundhouse::diagnostic::{DiagnosticKind, Severity};
+use roundhouse::dialect::{Association, FieldType, Storage};
+use roundhouse::ingest::ingest_app_from_tree;
+use roundhouse::{App, ColumnType};
+
+fn app(files: &[(String, String)]) -> App {
+    ingest_app_from_tree(files.iter().map(|(path, text)| (path.into(), text.as_bytes().to_vec())).collect()).expect("ingest")
+}
+
+/// A document app with a model of each name and body.
+fn documents(models: &[(&str, &str)]) -> App {
+    let mut files = vec![
+        ("Gemfile".to_string(), "gem \"rails\"\ngem \"mongoid\"\n".to_string()),
+        ("config/mongoid.yml".to_string(), "test:\n  clients:\n    default:\n      uri: mongodb://127.0.0.1:27017/test\n".to_string()),
+    ];
+    files.extend(models.iter().map(|(name, body)| {
+        (format!("app/models/{}.rb", name.to_lowercase()), format!("class {name}\n  include Mongoid::Document\n{body}\nend\n"))
+    }));
+    app(&files)
+}
+
+/// The same models in ActiveRecord, over `schema`.
+fn records(schema: &str, models: &[(&str, &str)]) -> App {
+    let mut files = vec![
+        ("Gemfile".to_string(), "gem \"rails\"\n".to_string()),
+        ("db/schema.rb".to_string(), format!("ActiveRecord::Schema[8.1].define(version: 1) do\n{schema}\nend\n")),
+        ("app/models/application_record.rb".to_string(), "class ApplicationRecord < ActiveRecord::Base\n  primary_abstract_class\nend\n".to_string()),
+    ];
+    files.extend(models.iter().map(|(name, body)| {
+        (format!("app/models/{}.rb", name.to_lowercase()), format!("class {name} < ApplicationRecord\n{body}\nend\n"))
+    }));
+    app(&files)
+}
+
+fn associations(app: &App, model: &str) -> Vec<Association> {
+    let model = app.models.iter().find(|m| m.name.0.as_str() == model).expect("the model");
+    model.associations().cloned().collect()
+}
+
+fn key(app: &App, model: &str, relation: &str) -> String {
+    let found = associations(app, model).into_iter().find(|a| a.name().as_str() == relation).expect("the relation");
+    let (Association::BelongsTo { foreign_key, .. } | Association::HasMany { foreign_key, .. } | Association::HasOne { foreign_key, .. }) = found else {
+        panic!("{relation} has no key");
+    };
+    foreign_key.to_string()
+}
+
+/// What each relation is refused for.
+fn refusals(mut app: App) -> Vec<String> {
+    Analyzer::for_source(&app).analyze(&mut app);
+    let errors = diagnose(&app).into_iter().filter(|d| d.severity == Severity::Error);
+    errors
+        .filter_map(|d| match d.kind {
+            DiagnosticKind::Unsupported { construct, detail, .. } if construct.as_str() != "Mongoid model" => Some(format!("{construct}: {detail}")),
+            _ => None,
+        })
+        .collect()
+}
+
+const TRAIN: &str = "  has_many :cars, dependent: :destroy\n  has_one :engine, dependent: :nullify";
+const CAR: &str = "  belongs_to :train";
+const ENGINE: &str = "  belongs_to :train, optional: true";
+
+#[test]
+fn relations_read_as_their_active_record_twins() {
+    let schema = "  create_table :trains do |t|\n    t.string :number\n  end\n  create_table :cars do |t|\n    t.string :name\n    t.bigint :train_id\n  end\n  create_table :engines do |t|\n    t.bigint :train_id\n  end";
+    let models = [("Train", TRAIN), ("Car", CAR), ("Engine", ENGINE)];
+    let (ours, twin) = (documents(&models), records(schema, &models));
+    for (model, _) in models {
+        assert_eq!(associations(&ours, model), associations(&twin, model), "{model}");
+        assert!(!associations(&ours, model).is_empty(), "{model}");
+    }
+}
+
+#[test]
+fn a_belongs_to_adds_its_key_where_it_is_declared() {
+    let app = documents(&[
+        ("Train", "  field :number, type: String"),
+        ("Car", "  include Mongoid::Timestamps\n  field :name, type: String\n  belongs_to :train\n  belongs_to :home, class_name: \"Train\", foreign_key: :base_id, optional: true\n  field :tons, type: Integer"),
+    ]);
+    let table = app.schema.tables.values().find(|t| t.name.as_str() == "cars").expect("the collection");
+    let columns: Vec<&str> = table.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(columns, ["id", "name", "train_id", "base_id", "tons", "updated_at", "created_at"]);
+    let keys = table.columns.iter().filter(|c| c.name.as_str().ends_with("_id"));
+    assert!(keys.clone().count() == 2 && keys.clone().all(|c| c.col_type == ColumnType::ObjectId && c.nullable));
+    let car = app.models.iter().find(|m| m.name.0.as_str() == "Car").unwrap();
+    let Storage::Document { types } = &car.storage else { panic!("no document") };
+    assert_eq!(types.iter().find(|(name, _)| name.as_str() == "train_id").map(|(_, ty)| *ty), Some(FieldType::ObjectId));
+}
+
+#[test]
+fn a_key_not_given_is_named_for_the_other_sides_belongs_to() {
+    let app = documents(&[
+        ("Depot", "  has_many :found, class_name: \"Crate\"\n  has_many :named, class_name: \"Crate\", inverse_of: :keeper\n  has_one :one, class_name: \"Crate\"\n  has_many :written, class_name: \"Crate\", foreign_key: :home_id"),
+        ("Crate", "  belongs_to :home, class_name: \"Depot\", optional: true"),
+    ]);
+    let keys = ["found", "named", "one", "written"].map(|relation| key(&app, "Depot", relation));
+    assert_eq!(keys, ["home_id", "keeper_id", "home_id", "home_id"]);
+}
+
+/// `config.active_record` says nothing to Mongoid.
+#[test]
+fn an_owner_is_required_whatever_active_record_is_told() {
+    let source = "module App\n  class Application < Rails::Application\n    config.load_defaults 8.1\n    config.active_record.belongs_to_required_by_default = false\n  end\nend\n";
+    let text = |t: &str| t.to_string();
+    let app = app(&[
+        (text("Gemfile"), text("gem \"rails\"\ngem \"mongoid\"\n")),
+        (text("config/mongoid.yml"), text("test:\n  clients:\n    default:\n      uri: mongodb://127.0.0.1:27017/test\n")),
+        (text("config/application.rb"), text(source)),
+        (text("app/models/train.rb"), text("class Train\n  include Mongoid::Document\nend\n")),
+        (text("app/models/car.rb"), text("class Car\n  include Mongoid::Document\n  belongs_to :train\nend\n")),
+    ]);
+    assert!(matches!(associations(&app, "Car").as_slice(), [Association::BelongsTo { optional: false, .. }]));
+}
+
+#[test]
+fn what_is_not_read_says_why() {
+    let other = ("Port", "  belongs_to :shipment, optional: true\n  belongs_to :next, class_name: \"Shipment\", optional: true");
+    let refused = |line: &str| refusals(documents(&[("Shipment", line), other]));
+    for (line, construct, why) in [
+        ("  has_many :ports, through: :lines", "has_many", "`through:` of `ports`"),
+        ("  has_many :ports, dependent: :delete", "has_many", "`dependent:` of `ports`"),
+        ("  has_many :ports, -> { where(name: \"a\") }", "has_many", "its options are not written out"),
+        ("  has_many :ports, order: :name.asc", "has_many", "`order:` of `ports`"),
+        ("  has_many(:ports) { def big = where(big: true) }", "has_many", "block of `ports`"),
+        ("  has_one :port, autobuild: true", "has_one", "`autobuild:` of `port`"),
+        ("  belongs_to :port, touch: true", "belongs_to", "`touch:` of `port`"),
+        ("  belongs_to :port, polymorphic: true", "belongs_to", "`polymorphic:` of `port`"),
+        ("  has_and_belongs_to_many :ports", "has_and_belongs_to_many", "kept in an array"),
+        ("  embeds_many :ports", "embeds_many", "embedded documents"),
+        ("  embedded_in :port", "embedded_in", "embedded documents"),
+        ("  has_many :ports", "relation", "more than one `belongs_to` of Shipment"),
+        ("  has_many :ports, inverse_of: :owner", "relation", "looks by `owner_id`, which is no field of Port"),
+        ("  has_many :docks", "relation", "Dock is no document of this app"),
+        ("  has_many :attributes, class_name: \"Port\"", "relation", "a method of its own by that name"),
+        ("  field :port, type: String\n  belongs_to :port", "relation", "a field has that name"),
+        ("  belongs_to :port", "relation", "not loaded yet"),
+    ] {
+        let found = refused(line);
+        assert!(found.iter().any(|f| f.starts_with(&format!("Mongoid {construct}: ")) && f.contains(why)), "{line}: {found:?}");
+    }
+    let found = refusals(documents(&[("Train", "  has_many :cars"), ("Car", "")]));
+    assert!(found.iter().any(|f| f.contains("Car has no `belongs_to` of Train")), "{found:?}");
+}
+
+/// A relation that a concern or `with_options` declares is read as Rails', whose key and options are not checked there.
+#[test]
+fn a_relation_not_written_in_the_class_itself_is_refused() {
+    let found = refusals(documents(&[("Train", "  field :number, type: String"), ("Car", "  with_options(optional: true) { belongs_to :train }")]));
+    assert!(found.iter().any(|f| f.contains("its key `train_id` is a field only when the class itself declares")), "{found:?}");
+}
