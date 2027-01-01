@@ -25,6 +25,11 @@ a class method: ["b", "a", "d"]
 a class method last: ["b", "a", "d"]
   find {} sort {rank: 1} limit 2
 limited: ["b", "c"]
+  count {sealed: true}
+  count {tons: {$gt: 10}, sealed: true}
+counting: [3, 2]
+  find {tons: {$gt: 10}, sealed: true} sort {rank: 1} limit 1
+naming itself: "a"
 
 == what a scope answers
   count {tons: {$gt: 10}}

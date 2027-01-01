@@ -72,6 +72,14 @@ class Barge
   def self.top(count)
     ranked.limit(count)
   end
+
+  def self.sealed_count
+    where(sealed: true).count
+  end
+
+  def self.sealed_first
+    Barge.where(sealed: true).first.name
+  end
 end
 
 # == app/models/lighter.rb
@@ -102,6 +110,8 @@ class Chains
   def self.class_method = names(Barge.sealed_ones.ranked)
   def self.class_method_last = names(Barge.ranked.sealed_ones)
   def self.limited(count) = names(Barge.top(count))
+  def self.counting = [Barge.sealed_count, Barge.heavy.sealed_count]
+  def self.naming_itself = Barge.heavy.ranked.sealed_first
 
   def self.count = Barge.heavy.count
   def self.size = Barge.heavy.size
@@ -215,6 +225,8 @@ asked("nothing asked") { Chains.nothing_asked }
 asked("a class method") { Chains.class_method }
 asked("a class method last") { Chains.class_method_last }
 asked("limited") { Chains.limited(2) }
+asked("counting") { Chains.counting }
+asked("naming itself") { Chains.naming_itself }
 
 puts "", "== what a scope answers"
 asked("count") { Chains.count }

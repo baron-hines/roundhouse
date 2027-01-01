@@ -392,7 +392,9 @@ impl<'a> Pass<'a> {
     /// `kept` says that what is done with an answer is known to take an Array.
     fn rewrite(&mut self, expr: &mut Expr, kept: bool) {
         let visitor = DocumentVisitor { documents: self.documents, owner: self.owner };
-        if let Some(call) = at(&visitor, expr, kept) {
+        // It reads a chain from the class, which is not where one starts here.
+        let under_way = self.own().is_some_and(|document| self.under_way(document));
+        if !under_way && let Some(call) = at(&visitor, expr, kept) {
             self.put(expr, call.expr);
             self.children(expr);
             return;
