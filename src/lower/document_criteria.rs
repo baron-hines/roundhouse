@@ -71,6 +71,8 @@ struct Plan {
     bodies: HashMap<Symbol, Vec<usize>>,
     /// The ones that hold a criteria.
     criteria: HashSet<Holder>,
+    /// The ones that were given a has_many, and hold an Array of its documents.
+    lists: HashSet<Holder>,
     /// The class methods called on a criteria, which take it first.
     under: HashSet<(ClassId, Symbol)>,
     /// The documents that need the class.
@@ -121,12 +123,13 @@ pub(super) fn run(app: &mut App, documents: &Documents, regardless: bool) -> Res
             let mut pass = Pass { documents, relations: &relations, plan: &plan, body: i, owner, known: assigned(body, &plan.roles[i]), found: &mut found, refused: &mut refused, changed: false, answers: false };
             pass.body(&mut body.clone());
         });
-        let before = (plan.criteria.len(), plan.under.len(), plan.used.len());
+        let before = (plan.criteria.len(), plan.lists.len(), plan.under.len(), plan.used.len());
         plan.criteria.extend(found.criteria);
+        plan.lists.extend(found.lists);
         plan.under.extend(found.under);
         plan.used.extend(found.used);
         plan.share();
-        if before != (plan.criteria.len(), plan.under.len(), plan.used.len()) {
+        if before != (plan.criteria.len(), plan.lists.len(), plan.under.len(), plan.used.len()) {
             continue;
         }
         break refused;
@@ -238,6 +241,7 @@ fn assigned(body: &Expr, role: &Role) -> HashSet<Symbol> {
 #[derive(Default)]
 struct Found {
     criteria: HashSet<Holder>,
+    lists: HashSet<Holder>,
     under: HashSet<(ClassId, Symbol)>,
     used: HashSet<ClassId>,
 }
@@ -272,7 +276,13 @@ impl<'a> Pass<'a> {
     fn body(&mut self, body: &mut Expr) {
         let held = self.always_criteria(body);
         self.found.criteria.extend(held);
+        self.note_lists(body);
         let role = self.role();
+        if let Some(name) = &role.method
+            && self.gives_list(body)
+        {
+            self.found.lists.insert(Holder::Answer(name.clone()));
+        }
         let answers = role.method.as_ref().is_some_and(|name| self.plan.criteria.contains(&Holder::Answer(name.clone())));
         // Another method of the same name may answer something else.
         self.answers = role.scope || answers && self.may_give_query(body);
@@ -306,6 +316,48 @@ impl<'a> Pass<'a> {
         walk(self, body, &mut given);
         let role = self.role();
         given.into_iter().filter(|(name, all)| *all && !role.params.contains(name)).map(|(name, _)| Holder::Local(self.body, name)).collect()
+    }
+
+    /// What is given a has_many: a variable, a parameter, or the answer of this method.
+    fn note_lists(&mut self, expr: &Expr) {
+        match &*expr.node {
+            ExprNode::Assign { target, value } | ExprNode::OpAssign { target, value, .. } if self.gives_list(value) => {
+                let holder = self.assigned_to(target);
+                self.found.lists.extend(holder);
+            }
+            ExprNode::Return { value } if self.gives_list(value) => {
+                let answer = self.role().method.clone().map(Holder::Answer);
+                self.found.lists.extend(answer);
+            }
+            ExprNode::Send { method, args, .. } => {
+                let places: Vec<usize> = (0..args.len()).filter(|i| self.gives_list(&args[*i])).collect();
+                for i in places {
+                    let taken = self.plan.bodies.get(method).into_iter().flatten();
+                    let taken = taken.filter_map(|body| Some(Holder::Local(*body, self.plan.roles[*body].params.get(i)?.clone())));
+                    self.found.lists.extend(taken);
+                }
+            }
+            _ => {}
+        }
+        expr.node.for_each_child(&mut |child| self.note_lists(child));
+    }
+
+    fn gives_list(&self, expr: &Expr) -> bool {
+        if self.documents_of(expr).is_some() {
+            return true;
+        }
+        let held = |holder: Holder| self.plan.lists.contains(&holder);
+        match &*expr.node {
+            ExprNode::Seq { exprs } => exprs.last().is_some_and(|last| self.gives_list(last)),
+            ExprNode::If { then_branch, else_branch, .. } => self.gives_list(then_branch) || self.gives_list(else_branch),
+            ExprNode::Case { arms, .. } => arms.iter().any(|arm| self.gives_list(&arm.body)),
+            ExprNode::BoolOp { left, right, .. } => self.gives_list(left) || self.gives_list(right),
+            ExprNode::Assign { value, .. } | ExprNode::OpAssign { value, .. } => self.gives_list(value),
+            ExprNode::Var { name, .. } => held(Holder::Local(self.body, name.clone())),
+            ExprNode::Ivar { name } => held(Holder::Ivar(name.clone())),
+            ExprNode::Send { method, block: None, .. } => held(Holder::Answer(method.clone())),
+            _ => false,
+        }
     }
 
     fn may_give_query(&self, expr: &Expr) -> bool {
@@ -526,6 +578,15 @@ impl<'a> Pass<'a> {
                 Ok(None) => {}
                 Err(why) => self.refused.push(Diagnostic::unsupported(expr.span, None, "Mongoid relation", why)),
             }
+        }
+        // Of one kept elsewhere, which is an Array by now and stores nothing.
+        if let ExprNode::Send { recv: Some(recv), method, .. } = &*expr.node
+            && document_relations::CHANGES.contains(&method.as_str())
+            && self.documents_of(recv).is_none()
+            && self.gives_list(recv)
+        {
+            let why = format!("`{method}` is modeled on the relation itself, as in `train.cars.{method}`, and not on what was read from it");
+            self.refused.push(Diagnostic::unsupported(expr.span, None, "Mongoid relation", why));
         }
         if self.documents_of(expr).is_none() || !kept {
             return false;
@@ -883,11 +944,14 @@ fn relation_of<'a>(ty: &Ty, documents: &'a Documents) -> Option<&'a Document> {
     }
 }
 
-/// The class a value of this type is an instance of, nil apart.
+/// The class a value of this type is an instance of, nil apart. None where it may be of more than one.
 fn one_of(ty: &Ty) -> Option<&ClassId> {
     match ty {
         Ty::Class { id, .. } => Some(id),
-        Ty::Union { variants } => variants.iter().find_map(one_of),
+        Ty::Union { variants } => {
+            let mut others = variants.iter().filter(|variant| !matches!(variant, Ty::Nil));
+            others.next().filter(|_| others.next().is_none()).and_then(one_of)
+        }
         _ => None,
     }
 }

@@ -156,6 +156,12 @@ fn a_call_that_is_not_modeled_is_refused() {
         ("cars.build([{}, {}])", "the attributes of one document"),
         ("cars.build { |car| car }", "the block of `build`"),
         ("cars.update_all(name: \"a\")", "`update_all`"),
+        ("cars + []", "`+` of its documents"),
+        ("list = cars\n    list << Car.new", "`<<` is modeled on the relation itself"),
+        ("list = cars\n    list.each { |car| car }\n    list.delete(Car.new)", "`delete` is modeled on the relation itself"),
+        ("@list = cars\n    @list.push(Car.new)", "`push` is modeled on the relation itself"),
+        ("held.clear\n  end\n\n  def held\n    cars", "`clear` is modeled on the relation itself"),
+        ("taken(cars)\n  end\n\n  def taken(list)\n    list << Car.new", "`<<` is modeled on the relation itself"),
     ] {
         let train = format!("  has_many :cars\n  def asked\n    {call}\n  end");
         let found = refusals(documents(&[("Train", &train), ("Car", "  field :name, type: String\n  belongs_to :train")]));

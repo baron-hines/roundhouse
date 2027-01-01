@@ -538,9 +538,9 @@ fn a_documents_scope_is_not_said_to_run() {
     assert!(!printed.contains("executes on the runtime Relation"), "{printed}");
 }
 
-/// The batch that preloads an association lists the owners' keys: `escape_int_list` would read an ObjectId as a number.
+/// The batch that preloads ActiveRecord's association lists the owners' keys for SQL, and would read an ObjectId as a number.
 #[test]
-fn a_documents_keys_are_listed_as_text() {
+fn a_documents_keys_are_not_listed_for_sql() {
     let [gemfile, config, routes, base] = APP;
     let files = [
         gemfile,
@@ -556,5 +556,5 @@ fn a_documents_keys_are_listed_as_text() {
         ),
     ];
     let line = &emitted("keys", "ruby", &files)["app/models/line.rb"];
-    assert!(line.contains("escape_string_list") && !line.contains("escape_int_list"), "{line}");
+    assert!(!line.contains("escape_string_list") && !line.contains("escape_int_list"), "{line}");
 }

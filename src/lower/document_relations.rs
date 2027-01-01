@@ -42,6 +42,9 @@ pub(crate) fn runtime() -> Vec<(ClassId, ClassInfo)> {
 /// The criteria of a has_many's documents.
 pub(super) const CRITERIA: &str = "of_owner";
 
+/// What changes the documents of a has_many, and would change an Array of them alone.
+pub(super) const CHANGES: &[&str] = &["<<", "append", "build", "clear", "concat", "create", "create!", "delete", "delete_if", "new", "push"];
+
 enum Kind {
     BelongsTo { required: bool },
     HasOne,
@@ -254,6 +257,7 @@ pub(super) fn on_list(expr: &Expr, target: &ClassId) -> Result<Option<Expr>, Str
         ("delete_all", [], None) => call("remove_all", Vec::new()),
         ("destroy_all", [], None) => call("destroy_each", Vec::new()),
         ("clear", [], None) => call("remove_keys", Vec::new()),
+        ("+" | "-" | "&" | "|" | "delete_if", ..) => Err(format!("`{name}` of its documents is not modeled")),
         _ if super::document_queries::unmodeled(name, block.is_some()) => Err(format!("`{name}` of its documents is not modeled")),
         _ => Ok(None),
     }
