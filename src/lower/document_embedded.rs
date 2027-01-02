@@ -63,7 +63,8 @@ pub(super) fn needs_a_collection(method: &str) -> bool {
         "order", "limit", "offset", "ids", "each", "map", "to_a", "size", "length", "includes", "destroy_all", "delete_all", "update_all", "find_each",
         "find_or_create_by", "find_or_create_by!", "find_or_initialize_by", "collection",
     ];
-    OTHERS.contains(&method) || QUERIES.contains(&method) || super::document_criteria::LINKS.contains(&method) || super::document_queries::unmodeled(method, false)
+    // One can be made on its own.
+    method != "new" && (OTHERS.contains(&method) || QUERIES.contains(&method) || super::document_criteria::LINKS.contains(&method) || super::document_queries::unmodeled(method, false))
 }
 
 /// Whether `model` is kept inside another document.

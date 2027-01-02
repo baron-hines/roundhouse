@@ -186,7 +186,7 @@ fn what_stores_an_embedded_document_is_refused() {
         ("wheels.create(size: 1)", "`create` of embedded documents is not modeled yet"),
         ("wheels.delete_all", "`delete_all` of embedded documents is not modeled yet"),
         ("wheels.where(size: 1).to_a", "`where` of embedded documents is not modeled"),
-        ("wheels.order_by(size: 1).to_a", "`order_by` of embedded documents is not modeled"),
+        ("wheels.order_by(size: 1).to_a", "`order` of embedded documents is not modeled"),
         ("wheels.pluck(:size)", "`pluck` of embedded documents is not modeled"),
         ("wheels.find([\"a\"])", "modeled for one id"),
         ("self.wheels = []", "`wheels=` is not modeled yet"),
