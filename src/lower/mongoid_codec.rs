@@ -72,6 +72,16 @@ pub(crate) fn query_answer(model: &ClassId, name: &str) -> Option<Ty> {
     }
 }
 
+/// What is called on a document that no source of the app defines: its queries, and its codec.
+pub(crate) fn register(model: &ClassId, info: &mut crate::analyze::ClassInfo) {
+    for name in QUERIES {
+        info.class_methods.insert(Symbol::from(name), query_answer(model, name).expect("a query's answer"));
+    }
+    let codec = super::document_embedded::codec(model);
+    info.class_methods.extend(codec.class_methods);
+    info.instance_methods.extend(codec.instance_methods);
+}
+
 /// The methods [`query_answer`] knows.
 pub(crate) const QUERIES: [&str; 4] = [QUERY, QUERY_FIRST, QUERY_BY, QUERY_FIND];
 

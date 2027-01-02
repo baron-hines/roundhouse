@@ -87,9 +87,30 @@ pub(crate) fn codec(model: &ClassId) -> ClassInfo {
     info.instance_methods.insert(Symbol::from(ENCODE), fields());
     info.instance_methods.insert(Symbol::from(crate::ingest::own_serializable_hash::COLUMNS), fields());
     // The runtime's (runtime/ruby/mongoid/embedded.rb).
-    info.instance_methods.insert(Symbol::from("_destroy"), Ty::Bool);
-    info.instance_methods.insert(Symbol::from("__seat_in"), Ty::Nil);
+    for name in ["__destroy_as", "_destroy", "flagged_for_destroy?", "marked_for_destruction?"] {
+        info.instance_methods.insert(Symbol::from(name), Ty::Bool);
+    }
+    for name in ["__seat_in", "__assigning", "__flag_out"] {
+        info.instance_methods.insert(Symbol::from(name), Ty::Nil);
+    }
     info
+}
+
+/// What a generated `<relation>_attributes=` calls (`src/ingest/nested_attributes.rs`) in runtime/ruby/mongoid/embedded.rb.
+pub(crate) fn nested() -> (ClassId, ClassInfo) {
+    let entry = || Ty::Hash { key: Ty::Str.into(), value: Ty::Untyped.into() };
+    let mut info = ClassInfo::default();
+    for (method, answer) in [
+        ("entries", Ty::Array { elem: entry().into() }),
+        ("entry", entry()),
+        ("id_of", Ty::Untyped),
+        ("own?", Ty::Bool),
+        ("destroys?", Ty::Bool),
+        ("blank?", Ty::Bool),
+    ] {
+        info.class_methods.insert(Symbol::from(method), answer);
+    }
+    (ClassId(Symbol::from("MongoidNested")), info)
 }
 
 fn documents(app: &App) -> impl Iterator<Item = &Model> {
@@ -203,6 +224,7 @@ pub(super) fn declare(all: &[Embedded], app: &mut App) {
         }));
         model.body = body;
     }
+    app.embedded_documents.extend(all.iter().filter(|e| !e.is_inside()).map(|e| ((e.owner.clone(), e.name.clone()), (e.target.clone(), e.is_list()))));
     app.library_classes.extend(all.iter().filter(|e| e.is_list()).filter_map(Embedded::list_class));
 }
 
@@ -423,7 +445,7 @@ impl Embedded {
                 line!("before = {held}\nreturn nil if document.nil? && before.nil?\nreturn nil if !document.nil? && !before.nil? && before.equal?(document)");
                 let refused = if self.cascades { format!("__refuse_cascading_out({name:?}) if document.nil?\n") } else { String::new() };
                 line!("if __assigning?\n{refused}__put_{name}(document)\n__send_none({0:?}) if document.nil?\n__removed.delete({0:?}) unless document.nil?\nreturn nil\nend", self.stored.as_str());
-                line!("stored = persisted?\nbefore._destroy(document.nil?) if stored && !before.nil?");
+                line!("stored = persisted?\nbefore.__destroy_as(document.nil?) if stored && !before.nil?");
                 line!("__put_{name}(document)\ndocument.save if stored && !document.nil?\nnil\nend");
                 line!("def __put_{name}(document)\nbefore = {held}\nbefore.__unseat unless before.nil?\n{held} = document");
                 line!("unless document.nil?\n{}\nend", self.seat("document", "self"));
@@ -500,7 +522,7 @@ impl Embedded {
         line!("def refuse_unsaved\nraise Mongoid::Errors::UnsavedDocument.new({owner:?}, {target:?}) unless @owner.persisted?\nnil\nend");
         line!("def save_built(document)\nadd(document)\nrefuse_unsaved\ndocument.save\ndocument\nend");
         line!("def save_built!(document)\nadd(document)\nrefuse_unsaved\ndocument.save!\ndocument\nend");
-        line!("def <<(document)\nadd(document)\ndocument.save if @owner.persisted?\nself\nend");
+        line!("def <<(document)\nadd(document)\ndocument.save if @owner.persisted? && !@owner.__assigning?\nself\nend");
         line!("def add_each(documents)\nif documents.length == 1\ndocuments.each {{ |document| self << document }}\nelse\nadd_all(documents)\nend\nself\nend");
         line!("def add_all(documents)\nadd_at_once(documents, false) unless documents.empty?\nself\nend");
         // Where one is not valid none is stored, and those before it have run their callbacks.

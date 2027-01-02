@@ -919,7 +919,9 @@ fn emit_check_box(
     let is_bool_reader = ctx
         .bool_readers
         .get(binding.metadata_class(ctx).unwrap_or(""))
-        .is_some_and(|s| s.contains(field_str));
+        .is_some_and(|s| s.contains(field_str))
+        // Whether a document is taken out by its owner's next save (runtime/ruby/mongoid/embedded.rb), which is no field.
+        || field_str == "_destroy" && !binding.recordless && binding.metadata_class(ctx).is_some_and(|class| ctx.document_models.contains(class));
     // Rails' `input_checked?`: a `checked:` option decides, `true` or `"checked"`, whatever the record holds.
     let checked_expr = if let Some(given) = given_checked {
         // Read once into a local: the option may be a query, and Rails evaluates it once.
@@ -4175,6 +4177,12 @@ fn emit_nested_collection_fields(
         }
         Some(given) => (*given).clone(),
         None => send(Some(var(binding.record_var.as_str())), nested.as_str(), Vec::new(), None, false),
+    };
+    // A document's list is an object of its own, which has no `each`.
+    let children = match &*children.node {
+        ExprNode::Array { .. } => children,
+        _ if binding.metadata_class(ctx).is_some_and(|owner| ctx.document_models.contains(owner)) => send(Some(children), "to_a", Vec::new(), None, false),
+        _ => children,
     };
     let opt = |key: &str| opts.iter().find_map(|(k, v)| matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { value } } if value.as_str() == key).then_some(v));
     let include_id = !opt("include_id").is_some_and(|v| matches!(&*v.node, ExprNode::Lit { value: Literal::Bool { value: false } }));

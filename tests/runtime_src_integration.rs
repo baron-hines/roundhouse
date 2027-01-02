@@ -1710,7 +1710,8 @@ fn every_runtime_method_body_concretely_typed() {
     // the others there.
     // MEASURED 2237 with the keys `includes` looks for (mongoid/criteria.rb), +3: a key is of any class.
     // MEASURED 2254 with saving embedded documents (mongoid/embedded.rb), +17: what an update sets is of any class.
-    const CEILING: usize = 2254;
+    // MEASURED 2269 with nested attributes (mongoid/embedded.rb), +15: what a form gives for a field is of any class.
+    const CEILING: usize = 2269;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"

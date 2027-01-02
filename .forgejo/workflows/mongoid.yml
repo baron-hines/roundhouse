@@ -124,21 +124,33 @@ jobs:
 
       - name: Build the tests
         run: |
-          tests=""
+          # The one that takes longest first, so that it isn't still running after the others.
+          tests="mongoid_create_find_mongo_runtime"
           for file in tests/mongoid_*.rs tests/*_mongo_runtime.rs; do
             name="$(basename "$file" .rs)"
-            case "$tests " in *" $name "*) continue ;; esac
-            tests="$tests --test $name"
+            case " $tests " in *" $name "*) continue ;; esac
+            tests="$tests $name"
           done
           echo "TESTS=$tests" >> "$GITHUB_ENV"
-          # shellcheck disable=SC2086
-          cargo test --locked --no-run --test runtime_src_integration $tests
+          # shellcheck disable=SC2046,SC2086
+          cargo test --locked --no-run --test runtime_src_integration $(printf -- '--test %s ' $tests)
 
-      # Two at a time: many of these compile a whole app with Spinel, up to 6 GB each.
+      # Three files at a time, and one test of each: most compile a whole app with Spinel,
+      # which uses one CPU. A file's output is printed whole, when it ends.
       - name: Test Mongoid
         run: |
+          logs="$(mktemp -d)"; export logs
+          one() {
+            local start=$SECONDS status=0
+            cargo test --locked --no-fail-fast --test "$1" -- --test-threads 1 > "$logs/$1" 2>&1 || status=$?
+            exec 9> "$logs/.printing"; flock 9
+            cat "$logs/$1"
+            echo "=== $1: exit $status after $((SECONDS - start)) s"
+            return "$status"
+          }
+          export -f one
           # shellcheck disable=SC2086
-          cargo test --locked --no-fail-fast $TESTS -- --test-threads 2
+          printf '%s\n' $TESTS | xargs -P 3 -I{} bash -c 'one "$1"' _ {}
 
       - name: Test the runtime sources
         if: '!cancelled()'

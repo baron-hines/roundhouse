@@ -4,10 +4,12 @@ class MongoidUpdate
   @later: Hash[String, untyped]
   @set_under: Hash[String, bool]
   @pushed: Hash[String, String]
+  @pulled: Hash[String, bool]
   def initialize: () -> void
   def set: (String path, untyped value) -> nil
   def unset: (String path) -> nil
   def push: (String path, untyped document) -> nil
+  def pull: (String path, Array[untyped] ids) -> nil
   def fields: () -> Hash[String, untyped]
   def each: (Hash[String, untyped] selector) { (Hash[String, untyped]) -> void } -> nil
   def self.batch: (Hash[String, untyped] left) -> Hash[String, untyped]
@@ -39,11 +41,22 @@ class MongoidPlace
   def path: () -> String
 end
 
+module MongoidNested
+  def self.entries: (untyped given) -> Array[ActiveSupport::HashWithIndifferentAccess]
+  def self.entry: (untyped given) -> ActiveSupport::HashWithIndifferentAccess
+  def self.id_of: (ActiveSupport::HashWithIndifferentAccess entry) -> untyped
+  def self.own?: (String name) -> bool
+  def self.destroys?: (ActiveSupport::HashWithIndifferentAccess entry) -> bool
+  def self.blank?: (ActiveSupport::HashWithIndifferentAccess entry) -> bool
+end
+
 module ActiveRecord
   class Base
     @__place: ::MongoidPlace?
     @__touch_sent: bool?
-    @__assigning: bool?
+    @__assigning: Integer?
+    @__flagged: bool?
+    @__pulled: Hash[String, Array[untyped]]?
     @__whole: Array[String]?
     def __inside: () -> Array[Base]
     def __let_go: (String name, Base document) -> nil
@@ -72,6 +85,14 @@ module ActiveRecord
     def __refuse_cascading_out: (String name) -> nil
     def __send_none: (String name) -> nil
     def __assigning: (bool given) -> nil
+    def __assigned_within: () -> Integer
+    def __flag_out: () -> nil
+    def __flagged?: () -> bool
+    def _destroy: () -> bool
+    def flagged_for_destroy?: () -> bool
+    def marked_for_destruction?: () -> bool
+    def __pulled: () -> Hash[String, Array[untyped]]
+    def __let_flagged_go: () -> nil
     def __updates: () -> ::MongoidUpdate
     def __add_changes: (::MongoidUpdate update) -> nil
     def __before_save: () -> bool

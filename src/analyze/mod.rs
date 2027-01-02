@@ -956,14 +956,7 @@ impl Analyzer {
             }
             // What `lower::document_queries` writes in place of a document's query.
             if !model.storage.is_relational() {
-                for name in crate::lower::mongoid_codec::QUERIES {
-                    let answer = crate::lower::mongoid_codec::query_answer(&model.name, name).expect("a query's answer");
-                    cls.class_methods.insert(Symbol::from(name), answer);
-                }
-                // What `lower::document_embedded` calls on a document inside another.
-                let codec = crate::lower::document_embedded::codec(&model.name);
-                cls.class_methods.extend(codec.class_methods);
-                cls.instance_methods.extend(codec.instance_methods);
+                crate::lower::mongoid_codec::register(&model.name, &mut cls);
                 // Mongoid's own links, where ingest did not know that what they are called on is a criteria.
                 for link in crate::lower::document_criteria::LINKS {
                     cls.class_methods.entry(Symbol::from(*link)).or_insert(Ty::Relation { of: model.name.clone() });
@@ -1358,6 +1351,7 @@ impl Analyzer {
             classes.insert(ClassId(Symbol::from(crate::lower::arel::document_visitor::RUNTIME)), crate::lower::document_queries::runtime());
             classes.insert(ClassId(Symbol::from("MongoidCriteria")), crate::lower::document_criteria::runtime());
             classes.extend(crate::lower::document_relations::runtime());
+            classes.extend([crate::lower::document_embedded::nested()]);
         }
         registry::ar::register_action_text(&mut classes);
         registry::ar::register_action_cable(&mut classes);
