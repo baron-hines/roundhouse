@@ -1,0 +1,356 @@
+Recorded by embedded_write.rb. Don't edit.
+
+== a new parent
+  before: ann,bob 0 true true
+  sends insert parcels {_id: id1, name: "new", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}], label: {_id: id4, code: "c"}}
+  save: true
+  after: 2 false true false
+  its parent: true true
+  stored {_id: id1, name: "new", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}], label: {_id: id4, code: "c"}}
+
+== adding to a stored one
+  sends insert parcels {_id: id1, name: "push", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
+  sends find parcels {name: "push"}
+  sends update parcels {_id: id1} {$push: {inspections: {_id: id4, inspector: "cy"}}}
+  sends update parcels {_id: id1} {$push: {inspections: {_id: id5, inspector: "dee"}}}
+  one each: ann,bob,cy,dee true
+  sends update parcels {_id: id1} {$push: {inspections: {$each: [{_id: id6, inspector: "eve"}, {_id: id7, inspector: "fay"}]}}}
+  two: ann,bob,cy,dee,eve,fay true
+  sends update parcels {_id: id1} {$push: {st: {_id: id8, pl: "dock"}}}
+  stored {_id: id1, name: "push", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}, {_id: id4, inspector: "cy"}, {_id: id5, inspector: "dee"}, {_id: id6, inspector: "eve"}, {_id: id7, inspector: "fay"}], st: [{_id: id8, pl: "dock"}]}
+
+== create
+  sends insert parcels {_id: id1, name: "create", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
+  sends find parcels {name: "create"}
+  sends update parcels {_id: id1} {$push: {inspections: {_id: id4, inspector: "cy", score: 4}}}
+  create: true 4 true
+  sends update parcels {_id: id1} {$push: {inspections: {_id: id5, inspector: "dee"}}}
+  create!: true ann,bob,cy,dee
+  stored {_id: id1, name: "create", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}, {_id: id4, inspector: "cy", score: 4}, {_id: id5, inspector: "dee"}]}
+
+== built, then the parent saved
+  sends insert parcels {_id: id1, name: "built", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
+  sends find parcels {name: "built"}
+  built: true true 3 2
+  sends update parcels {_id: id1} {$push: {inspections: {$each: [{_id: id4, inspector: "cy"}]}}}
+  save: true true false
+  sends update parcels {_id: id1} {$push: {inspections: {$each: [{_id: id5, inspector: "dee"}, {_id: id6, inspector: "eve"}]}}}
+  two: true ann,bob,cy,dee,eve
+  again: true
+  stored {_id: id1, name: "built", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}, {_id: id4, inspector: "cy"}, {_id: id5, inspector: "dee"}, {_id: id6, inspector: "eve"}]}
+
+== built, then saved itself
+  sends insert parcels {_id: id1, name: "alone", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
+  sends find parcels {name: "alone"}
+  sends update parcels {_id: id1} {$push: {inspections: {_id: id4, inspector: "cy"}}}
+  save: true true
+  sends update parcels {_id: id1, inspections._id: id4} {$set: {inspections.$.score: 9}}
+  saved again: true false
+  sends update parcels {_id: id1} {$set: {label: {_id: id5, code: "x"}}}
+  label: true x
+  stored {_id: id1, name: "alone", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}, {_id: id4, inspector: "cy", score: 9}], label: {_id: id5, code: "x"}}
+
+== changing one
+  sends insert parcels {_id: id1, name: "change", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
+  sends find parcels {name: "change"}
+  changed: true true
+  sends update parcels {_id: id1} {$set: {inspections.0.inspector: "zed"}}
+  save: true false
+  sends update parcels {_id: id1} {$set: {note: "n", inspections.0.score: 1, inspections.1.score: 2}}
+  three: true
+  sends update parcels {_id: id1} {$set: {inspections.1.inspector: nil}}
+  nil: true
+  stored {_id: id1, name: "change", inspections: [{_id: id2, inspector: "zed", score: 1}, {_id: id3, inspector: nil, score: 2}], note: "n"}
+
+== saving one
+  sends insert parcels {_id: id1, name: "one", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
+  sends find parcels {name: "one"}
+  sends update parcels {_id: id1, inspections._id: id3} {$set: {inspections.$.inspector: "zed"}}
+  save: true false
+  sends update parcels {_id: id1, inspections._id: id3} {$set: {inspections.$.score: 5}}
+  update: true
+  unchanged: true
+  sends update parcels {_id: id1, inspections._id: id3} {$set: {inspections.$.score: 6}}
+  alone: true true
+  sends update parcels {_id: id1, inspections._id: id3} {$set: {inspections.$.score: 7}}
+  found: true
+  stored {_id: id1, name: "one", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "zed", score: 7}]}
+
+== a single one
+  sends insert parcels {_id: id1, name: "single", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
+  sends find parcels {name: "single"}
+  sends update parcels {_id: id1} {$set: {label: {_id: id4, code: "c", size: 1}}}
+  assigned: true
+  sends update parcels {_id: id1} {$set: {label.code: "d"}}
+  changed: true
+  sends update parcels {_id: id1, label._id: id4} {$set: {label.size: 2}}
+  itself: true
+  sends update parcels {_id: id1} {$set: {label: {_id: id5, code: "e"}}}
+  another: e
+  sends update parcels {_id: id1} {$unset: {label: true}}
+  none: true
+  stored {_id: id1, name: "single", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
+
+== a single one, built and created
+  sends insert parcels {_id: id1, name: "made one", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
+  sends find parcels {name: "made one"}
+  built: true
+  sends update parcels {_id: id1} {$set: {label: {_id: id4, code: "b"}}}
+  save: true true
+  sends update parcels {_id: id1} {$set: {label: {_id: id5, code: "c"}}}
+  created: c true
+  sends update parcels {_id: id1} {$unset: {label: true}}
+  destroy: true true true
+  stored {_id: id1, name: "made one", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
+
+== removing one
+  sends insert parcels {_id: id1, name: "remove", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
+  sends find parcels {name: "remove"}
+  sends update parcels {_id: id1} {$pull: {inspections: {_id: id2}}}
+  destroy: true true bob
+  sends update parcels {_id: id1} {$pull: {inspections: {_id: id3}}}
+  delete: true true
+  save: true
+  not in it: true
+  stored {_id: id1, name: "remove", inspections: []}
+
+== removed, then another changed
+  sends insert parcels {_id: id1, name: "reindex", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
+  sends find parcels {name: "reindex"}
+  sends update parcels {_id: id1} {$push: {inspections: {_id: id4, inspector: "cy"}}}
+  sends update parcels {_id: id1} {$pull: {inspections: {_id: id2}}}
+  sends update parcels {_id: id1} {$set: {inspections.1.inspector: "zed"}}
+  save: true bob,zed
+  sends update parcels {_id: id1} {$pull: {inspections: {_id: id3}}}
+  sends update parcels {_id: id1, inspections._id: id4} {$set: {inspections.$.score: 3}}
+  one left: true
+  stored {_id: id1, name: "reindex", inspections: [{_id: id4, inspector: "zed", score: 3}]}
+
+== removing all
+  sends insert parcels {_id: id1, name: "clear", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
+  sends find parcels {name: "clear"}
+  sends update parcels {_id: id1} {$unset: {inspections: true}}
+  clear: 0
+  save: true
+  sends insert parcels {_id: id4, name: "delete all", inspections: [{_id: id5, inspector: "ann"}, {_id: id6, inspector: "bob"}]}
+  sends find parcels {name: "delete all"}
+  sends update parcels {_id: id4} {$pull: {inspections: {_id: {$in: [id5, id6]}}}}
+  delete_all: 2 0
+  sends insert parcels {_id: id7, name: "destroy all", inspections: [{_id: id8, inspector: "ann"}, {_id: id9, inspector: "bob"}]}
+  sends find parcels {name: "destroy all"}
+  sends update parcels {_id: id7} {$pull: {inspections: {_id: {$in: [id8, id9]}}}}
+  destroy_all: 2 0
+  stored {_id: id1, name: "clear"}
+  stored {_id: id4, name: "delete all", inspections: []}
+  stored {_id: id7, name: "destroy all", inspections: []}
+
+== several changes in one save
+  sends insert parcels {_id: id1, name: "mixed", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
+  sends find parcels {name: "mixed"}
+  sends update parcels {_id: id1} {$set: {inspections.0.score: 1}}
+  sends update parcels {_id: id1} {$push: {inspections: {$each: [{_id: id4, inspector: "cy"}]}}}
+  changed and added: true
+  sends update parcels {_id: id1} {$set: {note: "n"}, $push: {inspections: {$each: [{_id: id5, inspector: "dee"}]}}}
+  a field and added: true
+  sends update parcels {_id: id1} {$push: {inspections: {$each: [{_id: id6, inspector: "eve"}]}, st: {$each: [{_id: id7, pl: "dock"}]}}}
+  two lists: true
+  sends update parcels {_id: id1} {$set: {inspections.0.score: 2, inspections.4.score: 3, label: {_id: id8, code: "c"}}}
+  sends update parcels {_id: id1} {$push: {inspections: {$each: [{_id: id9, inspector: "fay"}, {_id: id10, inspector: "gus"}]}}}
+  everything: true ann,bob,cy,dee,eve,fay,gus
+  stored {_id: id1, name: "mixed", inspections: [{_id: id2, inspector: "ann", score: 2}, {_id: id3, inspector: "bob"}, {_id: id4, inspector: "cy"}, {_id: id5, inspector: "dee"}, {_id: id6, inspector: "eve", score: 3}, {_id: id9, inspector: "fay"}, {_id: id10, inspector: "gus"}], note: "n", st: [{_id: id7, pl: "dock"}], label: {_id: id8, code: "c"}}
+
+== further in
+  sends insert parcels {_id: id1, name: "nested", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
+  sends find parcels {name: "nested"}
+  sends update parcels {_id: id1, inspections._id: id2} {$push: {inspections.$.remarks: {_id: id4, text: "a"}}}
+  sends update parcels {_id: id1, inspections._id: id2} {$push: {inspections.$.remarks: {_id: id5, text: "b"}}}
+  added: a,b
+  sends update parcels {_id: id1} {$set: {inspections.0.remarks.1.text: "c"}}
+  by the top: true
+  sends update parcels {_id: id1, inspections._id: id2} {$set: {inspections.0.remarks.0.text: "d"}}
+  by its parent: true
+  sends update parcels {_id: id1, inspections._id: id2, inspections.0.remarks._id: id5} {$set: {inspections.0.remarks.1.text: "e"}}
+  itself: true
+  sends update parcels {_id: id1} {$set: {inspections.0.score: 8}}
+  sends update parcels {_id: id1} {$push: {inspections.0.remarks: {$each: [{_id: id6, text: "f"}]}}}
+  a field and added: true
+  sends update parcels {_id: id1, inspections._id: id2} {$pull: {inspections.$.remarks: {_id: id4}}}
+  removed: true 2
+  stored {_id: id1, name: "nested", inspections: [{_id: id2, inspector: "ann", remarks: [{_id: id5, text: "e"}, {_id: id6, text: "f"}], score: 8}, {_id: id3, inspector: "bob"}]}
+
+== replacing the list
+  sends insert parcels {_id: id1, name: "replace", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
+  sends find parcels {name: "replace"}
+  sends update parcels {_id: id1} {$set: {inspections: [{_id: id4, inspector: "x"}, {_id: id5, inspector: "y"}]}}
+  replaced: x,y true
+  save: true
+  sends update parcels {_id: id1} {$pull: {inspections: {_id: {$in: [id4, id5]}}}}
+  emptied: 0
+  stored {_id: id1, name: "replace", inspections: []}
+
+== the parent destroyed
+  sends insert parcels {_id: id1, name: "gone", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
+  sends find parcels {name: "gone"}
+  sends delete parcels {_id: id1}
+  destroy: true true 2
+  stored none
+
+== asking a list
+  sends insert parcels {_id: id1, name: "ask", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
+  sends find parcels {name: "ask"}
+  sends update parcels {_id: id1} {$push: {inspections: {$each: [{_id: id4, inspector: "cy", score: 5}, {_id: id5, inspector: "abe", score: 9}]}}}
+  where: 5
+  none: 0
+  gt: abe
+  in: ann,cy
+  order: abe,ann,bob,cy
+  desc: cy,bob,ann,abe
+  both: abe,cy
+  first: cy true
+  count: 2
+  limit: abe,ann
+  stored {_id: id1, name: "ask", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}, {_id: id4, inspector: "cy", score: 5}, {_id: id5, inspector: "abe", score: 9}]}
+
+== callbacks of what is added
+  crate before_save
+  sends insert crates {_id: id1, name: "cascade add", updated_at: a time, created_at: a time}
+  crate after_save
+  slat before_save oak
+  slat before_create oak
+  sends update crates {_id: id1} {$push: {slats: {_id: id2, wood: "oak", updated_at: a time, created_at: a time}}, $set: {updated_at: a time}}
+  slat after_create oak
+  slat after_save oak
+  crate before_save
+  slat before_save elm
+  slat before_create elm
+  sends update crates {_id: id1} {$set: {updated_at: a time}, $push: {slats: {$each: [{_id: id3, wood: "elm", updated_at: a time, created_at: a time}]}}}
+  slat after_create elm
+  sends update crates {_id: id1} {$set: {updated_at: a time}}
+  slat after_save elm
+  crate after_save
+  save: true
+  crate before_save
+  sends update crates {_id: id1} {$set: {updated_at: a time}, $push: {nails: {$each: [{_id: id4, gauge: 3}]}}}
+  crate after_save
+  without them: true
+  slat before_save ash
+  slat before_create ash
+  slat before_save fir
+  slat before_create fir
+  sends update crates {_id: id1} {$push: {slats: {$each: [{_id: id5, wood: "ash", updated_at: a time, created_at: a time}, {_id: id6, wood: "fir", updated_at: a time, created_at: a time}]}}}
+  slat after_create ash
+  sends update crates {_id: id1} {$set: {updated_at: a time, slats.2.updated_at: a time}}
+  slat after_save ash
+  slat after_create fir
+  sends update crates {_id: id1} {$set: {updated_at: a time, slats.3.updated_at: a time}}
+  slat after_save fir
+  lid before_save red
+  sends update crates {_id: id1} {$set: {lid: {_id: id7, hue: "red"}, updated_at: a time}}
+  lid after_save red
+  stored {_id: id1, name: "cascade add", updated_at: a time, created_at: a time, slats: [{_id: id2, wood: "oak", updated_at: a time, created_at: a time}, {_id: id3, wood: "elm", updated_at: a time, created_at: a time}, {_id: id5, wood: "ash", updated_at: a time, created_at: a time}, {_id: id6, wood: "fir", updated_at: a time, created_at: a time}], nails: [{_id: id4, gauge: 3}], lid: {_id: id7, hue: "red"}}
+
+== callbacks of what is changed
+  crate before_save
+  sends insert crates {_id: id1, name: "cascade change", updated_at: a time, created_at: a time}
+  crate after_save
+  slat before_save oak
+  slat before_create oak
+  sends update crates {_id: id1} {$push: {slats: {_id: id2, wood: "oak", updated_at: a time, created_at: a time}}, $set: {updated_at: a time}}
+  slat after_create oak
+  slat after_save oak
+  slat before_save elm
+  slat before_create elm
+  sends update crates {_id: id1} {$push: {slats: {_id: id3, wood: "elm", updated_at: a time, created_at: a time}}, $set: {updated_at: a time}}
+  slat after_create elm
+  slat after_save elm
+  nail before_save 3
+  sends update crates {_id: id1} {$push: {nails: {_id: id4, gauge: 3}}, $set: {updated_at: a time}}
+  nail after_create 3
+  crate before_save
+  slat before_save ash
+  slat before_update ash
+  sends update crates {_id: id1} {$set: {updated_at: a time, slats.0.wood: "ash", slats.0.updated_at: a time}}
+  slat after_update ash
+  sends update crates {_id: id1} {$set: {updated_at: a time}}
+  slat after_save ash
+  crate after_save
+  save: true
+  crate before_save
+  sends update crates {_id: id1} {$set: {updated_at: a time, nails.0.gauge: 4}}
+  crate after_save
+  without them: true
+  slat before_save fir
+  slat before_update fir
+  sends update crates {_id: id1, slats._id: id3} {$set: {slats.$.wood: "fir", slats.$.updated_at: a time}}
+  slat after_update fir
+  sends update crates {_id: id1} {$set: {updated_at: a time}}
+  slat after_save fir
+  itself: true
+  crate before_save
+  crate after_save
+  unchanged: true
+  stored {_id: id1, name: "cascade change", updated_at: a time, created_at: a time, slats: [{_id: id2, wood: "ash", updated_at: a time, created_at: a time}, {_id: id3, wood: "fir", updated_at: a time, created_at: a time}], nails: [{_id: id4, gauge: 4}]}
+
+== callbacks of what is removed
+  crate before_save
+  sends insert crates {_id: id1, name: "cascade remove", updated_at: a time, created_at: a time}
+  crate after_save
+  slat before_save oak
+  slat before_create oak
+  slat before_save elm
+  slat before_create elm
+  slat before_save fir
+  slat before_create fir
+  sends update crates {_id: id1} {$push: {slats: {$each: [{_id: id2, wood: "oak", updated_at: a time, created_at: a time}, {_id: id3, wood: "elm", updated_at: a time, created_at: a time}, {_id: id4, wood: "fir", updated_at: a time, created_at: a time}]}}}
+  slat after_create oak
+  sends update crates {_id: id1} {$set: {updated_at: a time, slats.0.updated_at: a time}}
+  slat after_save oak
+  slat after_create elm
+  sends update crates {_id: id1} {$set: {updated_at: a time, slats.1.updated_at: a time}}
+  slat after_save elm
+  slat after_create fir
+  sends update crates {_id: id1} {$set: {updated_at: a time, slats.2.updated_at: a time}}
+  slat after_save fir
+  slat before_destroy oak
+  sends update crates {_id: id1} {$pull: {slats: {_id: id2}}}
+  sends update crates {_id: id1} {$set: {updated_at: a time}}
+  slat after_destroy oak
+  destroy: true
+  sends update crates {_id: id1} {$pull: {slats: {_id: id3}}}
+  slat before_destroy fir
+  sends update crates {_id: id1} {$pull: {slats: {_id: {$in: [id4]}}}}
+  slat after_destroy fir
+  destroy_all: 1
+  slat before_save ash
+  slat before_create ash
+  sends update crates {_id: id1} {$push: {slats: {_id: id5, wood: "ash", updated_at: a time, created_at: a time}}, $set: {updated_at: a time}}
+  slat after_create ash
+  slat after_save ash
+  slat before_destroy ash
+  sends update crates {_id: id1} {$set: {updated_at: a time}}
+  slat after_destroy ash
+  sends delete crates {_id: id1}
+  the parent: true
+  stored none
+
+== one that is not valid
+  crate before_save
+  sends insert crates {_id: id1, name: "invalid", updated_at: a time, created_at: a time}
+  crate after_save
+  create: false Wood can't be blank 1
+  the parent: false Slats is invalid false
+  crate before_save
+  sends insert crates {_id: id2, name: "invalid too", updated_at: a time, created_at: a time}
+  crate after_save
+  create!: refused
+  crate before_save
+  slat before_save
+  slat before_create
+  sends update crates {_id: id2} {$set: {updated_at: a time}, $push: {slats: {$each: [{_id: id3, wood: nil, updated_at: a time, created_at: a time}]}}}
+  slat after_create
+  sends update crates {_id: id2} {$set: {updated_at: a time}}
+  slat after_save
+  crate after_save
+  unvalidated: true
+  stored {_id: id1, name: "invalid", updated_at: a time, created_at: a time}
+  stored {_id: id2, name: "invalid too", updated_at: a time, created_at: a time, slats: [{_id: id3, wood: nil, updated_at: a time, created_at: a time}]}
