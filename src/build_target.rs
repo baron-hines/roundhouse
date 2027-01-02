@@ -264,7 +264,7 @@ impl BuildTarget {
     /// Whether a query of a Mongoid document becomes a call of `Mongoid::Store` (`lower::document_queries`), which these
     /// trees ship.
     pub fn runs_document_queries(self) -> bool {
-        matches!(self, BuildTarget::Ruby | BuildTarget::Spinel)
+        matches!(self, BuildTarget::Ruby | BuildTarget::Jruby | BuildTarget::Spinel)
     }
 
     pub fn applies_route_defaults(self) -> bool {

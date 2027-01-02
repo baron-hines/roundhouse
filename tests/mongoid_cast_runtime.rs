@@ -16,7 +16,7 @@
 //! Mongoid 9.1.1 and mongo 2.26.0, on a host in UTC. Record it again rather
 //! than edit it.
 //!
-//!   SPINEL_MONGO_REPO=https://github.com/baron-hines/spinel-mongo SPINEL_MONGO_REF=v0.3.1 \
+//!   SPINEL_MONGO_REPO=https://github.com/baron-hines/spinel-mongo SPINEL_MONGO_REF=v0.3.3 \
 //!   cargo test --test mongoid_cast_runtime
 //!
 //! No server is needed. Without the gem, Spinel or the two SPINEL_MONGO
@@ -30,7 +30,7 @@ mod mongo_probe;
 #[path = "support/mongoid_documents.rs"]
 mod mongoid_documents;
 
-use mongoid_documents::{casts, documents_app, literal, on_cruby, on_spinel, recorded_steps, CASTS, HELPERS, SPINEL_RAISES, STEPS, TOO_BIG, TYPES};
+use mongoid_documents::{casts, documents_app, literal, on_cruby, on_spinel, on_this_ruby, recorded_steps, CASTS, HELPERS, SPINEL_RAISES, STEPS, TOO_BIG, TYPES};
 
 /// What `stored` prints for an Integer that BSON has no type for.
 const PAST_INT64: &str = " | (past int64)";
@@ -282,6 +282,7 @@ fn compare(printed: &str, spinel: bool) {
         let found = lines.next().unwrap_or("(nothing)");
         // An Integer past int64 is the driver's to refuse, when the document is saved.
         let found = found.strip_suffix(PAST_INT64).unwrap_or(found);
+        let expected = if spinel { expected.to_string() } else { on_this_ruby(&what, expected.to_string()) };
         if found != expected {
             wrong.push(format!("{what}\n  expected {expected}\n  found    {found}"));
         }

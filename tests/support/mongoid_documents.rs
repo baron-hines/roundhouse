@@ -1,6 +1,9 @@
 //! What the tests that run emitted Mongoid documents share: the models, the
 //! recordings of `tests/mongoid_oracle/` they are compared with, and a run of
 //! one program on CRuby with the `mongo` gem or compiled with spinel-mongo.
+//!
+//! With ROUNDHOUSE_MONGOID_JRUBY set, the runs on CRuby are of the jruby tree, on the `jruby` in PATH, which needs the
+//! gem too. CI has none.
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
@@ -140,7 +143,7 @@ pub fn documents_app() -> emit_and_run::Overlay {
 
 /// The app's errors are the ones every document model has; an app with no model has none.
 pub fn unsaved_only(errors: &[String]) {
-    let other: Vec<&String> = errors.iter().filter(|e| !e.contains("stored and queried by the ruby and spinel targets alone")).collect();
+    let other: Vec<&String> = errors.iter().filter(|e| !e.contains("stored and queried by the ruby, jruby and spinel targets alone")).collect();
     assert!(other.is_empty(), "{other:#?}");
 }
 
@@ -149,9 +152,36 @@ pub fn on_cruby(test: &str, app: emit_and_run::Overlay, program: &str) -> Option
     on_cruby_in(test, app, program, &[("RAILS_ENV", "test")])
 }
 
+/// The interpreter of the runs on CRuby, and the target it runs.
+fn interpreter() -> (&'static str, BuildTarget) {
+    if std::env::var_os("ROUNDHOUSE_MONGOID_JRUBY").is_some() { ("jruby", BuildTarget::Jruby) } else { ("ruby", BuildTarget::Ruby) }
+}
+
+pub fn on_jruby() -> bool {
+    interpreter().1 == BuildTarget::Jruby
+}
+
+/// What a recorded line is on the Ruby the runs are on. The recordings are of CRuby, and Mongoid 9.1.1 itself answers
+/// these otherwise on JRuby, whose `Float("5.")` raises, whose Float#inspect has no exponent for them, and whose driver
+/// names the encoding error.
+pub fn on_this_ruby(what: &str, recorded: String) -> String {
+    if !on_jruby() {
+        return recorded;
+    }
+    match what {
+        "Integer \"5.\"" | "Float \"5.\"" | "BigDecimal \"5.\"" if recorded.starts_with('{') => "{_id: objectId <id>, v: null} nil".into(),
+        "Integer \"5.\"" | "Float \"5.\"" | "BigDecimal \"5.\"" => "nil | null".into(),
+        _ if what.starts_with("Float 9") => {
+            let (stored, read) = recorded.rsplit_once("} ").map_or(("", recorded.as_str()), |(_, read)| (&recorded[..recorded.len() - read.len()], read));
+            stored.to_string() + &read.replace("9.007199254740992e+15", "9007199254740992.0").replace("9.223372036854776e+18", "9223372036854776000.0")
+        }
+        _ => recorded.replace("raises EncodingError", "raises Encoding::InvalidByteSequenceError"),
+    }
+}
+
 /// Whether this Ruby has the driver.
 pub fn mongo_gem(test: &str) -> bool {
-    let gem = Command::new("ruby").args(["-e", "require 'mongo'"]).output();
+    let gem = Command::new(interpreter().0).args(["-e", "require 'mongo'"]).output();
     let found = gem.is_ok_and(|out| out.status.success());
     if !found {
         missing(test, "this Ruby can't require the mongo gem");
@@ -163,10 +193,11 @@ pub fn on_cruby_in(test: &str, app: emit_and_run::Overlay, program: &str, env: &
     if !mongo_gem(test) {
         return None;
     }
-    let (tree, errors) = app.emit(BuildTarget::Ruby);
+    let (ruby, target) = interpreter();
+    let (tree, errors) = app.emit(target);
     unsaved_only(&errors);
     std::fs::write(tree.join("contract.rb"), program).expect("write contract.rb");
-    let ran = Command::new("ruby").arg("contract.rb").env("TZ", "UTC").envs(env.iter().copied()).current_dir(&*tree).output();
+    let ran = Command::new(ruby).arg("contract.rb").env("TZ", "UTC").envs(env.iter().copied()).current_dir(&*tree).output();
     Some(printed("ruby contract.rb", &ran.expect("ruby")))
 }
 

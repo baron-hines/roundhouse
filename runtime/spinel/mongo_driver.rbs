@@ -1,12 +1,11 @@
 # Typing for runtime/spinel/mongo_driver.rb, and for the driver's methods:
-# those are sig/mongo.rbs of spinel-mongo v0.3.1, whose tests hold them to
-# the driver and to the mongo gem, and the few that file lacks, which
-# tests/mongoid_store_mongo_runtime.rs lists. It fails when the two differ
-# in anything else.
+# those are sig/mongo.rbs of spinel-mongo v0.3.3, whose tests hold them to
+# the driver and to the mongo gem. tests/mongoid_store_mongo_runtime.rs fails
+# when the two differ.
 module MongoDriver
   def self.id?: (String text) -> bool
   def self.id: (String text) -> BSON::ObjectId
-  def self.open: (String uri) -> Mongo::Client
+  def self.open: (String uri, Hash[Symbol, untyped] options) -> Mongo::Client
   def self.close: (Mongo::Client client) -> void
   def self.new_id: () -> String
   def self.database_name: (Mongo::Client client) -> String
@@ -28,6 +27,9 @@ module MongoDriver
   def self.delete_all: (Mongo::Collection collection, Hash[String, untyped] filter) -> Integer
   def self.count: (Mongo::Collection collection, Hash[String, untyped] filter) -> Integer
   def self.distinct: (Mongo::Collection collection, String field, Hash[String, untyped] filter) -> Array[untyped]
+  def self.create_index: (Mongo::Collection collection, Hash[String, untyped] keys, Hash[Symbol, untyped] options) -> void
+  def self.remove_indexes: (Mongo::Collection collection) -> void
+  def self.drop_index: (Mongo::Collection collection, untyped keys) -> void
 end
 
 module BSON
@@ -74,12 +76,13 @@ module Mongo
     def find: (?Hash[String | Symbol, untyped]? filter, ?Hash[Symbol, untyped] options) -> Mongo::Collection::View
     def insert_one: (Hash[String | Symbol, untyped] document, ?Hash[Symbol, untyped] opts) -> Mongo::Operation::Insert::Result
     def update_one: (Hash[String | Symbol, untyped] filter, Hash[String | Symbol, untyped] update, ?Hash[Symbol, untyped] options) -> Mongo::Operation::Update::Result
-    def delete_one: (?Hash[String | Symbol, untyped]? filter, ?Hash[Symbol, untyped] options) -> Mongo::Operation::Delete::Result
     def update_many: (Hash[String | Symbol, untyped] filter, Hash[String | Symbol, untyped] update, ?Hash[Symbol, untyped] options) -> Mongo::Operation::Update::Result
+    def delete_one: (?Hash[String | Symbol, untyped]? filter, ?Hash[Symbol, untyped] options) -> Mongo::Operation::Delete::Result
     def delete_many: (?Hash[String | Symbol, untyped]? filter, ?Hash[Symbol, untyped] options) -> Mongo::Operation::Delete::Result
     def count_documents: (?Hash[String | Symbol, untyped] filter, ?Hash[Symbol, untyped] options) -> Integer
     def distinct: (String | Symbol field_name, ?Hash[String | Symbol, untyped]? filter, ?Hash[Symbol, untyped] options) -> Array[untyped]
     def drop: (?Hash[Symbol, untyped] opts) -> (Mongo::Operation::Result | false)
+    def indexes: (?Hash[Symbol, untyped] options) -> Mongo::Index::View
 
     class View
       def sort: (Hash[String | Symbol, untyped] spec) -> Mongo::Collection::View
@@ -88,6 +91,15 @@ module Mongo
       # Returns nil here, and the cursor in the gem.
       def each: () { (BSON::Document) -> void } -> void
       def first: () -> BSON::Document?
+    end
+  end
+
+  module Index
+    class View
+      def create_one: (Hash[String | Symbol, untyped] keys, ?Hash[Symbol, untyped] options) -> Mongo::Operation::Result
+      def drop_one: (String | Hash[String | Symbol, untyped] name) -> Mongo::Operation::Result
+      # Returns nil here, and the cursor in the gem.
+      def each: () { (BSON::Document) -> void } -> void
     end
   end
 

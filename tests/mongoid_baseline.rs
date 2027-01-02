@@ -21,7 +21,7 @@ use roundhouse::diagnostic::Severity;
 use roundhouse::ingest::ingest_app;
 
 const ERRORS: &str = r"
-app/models/shipment.rb:1:1: error[unsupported]: Mongoid model not supported (all targets): Shipment is stored and queried by the ruby and spinel targets alone
+app/models/shipment.rb:1:1: error[unsupported]: Mongoid model not supported (all targets): Shipment is stored and queried by the ruby, jruby and spinel targets alone
 ";
 
 #[test]

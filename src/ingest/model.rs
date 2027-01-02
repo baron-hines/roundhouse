@@ -724,7 +724,10 @@ fn ingest_registered_model(
         select_aliases: Vec::new(),
         refused_class_macros: Vec::new(),
         storage: match document {
-            Some(_) => crate::dialect::Storage::Document { types: super::mongoid_model::declared_types(&class) },
+            Some(_) => crate::dialect::Storage::Document {
+                types: super::mongoid_model::declared_types(&class),
+                indexes: super::mongoid_model::indexes(&class),
+            },
             None => crate::dialect::Storage::Relational,
         },
         declined_encrypts: Vec::new(),

@@ -13,13 +13,21 @@ class MongoidUpdate
     @later = {}
     @set_under = {}
     @pushed = {}
+    @pulled = {}
+  end
+
+  # Documents taken out of a list, by their ids.
+  def pull(path, ids)
+    add(@main, "$pull", path, { "_id" => { "$in" => ids } })
+    @pulled[MongoidUpdate.first_part(path)] = true
+    nil
   end
 
   # A field's new value, or a whole document that an `embeds_one` was given.
   def set(path, value)
     return nil if path == "_id"
     under = MongoidUpdate.first_part(path)
-    add(@pushed.key?(under) ? @later : @main, "$set", path, value)
+    add(@pushed.key?(under) || @pulled.key?(under) ? @later : @main, "$set", path, value)
     @set_under[under] = true
     nil
   end
@@ -39,7 +47,7 @@ class MongoidUpdate
   def push(path, document)
     under = MongoidUpdate.first_part(path)
     @pushed[path] = under
-    to = @set_under.key?(under) || pushed_under(under) > 1 ? @later : @main
+    to = @set_under.key?(under) || @pulled.key?(under) || pushed_under(under) > 1 ? @later : @main
     given = MongoidUpdate.changes(to, "$push")[path]
     if given.is_a?(Hash)
       given["$each"].push(document)
@@ -188,6 +196,49 @@ class MongoidPlace
   end
 end
 
+# What a nested form sends for the documents inside another (src/ingest/nested_attributes.rs).
+module MongoidNested
+  # A list's, by the numbers a form gives them.
+  def self.entries(given)
+    found = []
+    case given
+    when Hash
+      numbers = given.keys.map { |key| key.to_s.to_i }
+      values = given.values
+      places = (0...numbers.size).to_a.sort_by { |place| [numbers[place], place] }
+      places.each { |place| found.push(entry(values[place])) }
+    when Array then given.each { |one| found.push(entry(one)) }
+    else raise ArgumentError, "Attributes for a nested association must be a Hash or an Array of them."
+    end
+    found
+  end
+
+  def self.entry(given)
+    raise ArgumentError, "Attributes for a nested association must be a Hash." unless given.is_a?(Hash)
+    found = ActiveSupport::HashWithIndifferentAccess.new
+    given.each { |key, value| found[key.to_s] = value }
+    found
+  end
+
+  def self.id_of(entry)
+    entry["_id"].nil? ? entry["id"] : entry["_id"]
+  end
+
+  # Whether `name` is none of the document's own fields.
+  def self.own?(name)
+    name == "id" || name == "_id" || name == "_destroy"
+  end
+
+  def self.destroys?(entry)
+    mark = entry["_destroy"]
+    mark == true || mark == 1 || mark == "1" || mark == "true"
+  end
+
+  def self.blank?(entry)
+    entry.all? { |key, value| key.to_s == "_destroy" || value.nil? || value == false || (value.respond_to?(:empty?) && value.empty?) || (value.is_a?(String) && value.strip == "") }
+  end
+end
+
 module ActiveRecord
   class Base
     # ---- Each model's own (src/lower/document_embedded.rs) --------------------
@@ -301,7 +352,7 @@ module ActiveRecord
       __inside.each do |document|
         place = document.__place
         next if place.nil? || !place.cascades?
-        found.push(document) if always || document.new_record? || document.changed?
+        found.push(document) if always || document.new_record? || document.__flagged? || document.changed?
         document.__gather_cascading(kind, found)
       end
       nil
@@ -328,11 +379,61 @@ module ActiveRecord
 
     # Whether it is given several attributes at once. What is embedded is then sent with the rest when it is saved.
     def __assigning?
-      @__assigning == true && persisted?
+      __assigned_within > 0 && persisted?
     end
 
     def __assigning(given)
-      @__assigning = given
+      @__assigning = __assigned_within + (given ? 1 : -1)
+      nil
+    end
+
+    # How many of its writers of several are running: one may call another.
+    def __assigned_within
+      within = @__assigning
+      within.nil? ? 0 : within
+    end
+
+    # It is taken out by its owner's next update.
+    def __flag_out
+      @__flagged = true
+      nil
+    end
+
+    def __flagged?
+      @__flagged == true
+    end
+
+    # What a form's `_destroy` box shows.
+    def _destroy
+      __flagged?
+    end
+
+    def flagged_for_destroy?
+      __flagged?
+    end
+
+    def marked_for_destruction?
+      __flagged?
+    end
+
+    def __pulled
+      pulled = @__pulled
+      return pulled unless pulled.nil?
+      none = {}
+      @__pulled = none
+      none
+    end
+
+    def __let_flagged_go
+      __inside.each do |document|
+        place = document.__place
+        next if place.nil? || !document.__flagged?
+        __let_go(place.name, document)
+        document.__note_gone
+        ids = __pulled[place.name] || []
+        ids.push(document.id)
+        __pulled[place.name] = ids
+      end
       nil
     end
 
@@ -358,6 +459,7 @@ module ActiveRecord
 
     def __forget_whole
       @__whole = nil
+      @__pulled = nil
       nil
     end
 
@@ -399,6 +501,7 @@ module ActiveRecord
       under = under + "." unless under == ""
       gone = __removed
       gone.each { |name| update.unset(under + name) }
+      __pulled.each { |name, ids| update.pull(under + name, ids) }
       changed.each { |name| update.set(under + name, MongoidCodec.sent(__stored(name))) unless gone.include?(name) }
       __whole.each { |name| update.set(under + name, __stored(name)) }
       nil
@@ -563,6 +666,13 @@ module ActiveRecord
     def __leave_owner
       place = @__place
       place.owner.__let_go(place.name, self) unless place.nil?
+      nil
+    end
+
+    # Takes those of its owner's that are stored as `documents` out, itself among them.
+    def __pull_all(documents)
+      place = @__place
+      place.owner.__change_within("$pullAll", place.name, documents) unless place.nil? || !place.owner.persisted?
       nil
     end
 

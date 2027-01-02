@@ -102,7 +102,7 @@ fn shipments_fields_are_its_schema_in_the_order_it_declares_them() {
         ("hazardous", FieldType::Boolean),
         ("rate", FieldType::Float),
     ];
-    assert_eq!(model.storage, Storage::Document { types: types.map(|(name, ty)| (Symbol::from(name), ty)).into_iter().collect() });
+    assert_eq!(model.storage, Storage::Document { types: types.map(|(name, ty)| (Symbol::from(name), ty)).into_iter().collect(), indexes: Vec::new() });
     assert_eq!(model.table.0.as_str(), "shipments");
     assert_eq!(model.validations().count(), 2);
 
@@ -169,7 +169,7 @@ fn a_document_is_read_as_one_only_in_a_document_app() {
 #[test]
 fn every_document_model_is_refused_until_a_runtime_keeps_documents() {
     let found: Vec<String> = errors(document_app(&[("app/models/shipment.rb", SHIPMENT)])).into_iter().map(|d| d.message).collect();
-    assert_eq!(found, ["Mongoid model not supported (all targets): Shipment is stored and queried by the ruby and spinel targets alone"]);
+    assert_eq!(found, ["Mongoid model not supported (all targets): Shipment is stored and queried by the ruby, jruby and spinel targets alone"]);
 }
 
 #[test]
@@ -232,7 +232,7 @@ fn what_no_document_runtime_will_answer_is_refused_by_name() {
         ("  def hold = lock!", "lock!"),
         ("  def gid = self.to_gid", "GlobalID"),
         ("  belongs_to :port", "Mongoid relation"),
-        ("  index({ name: 1 }, { unique: true })", "Mongoid index"),
+        ("  index({ name: 1 }, { weights: { name: 2 } })", "Mongoid index"),
         ("  def self.both = transaction { create(name: \"a\") }", "Mongoid transaction"),
         ("  def both = with_session { |_| save }", "Mongoid transaction"),
         ("  def self.elsewhere = with(collection: \"old\") { |old| old.count }", "Mongoid storage options"),
@@ -291,7 +291,7 @@ fn a_sql_table_keyed_by_underscore_id_is_still_a_sql_table() {
 #[test]
 fn the_targets_that_keep_documents_build_the_fixture() {
     let dir = std::env::temp_dir().join(format!("mongoid-targets-{}", std::process::id()));
-    for (target, builds) in [("ruby", true), ("spinel", true), ("jruby", false), ("typescript", false)] {
+    for (target, builds) in [("ruby", true), ("spinel", true), ("jruby", true), ("typescript", false)] {
         let run = std::process::Command::new(env!("CARGO_BIN_EXE_roundhouse"))
             .args(["--target", target, "-o"])
             .arg(dir.join(target))
@@ -300,7 +300,7 @@ fn the_targets_that_keep_documents_build_the_fixture() {
             .expect("run roundhouse");
         let said = String::from_utf8_lossy(&run.stderr);
         assert_eq!(run.status.success(), builds, "{target}: {said}");
-        assert_eq!(said.contains("stored and queried by the ruby and spinel targets alone"), !builds, "{target}: {said}");
+        assert_eq!(said.contains("stored and queried by the ruby, jruby and spinel targets alone"), !builds, "{target}: {said}");
     }
     std::fs::remove_dir_all(&dir).expect("remove the trees");
 }
@@ -315,7 +315,7 @@ fn two_documents_in_one_collection_are_refused() {
     assert_eq!(
         found,
         [
-            "Mongoid model not supported (all targets): Parcel is stored and queried by the ruby and spinel targets alone",
+            "Mongoid model not supported (all targets): Parcel is stored and queried by the ruby, jruby and spinel targets alone",
             "Mongoid collection not supported (all targets): Shipment and Parcel are both kept in `shipments`: one collection has one model",
         ]
     );

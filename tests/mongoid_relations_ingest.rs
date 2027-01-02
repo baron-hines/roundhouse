@@ -89,7 +89,7 @@ fn a_belongs_to_adds_its_key_where_it_is_declared() {
     let keys = table.columns.iter().filter(|c| c.name.as_str().ends_with("_id"));
     assert!(keys.clone().count() == 2 && keys.clone().all(|c| c.col_type == ColumnType::ObjectId && c.nullable));
     let car = app.models.iter().find(|m| m.name.0.as_str() == "Car").unwrap();
-    let Storage::Document { types } = &car.storage else { panic!("no document") };
+    let Storage::Document { types, .. } = &car.storage else { panic!("no document") };
     assert_eq!(types.iter().find(|(name, _)| name.as_str() == "train_id").map(|(_, ty)| *ty), Some(FieldType::ObjectId));
 }
 
@@ -183,11 +183,16 @@ fn what_is_not_modeled_of_an_embedded_document_is_refused() {
     for (call, why) in [
         ("wheels.build([{}, {}])", "the attributes of one document"),
         ("wheels.delete_if { |wheel| wheel.size == 1 }", "`delete_if`"),
-        ("wheels.delete_all(size: 1)", "`delete_all` of its documents is not modeled"),
         ("wheels.find_or_create_by(size: 1)", "`find_or_create_by` of embedded documents is not modeled yet"),
-        ("wheels.where(size: 1).to_a", "`where` of embedded documents is not modeled"),
-        ("wheels.order_by(size: 1).to_a", "`order` of embedded documents is not modeled"),
-        ("wheels.pluck(:size)", "`pluck` of embedded documents is not modeled"),
+        ("wheels.only(:size).to_a", "`only` of embedded documents is not modeled"),
+        ("wheels.where(size: 1).update_all(size: 2)", "`update_all`"),
+        ("wheels.where(size: 1).find_each { |wheel| wheel.size }", "`find_each`"),
+        ("wheels.where(size: 1).first_or_create", "`first_or_create`"),
+        ("wheels.where(size: 1).only(:size).to_a", "`only`"),
+        ("wheels.where(size: 1).includes(:train).to_a", "`includes`"),
+        ("wheels.where(size: 1).build(size: 2)", "`build`"),
+        ("wheels.where(\"size\" => { \"$size\" => 2 }).to_a", "$size"),
+        ("wheels.delete_all(\"size\" => { \"$size\" => 2 })", "$size"),
         ("wheels.find([\"a\"])", "modeled for one id"),
         ("wheels.first.reload", "`reload` of Wheel, which is embedded in another document, is not modeled yet"),
         ("wheels.first.build_train(name: \"a\")", "`build_train` is not modeled"),
@@ -201,6 +206,20 @@ fn what_is_not_modeled_of_an_embedded_document_is_refused() {
         let others = [("Wheel", "  field :size, type: Integer\n  embedded_in :train"), ("Horn", "  field :tone, type: String\n  embedded_in :train")];
         let found = refusals(documents(&[("Train", &train), others[0], others[1]]));
         assert!(found.iter().any(|f| f.starts_with("Mongoid ") && f.contains(why)), "{call}: {found:?}");
+    }
+}
+
+/// What a query of a has_many is asked that is not modeled, which an Array has no method for.
+#[test]
+fn what_is_not_modeled_of_a_query_of_a_relation_is_refused() {
+    for (call, why) in [
+        ("cars.where(tons: 1).update_all(tons: 2)", "`update_all` of Car: it is not modeled"),
+        ("cars.where(tons: 1).order(tons: 1).first_or_create", "`first_or_create` of Car: it is not modeled"),
+        ("cars.where(tons: 1).only(:tons).to_a", "`only` of Car: it is not modeled"),
+    ] {
+        let train = format!("  has_many :cars\n  def asked\n    {call}\n  end");
+        let found = refusals(documents(&[("Train", &train), ("Car", "  field :tons, type: Integer\n  belongs_to :train")]));
+        assert!(found.iter().any(|f| f.contains(why)), "{call}: {found:?}");
     }
 }
 

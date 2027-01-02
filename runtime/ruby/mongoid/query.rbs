@@ -21,6 +21,7 @@ module MongoidQuery
   def self.taken?: (String name, Hash[String, untyped] filter, bool new_record, untyped id) -> bool
   def self.narrow: (Hash[String, untyped] filter, String field, untyped value) -> Hash[String, untyped]
   def self.find_by: (String model, String name, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, Integer limit, Array[Array[untyped]] asked) -> BSON::Document
+  def self.none_found: (String model, Array[Array[untyped]] asked) -> Mongoid::Errors::DocumentNotFound
   def self.find: (String model, String name, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, Integer limit, untyped id) -> BSON::Document
   def self.id_exists?: (String name, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, untyped id) -> bool
   def self.values: (String name, Array[String] fields, Hash[String, untyped] filter, Hash[String, untyped] sort, Integer skip, Integer limit) -> Array[Array[untyped]]
