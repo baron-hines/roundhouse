@@ -9572,6 +9572,9 @@ fn nested_record_classes(app: &App) -> crate::det::HashMap<(String, String), Str
         }
     }
     let mut out = crate::det::HashMap::default();
+    for ((owner, name), (target, _)) in &app.embedded_documents {
+        out.insert((owner.0.as_str().to_owned(), name.as_str().to_owned()), target.0.as_str().to_owned());
+    }
     for owner in definitions.keys() {
         let mut current = Some(*owner);
         let mut visited = crate::det::HashSet::default();

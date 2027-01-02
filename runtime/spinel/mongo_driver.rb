@@ -142,4 +142,28 @@ module MongoDriver
   def self.distinct(collection, field, filter)
     collection.distinct(field, filter)
   end
+
+  # Does nothing where the collection has the index already.
+  def self.create_index(collection, keys, options)
+    collection.indexes.create_one(keys, options)
+    nil
+  end
+
+  # Drops every index but the one on _id, each by its keys. A collection there is none of has none, and the first one
+  # the server refuses to drop is the last.
+  def self.remove_indexes(collection)
+    begin
+      collection.indexes.each do |index|
+        drop_index(collection, index["key"]) unless index["name"] == "_id_"
+      end
+    rescue Mongo::Error::OperationFailure
+      nil
+    end
+    nil
+  end
+
+  def self.drop_index(collection, keys)
+    collection.indexes.drop_one(keys)
+    nil
+  end
 end

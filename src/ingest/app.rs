@@ -4690,6 +4690,7 @@ end
     resolve_inverse_foreign_keys(&mut app);
     if document_app {
         super::mongoid_model::resolve_relation_keys(&mut app);
+        super::mongoid_model::resolve_index_keys(&mut app);
     }
     super::has_many_hold::report_callbacks_no_target_runs(&mut app);
     // After every splice, since a concern's `included do` declares default

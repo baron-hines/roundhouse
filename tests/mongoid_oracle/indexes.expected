@@ -1,0 +1,80 @@
+Recorded by indexes.rb. Don't edit.
+
+== created
+  sends create depots {key: {code: 1}, background: false, unique: true, name: "code_1"}
+  sends create depots {key: {n: 1, rate: -1}, background: false, name: "n_1_rate_-1"}
+  sends create depots {key: {rate: 1}, background: true, name: "by_rate", sparse: true}
+  sends create depots {key: {seen_at: 1}, background: false, expireAfterSeconds: 3600, name: "seen_at_1"}
+  sends create depots {key: {bays.num: 1}, background: false, name: "bays.num_1"}
+  sends create depots {key: {rate: -1, n: 1}, background: false, name: "rate_-1_n_1"}
+  true
+  has {key: {_id: 1}, name: "_id_"}
+  has {key: {code: 1}, name: "code_1", background: false, unique: true}
+  has {key: {n: 1, rate: -1}, name: "n_1_rate_-1", background: false}
+  has {key: {rate: 1}, name: "by_rate", background: true, sparse: true}
+  has {key: {seen_at: 1}, name: "seen_at_1", background: false, expireAfterSeconds: 3600}
+  has {key: {bays.num: 1}, name: "bays.num_1", background: false}
+  has {key: {rate: -1, n: 1}, name: "rate_-1_n_1", background: false}
+
+== created again
+  sends create depots {key: {code: 1}, background: false, unique: true, name: "code_1"}
+  sends create depots {key: {n: 1, rate: -1}, background: false, name: "n_1_rate_-1"}
+  sends create depots {key: {rate: 1}, background: true, name: "by_rate", sparse: true}
+  sends create depots {key: {seen_at: 1}, background: false, expireAfterSeconds: 3600, name: "seen_at_1"}
+  sends create depots {key: {bays.num: 1}, background: false, name: "bays.num_1"}
+  sends create depots {key: {rate: -1, n: 1}, background: false, name: "rate_-1_n_1"}
+  true
+
+== none declared
+  true true
+
+== unique
+  refused 11000
+
+== over duplicates
+  sends create twins {key: {code: 1}, background: false, unique: true, name: "code_1"}
+  refused 11000
+  has {key: {_id: 1}, name: "_id_"}
+
+== removed
+  sends list depots
+  sends drop depots {code: 1}
+  sends drop depots {n: 1, rate: -1}
+  sends drop depots {rate: 1}
+  sends drop depots {seen_at: 1}
+  sends drop depots {bays.num: 1}
+  sends drop depots {rate: -1, n: 1}
+  true
+  has {key: {_id: 1}, name: "_id_"}
+
+== removed, no collection
+  sends list twins
+  true
+
+== task create
+  sends create depots {key: {code: 1}, background: false, unique: true, name: "code_1"}
+  sends create depots {key: {n: 1, rate: -1}, background: false, name: "n_1_rate_-1"}
+  sends create depots {key: {rate: 1}, background: true, name: "by_rate", sparse: true}
+  sends create depots {key: {seen_at: 1}, background: false, expireAfterSeconds: 3600, name: "seen_at_1"}
+  sends create depots {key: {bays.num: 1}, background: false, name: "bays.num_1"}
+  sends create depots {key: {rate: -1, n: 1}, background: false, name: "rate_-1_n_1"}
+  sends create twins {key: {code: 1}, background: false, unique: true, name: "code_1"}
+  has {key: {_id: 1}, name: "_id_"}
+  has {key: {code: 1}, name: "code_1", background: false, unique: true}
+  has {key: {n: 1, rate: -1}, name: "n_1_rate_-1", background: false}
+  has {key: {rate: 1}, name: "by_rate", background: true, sparse: true}
+  has {key: {seen_at: 1}, name: "seen_at_1", background: false, expireAfterSeconds: 3600}
+  has {key: {bays.num: 1}, name: "bays.num_1", background: false}
+  has {key: {rate: -1, n: 1}, name: "rate_-1_n_1", background: false}
+
+== task remove
+  sends list depots
+  sends drop depots {code: 1}
+  sends drop depots {n: 1, rate: -1}
+  sends drop depots {rate: 1}
+  sends drop depots {seen_at: 1}
+  sends drop depots {bays.num: 1}
+  sends drop depots {rate: -1, n: 1}
+  sends list twins
+  sends drop twins {code: 1}
+  has {key: {_id: 1}, name: "_id_"}

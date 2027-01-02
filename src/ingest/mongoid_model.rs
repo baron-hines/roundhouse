@@ -26,7 +26,7 @@ use indexmap::IndexMap;
 use ruby_prism::{CallNode, ClassNode, Node};
 
 use crate::diagnostic::DiagnosticKind;
-use crate::dialect::{Association, Embedding, FieldType, Model, ModelBodyItem};
+use crate::dialect::{Association, DocumentIndex, Embedding, FieldType, IndexKey, IndexOption, Model, ModelBodyItem, Storage};
 use crate::expr::{Expr, ExprNode, Literal};
 use crate::ident::ClassId;
 use crate::schema::{Column, ColumnType, Schema, Table};
@@ -376,6 +376,123 @@ pub(crate) fn inverse_key(app: &App, model: &Model, assoc: &Association) -> Opti
     })
 }
 
+/// The indexes `class` declares, by the names the class gives its fields until [`resolve_index_keys`] has every document's.
+pub(super) fn indexes(class: &ClassNode<'_>) -> Vec<DocumentIndex> {
+    statements(class).iter().filter_map(own_call).filter_map(|call| index(&call)?.ok()).collect()
+}
+
+/// An `index` call's keys and options, or why they can't be read; `None` for any other call.
+fn index(call: &CallNode<'_>) -> Option<Result<DocumentIndex, String>> {
+    (call.name().as_slice() == b"index").then(|| read_index(call))
+}
+
+fn read_index(call: &CallNode<'_>) -> Result<DocumentIndex, String> {
+    let args = arguments(call);
+    let (keys, given) = match args.as_slice() {
+        [keys] => (pairs(keys)?, Vec::new()),
+        [keys, options] => (pairs(keys)?, pairs(options)?),
+        _ => return Err("it is not the keys and their options".to_string()),
+    };
+    if keys.is_empty() {
+        return Err("it has no keys".to_string());
+    }
+    let key = |(name, value): (String, Node<'_>)| {
+        let key = match (integer_value(&value), symbol_or_string_value(&value).as_deref()) {
+            (Some(1), _) => IndexKey::Ascending,
+            (Some(-1), _) => IndexKey::Descending,
+            (_, Some(kind @ ("2d" | "2dsphere" | "hashed"))) => IndexKey::Kind(kind.to_string()),
+            _ => return Err(format!("the kind of `{name}` is not 1, -1, \"2d\", \"2dsphere\" or \"hashed\"")),
+        };
+        Ok((name, key))
+    };
+    let keys = keys.into_iter().map(key).collect::<Result<Vec<_>, _>>()?;
+    // Mongoid's `background_indexing`, which is off, unless the index says so; it is sent first either way.
+    let mut options = vec![(Symbol::from("background"), IndexOption::Flag(false))];
+    for (name, value) in given {
+        let (sent, read) = match name.as_str() {
+            "background" | "unique" | "sparse" => (name.as_str(), bool_value(&value).map(IndexOption::Flag)),
+            "expire_after_seconds" => ("expire_after", integer_value(&value).map(IndexOption::Number)),
+            "name" => ("name", symbol_or_string_value(&value).map(IndexOption::Text)),
+            other => return Err(format!("`{other}:` is not modeled")),
+        };
+        let read = read.ok_or_else(|| format!("its `{name}:` is not a literal Mongoid takes"))?;
+        match options.iter_mut().find(|(option, _)| option.as_str() == sent) {
+            Some((_, earlier)) => *earlier = read,
+            None => options.push((Symbol::from(sent), read)),
+        }
+    }
+    Ok(DocumentIndex { keys, options })
+}
+
+/// The pairs of a Hash, in braces or not, by key.
+fn pairs<'pr>(node: &Node<'pr>) -> Result<Vec<(String, Node<'pr>)>, String> {
+    let unreadable = || "its keys and options are not written out".to_string();
+    let elements: Vec<Node<'pr>> = match (node.as_hash_node(), node.as_keyword_hash_node()) {
+        (Some(hash), _) => hash.elements().iter().collect(),
+        (_, Some(hash)) => hash.elements().iter().collect(),
+        _ => return Err(unreadable()),
+    };
+    elements
+        .iter()
+        .map(|element| {
+            let pair = element.as_assoc_node().ok_or_else(unreadable)?;
+            Ok((symbol_or_string_value(&pair.key()).ok_or_else(unreadable)?, pair.value()))
+        })
+        .collect()
+}
+
+/// Gives the keys of each document's indexes the names the fields are stored under, as Mongoid does when one is declared.
+/// Then an index of the same keys, in the same order, as an earlier one is none, and nor is one of a document that is
+/// inside another: Mongoid's tasks leave it, and its class has no collection to build it in.
+pub(super) fn resolve_index_keys(app: &mut App) {
+    let resolved: Vec<Option<Vec<DocumentIndex>>> = app
+        .models
+        .iter()
+        .map(|model| {
+            let Storage::Document { indexes, .. } = &model.storage else { return None };
+            let mut kept: Vec<DocumentIndex> = Vec::new();
+            if crate::lower::document_embedded::is_embedded(model) {
+                return Some(kept);
+            }
+            for index in indexes {
+                let keys: Vec<_> = index.keys.iter().map(|(name, key)| (stored_path(app, model, name), key.clone())).collect();
+                if !kept.iter().any(|earlier| earlier.keys == keys) {
+                    kept.push(DocumentIndex { keys, options: index.options.clone() });
+                }
+            }
+            Some(kept)
+        })
+        .collect();
+    for (model, resolved) in app.models.iter_mut().zip(resolved) {
+        if let (Storage::Document { indexes, .. }, Some(resolved)) = (&mut model.storage, resolved) {
+            *indexes = resolved;
+        }
+    }
+}
+
+/// `path` as it is stored: `Mongoid::Fields.database_field_name`. A name that is no field's stays.
+fn stored_path(app: &App, model: &Model, path: &str) -> String {
+    let (name, rest) = path.split_once('.').map_or((path, None), |(name, rest)| (name, Some(rest)));
+    let column = |name: &str| {
+        let table = app.schema.tables.get(&model.table.0)?;
+        table.columns.iter().find(|c| c.name.as_str() == name).map(|c| c.name_in_database().to_string())
+    };
+    let relation = model.associations().find(|assoc| match assoc {
+        Association::Embedded { name: own, store_as, .. } => own.as_str() == name || store_as.as_ref().is_some_and(|stored| stored.as_str() == name),
+        assoc => assoc.name().as_str() == name,
+    });
+    let (stored, inside) = match relation {
+        Some(Association::BelongsTo { foreign_key, .. }) if rest.is_none() => (column(foreign_key.as_str()).unwrap_or_else(|| foreign_key.to_string()), None),
+        Some(Association::Embedded { name: own, store_as, target, .. }) => (store_as.as_ref().unwrap_or(own).to_string(), Some(target)),
+        _ => (column(name).unwrap_or_else(|| name.to_string()), None),
+    };
+    let Some(rest) = rest else { return stored };
+    match inside.and_then(|target| app.models.iter().find(|m| &m.name == target)) {
+        Some(inside) => format!("{stored}.{}", stored_path(app, inside, rest)),
+        None => format!("{stored}.{rest}"),
+    }
+}
+
 /// A `field` call's column, or why it can't be read; `None` for any other call.
 fn field<'pr>(call: &CallNode<'pr>) -> Option<Result<Field<'pr>, String>> {
     (call.name().as_slice() == b"field").then(|| read_field(call))
@@ -517,8 +634,9 @@ pub(super) fn declaration(stmt: &Node<'_>, file: &str) -> IngestResult<Option<Op
     let refusal = match (field(&call), stored_collection(&call)) {
         (Some(Err(reason)), _) | (_, Some(Err(reason))) => reason,
         // The Rails walk reads a relation nothing is wrong with.
-        (None, None) => match relation(&call) {
-            Some(Err(reason)) => reason,
+        (None, None) => match (relation(&call), index(&call)) {
+            (Some(Err(reason)), _) | (_, Some(Err(reason))) => reason,
+            (_, Some(Ok(_))) => return Ok(Some(None)),
             _ => return Ok(None),
         },
         (Some(Ok(Field { column, .. })), _) => return Ok(Some(stored_alias(&column, super::util::node_span(stmt, file)))),
@@ -689,6 +807,10 @@ mod tests {
         assert!(refusal("field :at, type: Time, default: Time.now").contains("the default of `at`"));
         assert!(refusal("field :_id, type: String").contains("a declared key"));
         assert!(refusal("store_in collection: \"a\", client: \"b\"").contains("store_in collection:"));
+        assert!(refusal("index({ name: 1 }, { weights: { name: 2 } })").contains("`weights:`"));
+        assert!(refusal("index({ name: \"text\" })").contains("the kind of `name`"));
+        assert!(refusal("index({ name: 1 }, { unique: nil })").contains("its `unique:`"));
+        assert!(refusal("index(KEYS)").contains("not written out"));
     }
 
     #[test]

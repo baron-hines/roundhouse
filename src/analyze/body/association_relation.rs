@@ -188,14 +188,14 @@ impl<'a> BodyTyper<'a> {
     }
 
     /// The owner's has_many reader: one whose `<name>_loaded?` predicate is synthesized beside it, answering the
-    /// target's Array, as `lower::assoc_loaded` recognizes it.
+    /// target's Array, as `lower::assoc_loaded` recognizes it. Or what it embeds many of.
     fn reads_has_many(&self, owner: &ClassId, assoc: &Symbol, elem: &Ty) -> bool {
         let flat = Symbol::from(format!("{}_loaded?", assoc.as_str()));
         let mut current = Some(owner);
         for _ in 0..32 {
             let Some(cid) = current else { return false };
             let Some(cls) = self.classes().get(cid) else { return false };
-            if cls.instance_methods.contains_key(&flat) {
+            if cls.instance_methods.contains_key(&flat) || cls.embedded_lists.contains(assoc) {
                 return matches!(cls.instance_methods.get(assoc), Some(Ty::Array { elem: e }) if **e == *elem);
             }
             current = cls.parent.as_ref();

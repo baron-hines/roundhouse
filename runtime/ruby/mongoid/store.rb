@@ -182,5 +182,17 @@ module Mongoid
     def self.distinct(name, field, filter)
       MongoDriver.distinct(collection(name), field, filter)
     end
+
+    # Builds one index, with MongoDB's own error where what is stored is against it.
+    def self.create_index(name, keys, options)
+      MongoDriver.create_index(collection(name), keys, options)
+      nil
+    end
+
+    # Drops every index of the collection but the one on _id, whether a model declares it or not.
+    def self.remove_indexes(name)
+      MongoDriver.remove_indexes(collection(name))
+      nil
+    end
   end
 end

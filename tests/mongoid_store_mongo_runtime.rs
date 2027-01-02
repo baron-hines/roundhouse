@@ -38,10 +38,12 @@ const RUNTIME: [(&str, &str); 4] = [
 
 /// What mongo_driver.rbs declares and the driver's sig/mongo.rbs doesn't yet.
 /// The driver has the methods; its file types only what its examples call.
-const UNDECLARED: [&str; 3] = [
+const UNDECLARED: [&str; 5] = [
     "    def update_many: (Hash[String | Symbol, untyped] filter, Hash[String | Symbol, untyped] update, ?Hash[Symbol, untyped] options) -> Mongo::Operation::Update::Result\n",
     "    def delete_many: (?Hash[String | Symbol, untyped]? filter, ?Hash[Symbol, untyped] options) -> Mongo::Operation::Delete::Result\n",
     "        def deleted_count: () -> Integer\n",
+    "    def indexes: (?Hash[Symbol, untyped] options) -> Mongo::Index::View\n",
+    "  module Index\n    class View\n      def create_one: (Hash[String, untyped] keys, ?Hash[Symbol, untyped] options) -> Mongo::Operation::Result\n      def drop_one: (untyped name) -> Mongo::Operation::Result\n      def each: () { (BSON::Document) -> void } -> void\n    end\n  end\n\n",
 ];
 
 #[test]
