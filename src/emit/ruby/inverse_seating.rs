@@ -181,7 +181,7 @@ fn inverses(app: &App) -> Vec<Inverse> {
                         .or_else(|| belongs_to_inverse(&app.models, model, assoc));
                     (target, foreign_key, inv, Arity::One)
                 }
-                Association::HasAndBelongsToMany { .. } => continue,
+                Association::HasAndBelongsToMany { .. } | Association::Embedded { .. } => continue,
             };
             let Some(inverse) = inverse else { continue };
             out.push(Inverse {

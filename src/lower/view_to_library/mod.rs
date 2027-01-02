@@ -8869,6 +8869,7 @@ fn association_shadows(a: &crate::dialect::Association, shadows: &mut crate::det
                 shadows.insert(f.replace("{}", n));
             }
         }
+        Association::Embedded { .. } => {}
     }
 }
 

@@ -26,8 +26,9 @@ use indexmap::IndexMap;
 use ruby_prism::{CallNode, ClassNode, Node};
 
 use crate::diagnostic::DiagnosticKind;
-use crate::dialect::{Association, FieldType, Model, ModelBodyItem};
+use crate::dialect::{Association, Embedding, FieldType, Model, ModelBodyItem};
 use crate::expr::{Expr, ExprNode, Literal};
+use crate::ident::ClassId;
 use crate::schema::{Column, ColumnType, Schema, Table};
 use crate::vfs::Vfs;
 use crate::{App, Symbol};
@@ -244,12 +245,43 @@ fn relation(call: &CallNode<'_>) -> Option<Result<Option<String>, String>> {
         b"belongs_to" => &["class_name", "foreign_key", "inverse_of", "optional", "required"],
         b"has_many" | b"has_one" => &["class_name", "foreign_key", "inverse_of", "dependent"],
         b"has_and_belongs_to_many" => return Some(Err("keys kept in an array are not modeled".to_string())),
-        b"embeds_many" | b"embeds_one" | b"embedded_in" | b"recursively_embeds_many" | b"recursively_embeds_one" => {
-            return Some(Err("embedded documents are not modeled".to_string()));
+        b"embeds_many" | b"embeds_one" => &["class_name", "store_as", "inverse_of", "cascade_callbacks"],
+        b"embedded_in" => &["class_name", "inverse_of", "touch"],
+        b"recursively_embeds_many" | b"recursively_embeds_one" => {
+            return Some(Err("documents embedded in their own kind are not modeled".to_string()));
         }
         _ => return None,
     };
     Some(read_relation(call, allowed))
+}
+
+/// The relation an `embeds_many`, an `embeds_one` or an `embedded_in` declares, where it can be read.
+pub(super) fn embedded(stmt: &Node<'_>) -> Option<Association> {
+    let call = own_call(stmt)?;
+    let how = match call.name().as_slice() {
+        b"embeds_many" => Embedding::Many,
+        b"embeds_one" => Embedding::One,
+        b"embedded_in" => Embedding::In,
+        _ => return None,
+    };
+    relation(&call)?.ok()?;
+    let args = arguments(&call);
+    let name = symbol_or_string_value(args.first()?)?;
+    let options = args.get(1).map_or_else(|| Some(Vec::new()), |rest| options(rest).ok())?;
+    let given = |key: &str| options.iter().find(|(name, _)| name == key).and_then(|(_, value)| symbol_or_string_value(value));
+    let says = |key: &str, what: bool| options.iter().any(|(name, value)| name == key && bool_value(value) == Some(what));
+    let class = given("class_name").unwrap_or_else(|| {
+        crate::naming::camelize(&if how == Embedding::Many { crate::naming::singularize(&name) } else { name.clone() })
+    });
+    Some(Association::Embedded {
+        name: Symbol::from(name.as_str()),
+        target: ClassId(Symbol::from(class.trim_start_matches("::"))),
+        how,
+        store_as: given("store_as").filter(|stored| stored != &name).map(|stored| Symbol::from(stored.as_str())),
+        inverse_of: given("inverse_of").map(|name| Symbol::from(name.as_str())),
+        cascades: says("cascade_callbacks", true),
+        untouched: says("touch", false),
+    })
 }
 
 fn read_relation(call: &CallNode<'_>, allowed: &[&str]) -> Result<Option<String>, String> {
@@ -272,7 +304,7 @@ fn read_relation(call: &CallNode<'_>, allowed: &[&str]) -> Result<Option<String>
             return Err(format!("`{option}:` of `{name}` is not modeled"));
         }
         let literal = match option.as_str() {
-            "optional" | "required" => bool_value(&value).is_some(),
+            "optional" | "required" | "cascade_callbacks" | "touch" => bool_value(&value).is_some(),
             // The ones Mongoid has: Rails' `delete` and `destroy_async` are not among them.
             "dependent" => symbol_value(&value).is_some_and(|how| {
                 matches!(how.as_str(), "destroy" | "delete_all" | "nullify" | "restrict_with_error" | "restrict_with_exception")

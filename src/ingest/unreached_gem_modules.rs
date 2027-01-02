@@ -273,7 +273,8 @@ fn association_targets(assoc: &crate::dialect::Association) -> Vec<String> {
         Association::BelongsTo { target, .. }
         | Association::HasMany { target, .. }
         | Association::HasOne { target, .. }
-        | Association::HasAndBelongsToMany { target, .. } => vec![target.0.as_str().to_string()],
+        | Association::HasAndBelongsToMany { target, .. }
+        | Association::Embedded { target, .. } => vec![target.0.as_str().to_string()],
     }
 }
 

@@ -701,6 +701,8 @@ fn association_line(assoc: &Association) -> String {
         Association::HasAndBelongsToMany { name, .. } => {
             format!("many_to_many :{name}")
         }
+        // Only a document has one, which this target refuses.
+        Association::Embedded { name, .. } => format!("# ROUNDHOUSE-TODO: unconverted: embedded :{name}"),
     }
 }
 

@@ -54,6 +54,8 @@ pub(super) const REMOVED: &str = "__removed";
 pub(super) const HELD: &str = "__held";
 /// Makes what the record holds the stored document.
 pub(super) const SETTLE: &str = "__settle";
+/// Moves `updated_at`, for a document inside this one that is saved.
+pub(crate) const STAMP: &str = "__stamp";
 /// What `inspect` answers, which a model or a module it includes may define itself.
 const INSPECTED: &str = "__inspected";
 const DATABASE_NAME: &str = "__database_name";
@@ -328,7 +330,8 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
     for col in columns() {
         line!("when {:?} then {}", col.name_in_database().as_str(), ivar(col));
     }
-    line!("else nil\nend\nend");
+    let embeds = super::document_embedded::embeds(model);
+    line!("else {}\nend\nend", if embeds { "__embedded(name)" } else { "nil" });
     line!("def {WRITTEN}\n@__written\nend");
     line!("def {KEEP}(name, value)\n@__kept[name] = value\n@__written.push(name)\nnil\nend");
     line!("def {CHANGED}\n@__changed\nend\ndef {REMOVED}\n@__removed\nend");
@@ -384,7 +387,13 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
     let pairs: Vec<String> = serialized.iter().map(|c| format!("{:?} => self.{}", c.name_in_database().as_str(), c.name)).collect();
     // What no field has is there too, and not the name of its class.
     line!("def {SERIALIZED}\nfields = {{ {} }}", pairs.join(", "));
-    line!("others = @__kept.keys.reject {{ |name| fields.key?(name) || name == \"_type\" }}\nreturn fields if others.empty?");
+    line!("others = @__kept.keys.reject {{ |name| fields.key?(name) || name == \"_type\" }}");
+    if embeds {
+        line!("within = __embeds.select {{ |name| @__written.include?(name) }}\nreturn fields if others.empty? && within.empty?");
+        line!("within.each {{ |name| fields[name] = __embedded_json(name) }}");
+    } else {
+        line!("return fields if others.empty?");
+    }
     line!("others.each {{ |name| fields[name] = {HELD}(name) }}\nMongoidDocument.by_name(fields)\nend");
     for name in ["attribute_names", "self.attribute_names"] {
         line!("def {name}\n[{}]\nend", attribute_names(table).join(", "));
@@ -400,7 +409,13 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
     for name in ["dup", "clone"] {
         line!("def {name}\ngiven = {{}}\nrest = {{}}\n@__written.each do |name|\nnext if name == \"_id\"\nvalue = MongoidCast.copy({STORED}(name))\nvalue = value.to_big_decimal if value.is_a?(BSON::Decimal128) && [{declared}].include?(name) && ![{decimals}].include?(name)");
         line!("[{declared}].include?(name) ? given[name] = value : rest[name] = value\nend\ncopy = {class}.new(given)");
-        line!("rest.each {{ |name, value| copy.{KEEP}(name, value) }}\ncopy\nend");
+        if embeds {
+            // What is embedded keeps its ids, and is stored with the copy.
+            line!("rest.each {{ |name, value| copy.{KEEP}(name, value) unless copy.__embed(name, __embedded(name)) }}");
+            line!("copy.__all_inside.each {{ |document| document.__forget_stored }}\ncopy\nend");
+        } else {
+            line!("rest.each {{ |name, value| copy.{KEEP}(name, value) }}\ncopy\nend");
+        }
     }
 
     // By its writer, which may be the model's own.
@@ -418,9 +433,12 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
         "def _unknown_mass_attribute(name)\nraise Mongoid::Errors::UnknownAttribute.new(\"unknown attribute '#{{name}}' for {class}\")\nend"
     );
     // In the order given: the runtime's own puts a Hash value last, as Rails does.
-    line!(
-        "def _assign_attributes_hash(attributes)\nattributes.each {{ |name, value| _assign_mass_attribute(name.to_s, value) }} unless attributes.nil?\nnil\nend"
-    );
+    let each = "attributes.each { |name, value| _assign_mass_attribute(name.to_s, value) } unless attributes.nil?";
+    if embeds {
+        line!("def _assign_attributes_hash(attributes)\n__assigning(true)\nbegin\n{each}\nensure\n__assigning(false)\nend\nnil\nend");
+    } else {
+        line!("def _assign_attributes_hash(attributes)\n{each}\nnil\nend");
+    }
     // Mongoid's callbacks: those not given are the time of the insert, `updated_at` first. An update moves `updated_at`
     // where something has changed by then and it is not among that.
     let stamps = ["updated_at", "created_at"].map(|name| (name, stamped(model, table, name)));
@@ -431,9 +449,12 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
         }
         line!("elsif !destroyed?");
         if stamps[0].1 {
-            line!("changes = changes_to_save\nself.updated_at = now unless changes.empty? || changes.key?(\"updated_at\")");
+            line!("self.updated_at = now unless !changed? || changes_to_save.key?(\"updated_at\")");
         }
         line!("end\nnil\nend");
+        if stamps[0].1 {
+            line!("def {STAMP}(now)\nself.updated_at = now\nnil\nend");
+        }
     }
     line!("def update(attrs = {{}})\n_assign_attributes_hash(attrs)\nsave\nend");
     line!("def update!(attrs = {{}})\n_assign_attributes_hash(attrs)\n_save_updated!\nend");
@@ -481,6 +502,7 @@ fn signature(model: &Model, table: &Table, name: &str) -> Ty {
         "attributes" => fn_sig(vec![], Ty::Hash { key: Ty::Str.into(), value: Ty::Untyped.into() }),
         "fill_timestamps" => fn_sig(vec![(sym("creating"), Ty::Bool)], Ty::Nil),
         APPLY_FIXED_DEFAULTS | APPLY_LATE_DEFAULTS | SETTLE => fn_sig(vec![], Ty::Nil),
+        STAMP => fn_sig(vec![(sym("now"), Ty::Time)], Ty::Nil),
         CHANGED | "changes_to_save" => fn_sig(vec![], Ty::Hash { key: Ty::Str.into(), value: Ty::Untyped.into() }),
         REMOVED => fn_sig(vec![], Ty::Array { elem: Ty::Str.into() }),
         HELD => fn_sig(vec![(sym("name"), Ty::Str)], Ty::Untyped),

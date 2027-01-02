@@ -642,7 +642,8 @@ fn association_target_classes(association: &crate::dialect::Association) -> Vec<
         }
         Association::HasOne { target, .. }
         | Association::HasMany { target, .. }
-        | Association::HasAndBelongsToMany { target, .. } => vec![target],
+        | Association::HasAndBelongsToMany { target, .. }
+        | Association::Embedded { target, .. } => vec![target],
     }
 }
 

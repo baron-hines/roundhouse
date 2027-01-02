@@ -1,0 +1,128 @@
+Recorded by embedded_read.rb. Don't edit.
+
+== a list
+  sends find parcels {name: "full"}
+  map: ann,bob,cy
+  size: 3 3 3
+  empty?: false true true
+  first: ann cy
+  at: bob true
+  each: ann true 7
+  each: bob false nil
+  each: cy true nil
+  with index: 0 ann passed full
+  with index: 1 bob failed full
+  with index: 2 cy passed full
+  select: ann,cy
+  to_a: 3
+  include?: true
+  same: true
+  seen: 2026-12-30T01:02:03.456Z
+
+== finding one
+  sends find parcels {name: "full"}
+  by id: ann
+  by text: ann
+  another's: none
+  no id: none
+
+== a single one
+  sends find parcels {name: "full"}
+  label: c1 1.5
+  its parcel: full true
+  same: true
+  sends find parcels {name: "bare"}
+  without: true
+
+== their owners
+  sends find parcels {name: "full"}
+  owners: true true true
+  the same one: changed changed
+  nested: ok,fine true changed
+  without: 0
+  alone: true true
+
+== as read
+  sends find parcels {name: "full"}
+  parcel: false false
+  inspections: false false true,false false true,false false true
+  label: false true
+  save: true
+  valid?: true
+
+== stored by another name
+  sends find parcels {name: "full"}
+  halts: dock port
+  changed: false
+
+== an empty list
+  sends find parcels {name: "empty"}
+  inspections: 0 true true
+  note: e
+
+== no list
+  sends find parcels {name: "bare"}
+  inspections: 0 true true
+  note: b
+
+== a null list
+  sends find parcels {name: "none"}
+  inspections: 0 true true
+  note: e
+
+== JSON and attributes
+  sends find parcels {name: "full"}
+  keys: _id inspections label name note st
+  an inspection: _id inspector passed score seen_at
+  attributes: _id name inspections note label st
+  its text: {"_id":"64b7f0c2a1d3e4f5a6b7c812","inspections":[{"_id":"64b7f0c2a1d3e4f5a6b7c810","inspector":"ann","passed":true,"remarks":[{"_id":"64b7f0c2a1d3e4f5a6b7c813","text":"ok"},{"_id":"64b7f0c2a1d3e4f5a6b7c814","text":"fine"}],"score":7,"seen_at":"2026-12-30T01:02:03.456Z"},{"_id":"64b7f0c2a1d3e4f5a6b7c815","inspector":"bob","passed":false,"score":null,"seen_at":null},{"_id":"64b7f0c2a1d3e4f5a6b7c816","inspector":"cy","passed":true,"score":null,"seen_at":null}],"label":{"_id":"64b7f0c2a1d3e4f5a6b7c817","code":"c1","cost":"1.5"},"name":"full","note":"n","st":[{"_id":"64b7f0c2a1d3e4f5a6b7c818","pl":"dock","kind":"port"}]}
+  an inspection's: {"_id":"64b7f0c2a1d3e4f5a6b7c810","inspector":"ann","passed":true,"remarks":[{"_id":"64b7f0c2a1d3e4f5a6b7c813","text":"ok"},{"_id":"64b7f0c2a1d3e4f5a6b7c814","text":"fine"}],"score":7,"seen_at":"2026-12-30T01:02:03.456Z"}
+  sends find parcels {name: "bare"}
+  without them: {"_id":"64b7f0c2a1d3e4f5a6b7c819","name":"bare","note":"b"}
+  sends find parcels {name: "empty"}
+  an empty list: {"_id":"64b7f0c2a1d3e4f5a6b7c81a","inspections":[],"name":"empty","note":"e"}
+
+== reloaded
+  sends find parcels {name: "full"}
+  sends find parcels {_id: P-full}
+  reload: ann,bob,cy false c1
+
+== several
+  sends find parcels {} sort {name: 1}
+  all: bare= empty= full=ann,bob,cy lacking=dee none= odd=5
+
+== the bytes
+  sends find parcels {name: "full"}
+  stored {_id: P-full, name: "full", inspections: [{_id: I-1, inspector: "ann", passed: true, score: 7, seen_at: 2026-12-30T01:02:03.456Z, remarks: [{_id: R-1, text: "ok"}, {_id: R-2, text: "fine"}]}, {_id: I-2, inspector: "bob", passed: false, score: nil}, {_id: I-3, passed: true, inspector: "cy"}], note: "n", label: {_id: L-1, code: "c1", cost: decimal 1.5}, st: [{_id: S-1, pl: "dock", kind: "port"}]}
+  has {_id: P-full, name: "full", inspections: [{_id: I-1, inspector: "ann", passed: true, score: 7, seen_at: 2026-12-30T01:02:03.456Z, remarks: [{_id: R-1, text: "ok"}, {_id: R-2, text: "fine"}]}, {_id: I-2, inspector: "bob", passed: false, score: nil}, {_id: I-3, passed: true, inspector: "cy"}], note: "n", label: {_id: L-1, code: "c1", cost: decimal 1.5}, st: [{_id: S-1, pl: "dock", kind: "port"}]}
+  the same bytes: true
+
+== the bytes without them
+  sends find parcels {name: "bare"}
+  stored {_id: P-bare, name: "bare", note: "b"}
+  has {_id: P-bare, name: "bare", note: "b"}
+  the same bytes: true
+
+== the bytes of an empty list
+  sends find parcels {name: "empty"}
+  stored {_id: P-empty, name: "empty", inspections: [], label: nil, note: "e"}
+  has {_id: P-empty, name: "empty", inspections: [], note: "e"}
+  the same bytes: false
+
+== the bytes of a null list
+  sends find parcels {name: "none"}
+  stored {_id: P-none, name: "none", inspections: nil, note: "e"}
+  has {_id: P-none, name: "none", note: "e"}
+  the same bytes: false
+
+== the bytes of what is missing
+  sends find parcels {name: "lacking"}
+  stored {_id: P-lacking, name: "lacking", inspections: [{_id: I-l, inspector: "dee"}], st: [{_id: S-l}]}
+  has {_id: P-lacking, name: "lacking", inspections: [{_id: I-l, inspector: "dee", passed: false}], st: [{_id: S-l, kind: "yard"}], note: "none"}
+  the same bytes: false
+
+== the bytes of what has no field
+  sends find parcels {name: "odd"}
+  stored {_id: P-odd, name: "odd", note: "o", inspections: [{_id: I-o, inspector: 5, passed: "yes", extra: {a: [1]}, score: "12"}], more: 1}
+  has {_id: P-odd, name: "odd", note: "o", inspections: [{_id: I-o, inspector: 5, passed: "yes", extra: {a: [1]}, score: "12"}], more: 1}
+  the same bytes: true

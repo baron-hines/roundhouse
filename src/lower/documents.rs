@@ -59,6 +59,12 @@ pub(crate) fn is_document_app(app: &App) -> bool {
 const RUNTIME_METHODS: &[&str] = &[
     "__allows", "__apply_fixed_defaults", "__apply_late_defaults", "__asking", "__call_runtime_callback", "__database_name", "__forget_relations", "__inspected", "__keep", "__load_bson_document", "__note_gone", "__release_dependents", "__run_runtime_callbacks",
     "__run_runtime_callbacks_once", "__runtime_callback_condition", "__save_given", "__stored", "__to_bson_document", "__track_saved_changes", "__written",
+    "__add_changes", "__after_batch", "__after_save", "__all_inside", "__assigning", "__before_batch", "__before_create", "__before_destroy",
+    "__before_save", "__before_update", "__cascading", "__change_within", "__collection_name", "__commit_inside", "__delete_within",
+    "__destroyed_with_owner", "__destroys_inside", "__forget_stored", "__forget_touch", "__forget_whole", "__gather_cascading", "__insert",
+    "__inside", "__inside_only", "__leave_owner", "__mark_stored", "__let_go", "__move_to", "__no_documents", "__note_within", "__place", "__position", "__put",
+    "__refuse_cascading_out", "__root", "__run_touched", "__seat_in", "__selector", "__send_none", "__send_whole", "__send_within", "__sends_whole",
+    "__settle_own", "__settle_saved", "__stamp", "__touch_owner", "__touches", "__unseat", "__updates", "__whole", "_destroy",
     "_adapter_delete", "_adapter_delete_row", "_adapter_insert", "_adapter_reload", "_adapter_touch", "_adapter_update", "_adapter_update_row",
     "_add_in_list", "_adjust_loaded_parent_counter_caches", "_around_exits", "_as_json_include_pairs", "_as_json_only", "_as_json_only_without_dates",
     "_as_json_value", "_assign_attributes_hash", "_assign_mass_attribute", "_assign_undeclared_attribute", "_assign_unlisted_attribute",
@@ -260,6 +266,9 @@ pub(super) fn relation_gap(app: &App, model: &Model, assoc: &Association) -> Opt
     if beyond_mongoid(assoc) {
         return Some("it has an option that is not modeled for a document".to_string());
     }
+    if let Association::Embedded { .. } = assoc {
+        return super::document_embedded::gap(app, model, assoc);
+    }
     if let Association::BelongsTo { foreign_key, .. } = assoc
         && !has_field(app, model, foreign_key)
     {
@@ -268,11 +277,18 @@ pub(super) fn relation_gap(app: &App, model: &Model, assoc: &Association) -> Opt
     let (target, key) = match assoc {
         Association::BelongsTo { target, .. } => (target, None),
         Association::HasMany { target, foreign_key, .. } | Association::HasOne { target, foreign_key, .. } => (target, Some(foreign_key)),
-        Association::HasAndBelongsToMany { .. } => return Some("keys kept in an array are not modeled".to_string()),
+        Association::Embedded { .. } | Association::HasAndBelongsToMany { .. } => return Some("keys kept in an array are not modeled".to_string()),
     };
     let Some(other) = app.models.iter().find(|m| &m.name == target && !m.storage.is_relational()) else {
         return Some(format!("{} is no document of this app", target.0));
     };
+    // One inside another document has no collection to look in.
+    if super::document_embedded::is_embedded(other) {
+        return Some(format!("{} is embedded in another document", target.0));
+    }
+    if super::document_embedded::is_embedded(model) && !matches!(assoc, Association::BelongsTo { .. }) {
+        return Some(format!("{} is embedded in another document, which can have only a `belongs_to`", model.name.0));
+    }
     if let Some(Err(why)) = mongoid_model::inverse_key(app, model, assoc) {
         return Some(why);
     }
@@ -298,6 +314,7 @@ fn beyond_mongoid(assoc: &Association) -> bool {
             named || scope.is_some() || *autosave || *validate || *unvalidated || rails_only(dependent)
         }
         Association::HasAndBelongsToMany { .. } => true,
+        Association::Embedded { .. } => false,
     }
 }
 
@@ -317,7 +334,9 @@ fn taken_field<'a>(app: &'a App, model: &Model) -> Option<&'a Symbol> {
 
 /// Refuses a method the app gives a name `mongoid_codec` or `document_accessors` gives one of theirs.
 fn generated(method: &MethodDef, owner: &str, out: &mut Vec<Diagnostic>) {
-    if mongoid_codec::is_generated(method.name.as_str()) {
+    // Those `document_embedded` has put there by now are at no place in the app.
+    let ours = method.name_span.is_synthetic() && super::document_embedded::HOOKS.contains(&method.name.as_str());
+    if mongoid_codec::is_generated(method.name.as_str()) && !ours {
         let detail = format!("`{}` of {owner}: every document has a method of its own by that name", method.name);
         out.push(Diagnostic::unsupported(method.name_span, None, "Mongoid", detail));
     }

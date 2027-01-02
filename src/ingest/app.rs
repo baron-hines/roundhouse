@@ -14044,7 +14044,8 @@ fn resolve_namespaced_targets(app: &mut App) {
                 Association::BelongsTo { target, .. }
                 | Association::HasMany { target, .. }
                 | Association::HasOne { target, .. }
-                | Association::HasAndBelongsToMany { target, .. } => target,
+                | Association::HasAndBelongsToMany { target, .. }
+                | Association::Embedded { target, .. } => target,
             };
             *target = namespaced_target(&owner, target, |name| models.contains(name));
         }
@@ -14078,7 +14079,8 @@ fn resolve_through_targets(app: &mut App) {
             Association::BelongsTo { target, .. }
             | Association::HasMany { target, .. }
             | Association::HasOne { target, .. }
-            | Association::HasAndBelongsToMany { target, .. } => Some(target),
+            | Association::HasAndBelongsToMany { target, .. }
+            | Association::Embedded { target, .. } => Some(target),
         }
     }
 
@@ -14203,7 +14205,7 @@ fn resolve_inverse_foreign_keys(app: &mut App) {
                 Association::BelongsTo { foreign_key, .. }
                 | Association::HasMany { foreign_key, .. }
                 | Association::HasOne { foreign_key, .. } => foreign_key,
-                Association::HasAndBelongsToMany { .. } => continue,
+                Association::HasAndBelongsToMany { .. } | Association::Embedded { .. } => continue,
             };
             if key != foreign_key {
                 updates.push((i, j, key.clone()));

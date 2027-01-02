@@ -90,6 +90,7 @@ pub mod group_count;
 pub mod bool_fold;
 pub(crate) mod document_accessors;
 pub(crate) mod document_criteria;
+pub(crate) mod document_embedded;
 pub(crate) mod document_queries;
 pub(crate) mod document_relations;
 pub mod documents;

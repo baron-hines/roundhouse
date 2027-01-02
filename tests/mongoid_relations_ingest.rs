@@ -132,8 +132,13 @@ fn what_is_not_read_says_why() {
         ("  belongs_to :port, touch: true", "belongs_to", "`touch:` of `port`"),
         ("  belongs_to :port, polymorphic: true", "belongs_to", "`polymorphic:` of `port`"),
         ("  has_and_belongs_to_many :ports", "has_and_belongs_to_many", "kept in an array"),
-        ("  embeds_many :ports", "embeds_many", "embedded documents"),
-        ("  embedded_in :port", "embedded_in", "embedded documents"),
+        ("  embeds_many :ports", "relation", "Port has no `embedded_in` of Shipment"),
+        ("  embeds_one :dock", "relation", "Dock is no document of this app"),
+        ("  embedded_in :port", "relation", "Port embeds no Shipment"),
+        ("  embeds_many :ports, cascade_callbacks: CASCADES", "embeds_many", "`cascade_callbacks:` of `ports`"),
+        ("  embeds_many :ports, order: :name.asc", "embeds_many", "`order:` of `ports`"),
+        ("  embedded_in :port, polymorphic: true", "embedded_in", "`polymorphic:` of `port`"),
+        ("  recursively_embeds_many", "recursively_embeds_many", "embedded in their own kind"),
         ("  has_many :ports", "relation", "more than one `belongs_to` of Shipment"),
         ("  has_many :ports, inverse_of: :owner", "relation", "looks by `owner_id`, which is no field of Port"),
         ("  has_many :docks", "relation", "Dock is no document of this app"),
@@ -170,6 +175,44 @@ fn a_call_that_is_not_modeled_is_refused() {
         let found = refusals(documents(&[("Train", &train), ("Car", "  field :name, type: String\n  belongs_to :train")]));
         assert!(found.iter().any(|f| f.starts_with("Mongoid ") && f.contains(why)), "{call}: {found:?}");
     }
+}
+
+/// What is embedded can be read and stored. What would look for it, or is stored in a way that is not modeled, says so.
+#[test]
+fn what_is_not_modeled_of_an_embedded_document_is_refused() {
+    for (call, why) in [
+        ("wheels.build([{}, {}])", "the attributes of one document"),
+        ("wheels.delete_if { |wheel| wheel.size == 1 }", "`delete_if`"),
+        ("wheels.delete_all(size: 1)", "`delete_all` of its documents is not modeled"),
+        ("wheels.find_or_create_by(size: 1)", "`find_or_create_by` of embedded documents is not modeled yet"),
+        ("wheels.where(size: 1).to_a", "`where` of embedded documents is not modeled"),
+        ("wheels.order_by(size: 1).to_a", "`order` of embedded documents is not modeled"),
+        ("wheels.pluck(:size)", "`pluck` of embedded documents is not modeled"),
+        ("wheels.find([\"a\"])", "modeled for one id"),
+        ("wheels.first.reload", "`reload` of Wheel, which is embedded in another document, is not modeled yet"),
+        ("wheels.first.build_train(name: \"a\")", "`build_train` is not modeled"),
+        ("Wheel.where(size: 1).to_a", "`where` of Wheel, which is embedded in another document and has no collection"),
+        ("Wheel.create(size: 1)", "`create` of Wheel"),
+        ("Wheel.count", "`count` of Wheel"),
+        ("Wheel.find(\"a\")", "`find` of Wheel"),
+        ("Train.includes(:wheels).to_a", "`includes` names `wheels`, which is no relation of Train"),
+    ] {
+        let train = format!("  embeds_many :wheels\n  embeds_one :horn\n  def asked\n    {call}\n  end");
+        let others = [("Wheel", "  field :size, type: Integer\n  embedded_in :train"), ("Horn", "  field :tone, type: String\n  embedded_in :train")];
+        let found = refusals(documents(&[("Train", &train), others[0], others[1]]));
+        assert!(found.iter().any(|f| f.starts_with("Mongoid ") && f.contains(why)), "{call}: {found:?}");
+    }
+}
+
+/// Nor can one inside another document have what is kept elsewhere, but for a `belongs_to`.
+#[test]
+fn a_relation_of_an_embedded_document_is_a_belongs_to() {
+    let wheel = |line: &str| {
+        let wheel = format!("  embedded_in :train\n{line}");
+        refusals(documents(&[("Train", "  embeds_many :wheels"), ("Wheel", &wheel), ("Maker", "  belongs_to :wheel, optional: true")]))
+    };
+    assert_eq!(wheel("  belongs_to :maker, optional: true"), ["Mongoid relation: `wheel` of Maker: Wheel is embedded in another document"]);
+    assert!(wheel("  has_many :makers").iter().any(|f| f.contains("`makers` of Wheel: Wheel is embedded in another document, which can have only a `belongs_to`")));
 }
 
 #[test]

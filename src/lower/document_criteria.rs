@@ -518,6 +518,9 @@ impl<'a> Pass<'a> {
         if let Some((_, Err(why))) = self.included(expr) {
             self.refused.push(Diagnostic::unsupported(expr.span, None, "Mongoid query", format!("`includes` {why}")));
         }
+        if let Some(why) = self.beyond_reading(expr) {
+            self.refused.push(Diagnostic::unsupported(expr.span, None, "Mongoid relation", why));
+        }
         if self.related(expr, kept) {
             return;
         }
@@ -579,7 +582,7 @@ impl<'a> Pass<'a> {
             && let Some(target) = self.documents_of(recv)
         {
             let target = target.name.clone();
-            match document_relations::on_list(expr, &target) {
+            match if self.embeds(recv) { super::document_embedded::on_list(expr, &target) } else { document_relations::on_list(expr, &target) } {
                 Ok(Some(mut call)) => {
                     let ExprNode::Send { recv: Some(recv), args, .. } = &mut *call.node else { unreachable!("made there") };
                     self.list(recv);
@@ -637,8 +640,36 @@ impl<'a> Pass<'a> {
         self.documents.iter().find(|document| &document.name == target)
     }
 
+    /// Why `expr` can't be had, where it would store a document inside another, or look for one in a collection.
+    fn beyond_reading(&self, expr: &Expr) -> Option<String> {
+        let (recv, method, writes) = match &*expr.node {
+            ExprNode::Send { recv, method, .. } => (recv.as_ref(), method, false),
+            ExprNode::Assign { target: LValue::Attr { recv, name }, .. } | ExprNode::OpAssign { target: LValue::Attr { recv, name }, .. } => (Some(recv), name, true),
+            _ => return None,
+        };
+        // The class itself, by name or as `self` in a method of it.
+        if let Some(class) = self.class(recv) {
+            let refused = self.relations.is_inside(&class.name) && !class.declared.contains(method) && super::document_embedded::needs_a_collection(method.as_str());
+            return refused.then(|| format!("`{method}` of {}, which is embedded in another document and has no collection", class.name.0));
+        }
+        let owner = self.asked(recv, method)?;
+        let name = method.as_str();
+        if self.relations.is_inside(owner) && super::document_embedded::UNSTORED.contains(&name) {
+            return Some(format!("`{name}` of {}, which is embedded in another document, is not modeled yet", owner.0));
+        }
+        if writes { self.relations.unwritten(owner, &format!("{name}=")) } else { self.relations.unwritten(owner, name) }
+    }
+
+    /// Whether the list `expr` reads is part of its owner's document, which the server isn't asked for.
+    fn embeds(&self, expr: &Expr) -> bool {
+        let ExprNode::Send { recv, method, .. } = &*expr.node else { return false };
+        self.asked(recv.as_ref(), method).is_some_and(|owner| self.relations.embeds(owner, method))
+    }
+
     fn children(&mut self, expr: &mut Expr) {
-        let receiver = receiver_kept(expr);
+        // What the class of a list has not (`train.cars[1]`) is asked of an Array of its documents.
+        let of_a_list = matches!(&*expr.node, ExprNode::Send { recv: Some(recv), .. } if self.documents_of(recv).is_some());
+        let receiver = receiver_kept(expr) || of_a_list;
         if let ExprNode::Send { recv, method, args, block, .. } = &mut *expr.node {
             if let Some(recv) = recv {
                 self.rewrite(recv, receiver);
@@ -694,7 +725,7 @@ impl<'a> Pass<'a> {
     /// The document `expr` is a criteria of, or the class of.
     fn source(&self, expr: &Expr) -> Option<&'a Document> {
         if let Some(target) = self.documents_of(expr) {
-            return Some(target);
+            return (!self.embeds(expr)).then_some(target);
         }
         if let Some(document) = matches!(&*expr.node, ExprNode::Const { .. } | ExprNode::SelfRef).then(|| self.class(Some(expr))).flatten() {
             return Some(document);
@@ -792,7 +823,7 @@ impl<'a> Pass<'a> {
     /// `expr` as a criteria, with what gave it its value as one too.
     fn criteria(&mut self, expr: &Expr) -> Option<Expr> {
         let at = expr.span;
-        if self.documents_of(expr).is_some() {
+        if self.documents_of(expr).is_some() && !self.embeds(expr) {
             let mut list = expr.clone();
             self.list(&mut list);
             return Some(send(at, Some(list), document_relations::CRITERIA, Vec::new()));

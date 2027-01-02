@@ -533,6 +533,8 @@ pub(super) fn emit_type_hints(
                         },
                     );
                 }
+                // A document's, whose methods have their types by then.
+                Association::Embedded { .. } => {}
             }
         }
         for scope in model.scopes() {

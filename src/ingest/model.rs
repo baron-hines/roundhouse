@@ -506,6 +506,12 @@ fn ingest_registered_model(
                     continue;
                 }
             }
+            if document.is_some() && !spliced && let Some(assoc) = super::mongoid_model::embedded(stmt) {
+                let span = super::util::node_span(stmt, file);
+                body.push(ModelBodyItem::Association { assoc, leading_comments: leading, leading_blank_line: leading_blank, span });
+                note_end(&mut prev_end, spliced, stmt);
+                continue;
+            }
             if document.is_some() && !spliced && let Some(refused) = super::mongoid_model::declaration(stmt, file)? {
                 body.extend(refused.map(|expr| ModelBodyItem::Unknown {
                     expr,

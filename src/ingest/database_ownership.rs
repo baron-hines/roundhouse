@@ -603,7 +603,7 @@ fn each_body(app: &mut App, f: &mut dyn FnMut(&mut Expr)) {
                         extension.iter_mut().for_each(|m| method(m, f));
                     }
                     Association::HasOne { scope, .. } => scope.iter_mut().for_each(&mut *f),
-                    Association::HasAndBelongsToMany { .. } => {}
+                    Association::HasAndBelongsToMany { .. } | Association::Embedded { .. } => {}
                 },
                 ModelBodyItem::Validation { validation, .. } => {
                     validation.if_cond.iter_mut().chain(validation.unless_cond.iter_mut()).for_each(&mut *f);

@@ -133,6 +133,10 @@ Recorded by loading.rb. Don't edit.
   sends find trains {number: "2"}
   sends find cars {train_id: T2}
   select: 1
+  sends find trains {number: "1"} sort {_id: 1} limit 1
+  sends find trains {_id: T1}
+  sends find cars {train_id: T1}
+  at: Car b true
 
 == building
   sends find trains {number: "1"} sort {_id: 1} limit 1

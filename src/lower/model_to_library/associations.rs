@@ -8,7 +8,7 @@
 use crate::det::HashMap;
 
 use crate::dialect::{
-    AccessorKind, Association, Dependent, MethodDef, MethodReceiver, Model, Param,
+    AccessorKind, Association, Dependent, Embedding, MethodDef, MethodReceiver, Model, Param,
 };
 use crate::effect::EffectSet;
 use crate::expr::{Expr, ExprNode, LValue, Literal};
@@ -684,6 +684,9 @@ fn push_association_names(methods: &mut Vec<MethodDef>, model: &Model) {
                 Association::HasMany { .. } => "has_many",
                 Association::HasOne { .. } => "has_one",
                 Association::HasAndBelongsToMany { .. } => "has_and_belongs_to_many",
+                Association::Embedded { how: Embedding::Many, .. } => "embeds_many",
+                Association::Embedded { how: Embedding::One, .. } => "embeds_one",
+                Association::Embedded { how: Embedding::In, .. } => "embedded_in",
             }))
         })
         .collect();
@@ -694,7 +697,7 @@ fn push_association_names(methods: &mut Vec<MethodDef>, model: &Model) {
                 Association::BelongsTo { foreign_key, .. }
                 | Association::HasMany { foreign_key, .. }
                 | Association::HasOne { foreign_key, .. } => foreign_key.as_str().to_string(),
-                Association::HasAndBelongsToMany { .. } => String::new(),
+                Association::HasAndBelongsToMany { .. } | Association::Embedded { .. } => String::new(),
             };
             let mut e = Expr::new(Span::synthetic(), ExprNode::Lit { value: Literal::Str { value: key } });
             e.ty = Some(Ty::Str);
@@ -734,7 +737,8 @@ fn push_association_names(methods: &mut Vec<MethodDef>, model: &Model) {
                 Association::BelongsTo { target, .. }
                 | Association::HasMany { target, .. }
                 | Association::HasOne { target, .. }
-                | Association::HasAndBelongsToMany { target, .. } => target.0.as_str().to_string(),
+                | Association::HasAndBelongsToMany { target, .. }
+                | Association::Embedded { target, .. } => target.0.as_str().to_string(),
             };
             let mut e = Expr::new(Span::synthetic(), ExprNode::Lit { value: Literal::Str { value: cname } });
             e.ty = Some(Ty::Str);

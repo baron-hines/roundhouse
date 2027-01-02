@@ -768,6 +768,37 @@ pub enum Association {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         association_foreign_key: Option<Symbol>,
     },
+    /// Mongoid's `embeds_many`, `embeds_one` and `embedded_in`: the target is kept inside the owner's document, or the
+    /// owner inside the target's. Only a document has one.
+    Embedded {
+        name: Symbol,
+        target: ClassId,
+        how: Embedding,
+        /// `store_as:`, the name the owner's document keeps it under, where that is not `name`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        store_as: Option<Symbol>,
+        /// `inverse_of:`, the relation on the other side.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        inverse_of: Option<Symbol>,
+        /// `cascade_callbacks: true`, which runs the target's callbacks when the owner is saved.
+        #[serde(default)]
+        cascades: bool,
+        /// `touch: false` of an `embedded_in`, whose owner's `updated_at` otherwise moves with the document's own saves.
+        #[serde(default)]
+        untouched: bool,
+    },
+}
+
+/// Which side of an [`Association::Embedded`] the model is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Embedding {
+    /// `embeds_many`
+    Many,
+    /// `embeds_one`
+    One,
+    /// `embedded_in`
+    In,
 }
 
 impl Association {
@@ -776,7 +807,8 @@ impl Association {
             Association::BelongsTo { target, .. }
             | Association::HasMany { target, .. }
             | Association::HasOne { target, .. }
-            | Association::HasAndBelongsToMany { target, .. } => *target = to,
+            | Association::HasAndBelongsToMany { target, .. }
+            | Association::Embedded { target, .. } => *target = to,
         }
     }
 
@@ -785,7 +817,8 @@ impl Association {
             Association::BelongsTo { name, .. }
             | Association::HasMany { name, .. }
             | Association::HasOne { name, .. }
-            | Association::HasAndBelongsToMany { name, .. } => name,
+            | Association::HasAndBelongsToMany { name, .. }
+            | Association::Embedded { name, .. } => name,
         }
     }
 
@@ -796,7 +829,8 @@ impl Association {
             Association::BelongsTo { target, .. }
             | Association::HasMany { target, .. }
             | Association::HasOne { target, .. }
-            | Association::HasAndBelongsToMany { target, .. } => Some(target),
+            | Association::HasAndBelongsToMany { target, .. }
+            | Association::Embedded { target, .. } => Some(target),
         }
     }
 
@@ -809,7 +843,7 @@ impl Association {
             Association::BelongsTo { primary_key, .. }
             | Association::HasMany { primary_key, .. }
             | Association::HasOne { primary_key, .. } => primary_key.as_ref(),
-            Association::HasAndBelongsToMany { .. } => None,
+            Association::HasAndBelongsToMany { .. } | Association::Embedded { .. } => None,
         }
     }
 

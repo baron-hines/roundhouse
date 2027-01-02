@@ -497,14 +497,7 @@ pub fn members_of(
         let assoc_names: HashSet<&str> = model
             .map(|m| {
                 m.associations()
-                    .map(|a| match a {
-                        crate::dialect::Association::BelongsTo { name, .. }
-                        | crate::dialect::Association::HasMany { name, .. }
-                        | crate::dialect::Association::HasOne { name, .. }
-                        | crate::dialect::Association::HasAndBelongsToMany { name, .. } => {
-                            name.as_str()
-                        }
-                    })
+                    .map(|a| a.name().as_str())
                     .collect()
             })
             .unwrap_or_default();

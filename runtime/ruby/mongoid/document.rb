@@ -15,6 +15,7 @@
 # where it holds something else when the document is saved.
 require_relative "store"
 require_relative "cast"
+require_relative "embedded"
 
 module MongoidDocument
   def self.refuse(what)
@@ -154,6 +155,18 @@ module Mongoid
       end
     end
 
+    class NoParent < StandardError
+      def initialize(name)
+        super(
+          MongoidDocument.message(
+            "Cannot persist embedded document " + name + " without a parent document.",
+            "If the document is embedded, in order to be persisted it must always have a reference to its parent document. This is most likely caused by either calling " + name + ".create or " + name + ".create! without setting the parent document as an attribute.",
+            "Ensure that you've set the parent association if instantiating the embedded document directly, or always create new embedded documents via the parent association."
+          )
+        )
+      end
+    end
+
     class ImmutableAttribute < StandardError
       def initialize(name, text)
         super(
@@ -218,6 +231,11 @@ module ActiveRecord
     # What was loaded of its relations is gone.
     def __forget_relations
       nil
+    end
+
+    # Its own fields, or a document inside it.
+    def changed?
+      !changes_to_save.empty? || __inside.any? { |document| document.changed? }
     end
 
     # Whether a document this one holds lets it be saved. A stored one that has not changed is not asked, nor one that is
@@ -321,6 +339,7 @@ module ActiveRecord
 
     # The commit callbacks run whether a callback before them halted the write or not.
     def _perform_create_or_update
+      __commit_inside
       saved = new_record? ? _create_document : _update_document
       _run_commit
       saved
@@ -333,22 +352,57 @@ module ActiveRecord
       return false if _halted_by_abort { before_create }
       # The gem would make one up that the document never hears of.
       raise "Mongoid: a document without an id is not saved (" + self.class.name.to_s + ")" if id.nil?
-      Mongoid::Store.insert(self.class.table_name, __to_bson_document)
-      @persisted = true
-      __track_saved_changes(true)
+      saving = __cascading("save")
+      saving.each { |document| return false unless document.__before_save }
+      creating = __cascading("create")
+      creating.each { |document| return false unless document.__before_create }
+      return false unless __insert
+      __settle_saved
+      creating.reverse.each { |document| document.after_create }
+      saving.reverse.each { |document| document.__after_save }
       after_create
-      after_save
+      __after_save
       true
     end
 
+    def __settle_own
+      fresh = new_record?
+      @persisted = true
+      __forget_whole
+      __track_saved_changes(fresh)
+      nil
+    end
+
+    def __mark_stored
+      @persisted = true
+      nil
+    end
+
+    # It is as one that was never saved.
+    def __forget_stored
+      @persisted = false
+      nil
+    end
+
     def _update_document
+      updating = __cascading("update")
+      fresh = updating.map { |document| document.new_record? }
       return false if _halted_by_abort { before_save }
       fill_timestamps(false)
       return false if _halted_by_abort { before_update }
+      saving = __cascading("save")
+      saving.each { |document| return false unless document.__before_save }
+      updating.each_with_index do |document, i|
+        return false unless fresh[i] ? document.__before_create : document.__before_update
+      end
       _adapter_update unless destroyed?
-      __track_saved_changes(false)
+      __settle_saved
+      (0...updating.length).to_a.reverse.each do |i|
+        fresh[i] ? updating[i].after_create : updating[i].after_update
+      end
+      saving.reverse.each { |document| document.__after_save }
       after_update
-      after_save
+      __after_save
       true
     end
 
@@ -361,13 +415,18 @@ module ActiveRecord
 
     # The delete is sent for a new document too, and again for one that is gone.
     def destroy
+      _destroy(true)
+    end
+
+    # `stored` is false for one that the next update writes another over.
+    def _destroy(stored)
       _raise_readonly_record_error if readonly?
+      __commit_inside
       done = false
-      unless _halted_by_abort { before_destroy }
-        if __release_dependents
-          done = delete
-          after_destroy
-        end
+      if __destroys_inside && __before_destroy && __release_dependents
+        done = stored ? delete : __note_gone.nil?
+        __touch_owner
+        after_destroy
       end
       _run_commit
       done
@@ -380,7 +439,13 @@ module ActiveRecord
 
     def delete
       _raise_readonly_record_error if readonly?
-      _adapter_delete
+      if __place.nil?
+        raise Mongoid::Errors::NoParent.new(self.class.name.to_s) if __inside_only?
+        _adapter_delete
+      else
+        __leave_owner
+        __delete_within
+      end
       @destroyed = true
       true
     end
@@ -623,14 +688,11 @@ module ActiveRecord
       nil
     end
 
-    # In the order the fields changed. One removed is unset though it held nothing, and one assigned since is set alone.
+    # Its own changes and those of the documents inside it (embedded.rb).
     def _adapter_update
-      set = {}
-      unset = {}
-      gone = __removed
-      gone.each { |name| unset[name] = true }
-      changed.each { |name| set[name] = MongoidCodec.sent(__stored(name)) unless gone.include?(name) }
-      Mongoid::Store.update(self.class.table_name, id, set, unset)
+      name = __collection_name
+      selector = __selector
+      __updates.each(selector) { |operations| Mongoid::Store.change(name, selector, operations) }
       nil
     end
 
