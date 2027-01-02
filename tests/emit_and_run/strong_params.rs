@@ -115,11 +115,14 @@ KINDS = {
 VALUES = {
   "hash with key" => {"theme" => "dark"}, "hash other key" => {"x" => "1"}, "empty hash" => {},
   "array of str" => ["a"], "array of hash" => [{"name" => "n"}], "empty array" => [], "scalar" => "s",
+  "numbered" => {"0" => {"name" => "n"}}, "numbered, negative" => {"-1" => {"x" => "1"}}, "numbered scalar" => {"0" => "s"},
+  "numbered and named" => {"0" => {"name" => "n"}, "x" => {"name" => "n"}}, "named" => {"new_1" => {"name" => "n"}},
 }
 RAILS_ACCEPTS = {
-  "settings: [:theme]" => ["hash with key", "hash other key", "empty hash"],
+  "settings: [:theme]" => ["hash with key", "hash other key", "empty hash", "numbered", "numbered, negative", "numbered scalar",
+                           "numbered and named", "named"],
   "tags: []" => ["array of str", "empty array"],
-  "items: [[:name]]" => ["array of str", "array of hash", "empty array"],
+  "items: [[:name]]" => ["array of str", "array of hash", "empty array", "numbered", "numbered, negative", "numbered and named"],
 }
 KINDS.each do |kind, (scalars, scalar_arrays, hashes, arrays)|
   VALUES.each do |name, value|

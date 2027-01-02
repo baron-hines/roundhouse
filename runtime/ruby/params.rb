@@ -234,7 +234,7 @@ module Params
   # key with the kind of value its filter takes: a scalar under a scalar
   # key (`:title`), an array of scalars under `tags: []`, a hash under
   # `settings: [:theme]` or `settings: {}`, an array under
-  # `items: [[:name]]`. A missing key, nil, "", {}, a scalar, an array,
+  # `items: [[:name]]`, or the numbered hash a form's `fields_for` sends. A missing key, nil, "", {}, a scalar, an array,
   # and a hash of only unpermitted or mistyped keys all raise.
   def self.expect_present(params, key, fields, scalar_array_fields, hash_fields, array_fields)
     value = params.fetch(key, "")
@@ -268,7 +268,10 @@ module Params
       i = 0
       while i < array_fields.length
         field = array_fields[i]
-        return params if value.key?(field) && value.fetch(field, "").is_a?(Array)
+        if value.key?(field)
+          inner = value.fetch(field, "")
+          return params if inner.is_a?(Array) || (inner.is_a?(Hash) && Params.numbered(inner))
+        end
         i = i + 1
       end
     end
