@@ -120,6 +120,27 @@ module MongoidCriteria
     found
   end
 
+  # The relations to load with the documents, and those of their own: `trains` and `trains.cars`.
+  def self.joined(paths, more)
+    (paths + more).uniq
+  end
+
+  def self.heads(paths)
+    paths.map { |path| path.split(".").first.to_s }.uniq
+  end
+
+  def self.under(paths, head)
+    within = head + "."
+    paths.select { |path| path.start_with?(within) }.map { |path| path.delete_prefix(within) }
+  end
+
+  # Each key once, in the order they were met.
+  def self.keys(ids)
+    met = {}
+    ids.each { |id| met[id.to_s] = id unless id.nil? }
+    met.values
+  end
+
   def self.keyed(order)
     order.empty? ? { "_id" => 1 } : order
   end
