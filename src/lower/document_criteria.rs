@@ -28,7 +28,7 @@ use crate::dialect::{LibraryClass, MethodDef, MethodReceiver, Model, ModelBodyIt
 use crate::expr::{Arm, BoolOpKind, Expr, ExprNode, LValue, Literal, Pattern};
 use crate::ident::{ClassId, Symbol, VarId};
 use crate::ingest::mongoid_criteria::{Canonical, canonical, enclosing};
-use crate::lower::mongoid_codec::{QUERY, QUERY_BY, QUERY_FIND, QUERY_FIRST};
+use crate::lower::mongoid_codec::{ENCODE, QUERY, QUERY_BY, QUERY_FIND, QUERY_FIRST};
 use crate::lower::model_to_library::fn_sig;
 use crate::span::Span;
 use crate::ty::Ty;
@@ -153,7 +153,7 @@ pub(super) fn run(app: &mut App, documents: &Documents, regardless: bool) -> Res
     };
     super::for_each_sided_hook_body(app, &mut |owner, _, body| rewrite(owner, body));
     super::for_each_view_and_test_body(app, &mut |body| rewrite(None, body));
-    changed |= declare(app, documents, &plan, &scoped);
+    changed |= declare(app, documents, &relations, &plan, &scoped);
     changed |= relations.declare(app, &plan.included);
     if changed {
         retype(app, documents, &plan);
@@ -521,6 +521,10 @@ impl<'a> Pass<'a> {
         if let Some(why) = self.beyond_reading(expr) {
             self.refused.push(Diagnostic::unsupported(expr.span, None, "Mongoid relation", why));
         }
+        if let Some(call) = self.removed(expr) {
+            self.put(expr, call);
+            return;
+        }
         if self.related(expr, kept) {
             return;
         }
@@ -543,13 +547,13 @@ impl<'a> Pass<'a> {
             }
         }
         if let ExprNode::Send { recv: Some(recv), method, args, block: None, .. } = &*expr.node
-            && method.as_str() == "empty?"
+            && let Some(asks) = self.sized(recv, method.as_str())
             && args.is_empty()
             && (self.is_link(recv) || self.holder(recv).is_some_and(|(holder, _)| self.plan.criteria.contains(&holder)))
             && let Some(criteria) = self.criteria(recv)
         {
-            let empty = send(expr.span, Some(criteria), "empty?", Vec::new());
-            self.put(expr, empty);
+            let answer = send(expr.span, Some(criteria), asks, Vec::new());
+            self.put(expr, answer);
             return;
         }
         if let Some(answer) = self.finished(expr) {
@@ -565,7 +569,82 @@ impl<'a> Pass<'a> {
             self.put(expr, list);
             return;
         }
+        if let Some(why) = self.beyond_a_relation(expr) {
+            self.refused.push(Diagnostic::unsupported(expr.span, None, "Mongoid relation", why));
+        }
         self.children(expr);
+    }
+
+    /// Why what is asked of a query of a relation, `train.cars.where(tons: 1).update_all(tons: 2)`, can't be answered. One of
+    /// the class itself is refused by `document_queries`, by its type, which this has lost by then.
+    fn beyond_a_relation(&self, expr: &Expr) -> Option<String> {
+        let ExprNode::Send { recv: Some(recv), method, args, block, .. } = &*expr.node else { return None };
+        let mut root = recv;
+        while self.documents_of(root).is_none() {
+            let ExprNode::Send { recv: Some(under), .. } = &*root.node else { return None };
+            root = under;
+        }
+        let document = self.source(recv).filter(|_| self.documents_of(recv).is_none())?;
+        if document.scopes.contains(method) || document.methods.contains(method) || document.declared.contains(method) || self.included(expr).is_some() {
+            return None;
+        }
+        let why = match canonical(method.as_str(), args) {
+            Err(why) => why,
+            _ if super::document_queries::unmodeled(method.as_str(), block.is_some()) => "it is not modeled".to_string(),
+            _ => return None,
+        };
+        Some(format!("`{method}` of {}: {why}", document.name.0))
+    }
+
+    /// What a criteria is asked itself, which is not one of the queries: how many it has, and what removes them.
+    fn sized(&self, criteria: &Expr, method: &str) -> Option<&'static str> {
+        match method {
+            "empty?" => return Some("empty?"),
+            "size" | "length" | "delete_all" | "destroy_all" | "delete" | "destroy" => {}
+            _ => return None,
+        }
+        let inside = self.source(criteria).is_some_and(|document| self.relations.is_inside(&document.name));
+        inside.then_some(match method {
+            "size" | "length" => "size",
+            "delete_all" | "delete" => "delete_all",
+            _ => "destroy_all",
+        })
+    }
+
+    /// `delete_all` and `destroy_all` with conditions, of an embedded list.
+    fn removed(&mut self, expr: &Expr) -> Option<Expr> {
+        let ExprNode::Send { recv: Some(recv), method, args, block: None, .. } = &*expr.node else { return None };
+        let destroys = match method.as_str() {
+            "delete_all" => false,
+            "destroy_all" => true,
+            _ => return None,
+        };
+        let document = self.documents_of(recv).filter(|_| self.embeds(recv))?;
+        let [given] = args.as_slice() else { return None };
+        let at = expr.span;
+        let conditions = match canonical("where", args) {
+            _ if is_given(given) => send(at, Some(class_of(at, &class_name(&document.name))), "conditions", self.values(vec![given.clone()])),
+            Ok(Some(call)) => {
+                let args = self.values(call.args);
+                let mut chain = Chain::blank(document);
+                match chain.link(false, "where", &args).and_then(|()| filter(at, &chain)) {
+                    Some(filter) => filter,
+                    None => return self.unread(expr, "its conditions are not modeled"),
+                }
+            }
+            Ok(None) => return None,
+            Err(why) => return self.unread(expr, &why),
+        };
+        let mut list = recv.clone();
+        self.list(&mut list);
+        let destroys = Expr::new(at, ExprNode::Lit { value: Literal::Bool { value: destroys } });
+        Some(send(at, Some(list), "remove_matching", vec![conditions, destroys]))
+    }
+
+    fn unread(&mut self, expr: &Expr, why: &str) -> Option<Expr> {
+        let ExprNode::Send { method, .. } = &*expr.node else { return None };
+        self.refused.push(Diagnostic::unsupported(expr.span, None, "Mongoid relation", format!("`{method}` of embedded documents: {why}")));
+        None
     }
 
     /// The documents of a has_many, `train.cars`, and what its own class does with them (`document_relations`). Anything
@@ -598,6 +677,15 @@ impl<'a> Pass<'a> {
         if let ExprNode::Send { recv: Some(recv), method, .. } = &*expr.node
             && document_relations::CHANGES.contains(&method.as_str())
             && self.documents_of(recv).is_none()
+            && self.gives_list(recv)
+        {
+            let why = format!("`{method}` is modeled on the relation itself, as in `train.cars.{method}`, and not on what was read from it");
+            self.refused.push(Diagnostic::unsupported(expr.span, None, "Mongoid relation", why));
+        }
+        if let ExprNode::Send { recv: Some(recv), method, args, .. } = &*expr.node
+            && matches!(canonical(method.as_str(), args), Ok(Some(call)) if is_open(&call))
+            && matches!(&*recv.node, ExprNode::Var { .. } | ExprNode::Ivar { .. })
+            && matches!(&recv.ty, Some(Ty::Array { .. }))
             && self.gives_list(recv)
         {
             let why = format!("`{method}` is modeled on the relation itself, as in `train.cars.{method}`, and not on what was read from it");
@@ -649,7 +737,9 @@ impl<'a> Pass<'a> {
         };
         // The class itself, by name or as `self` in a method of it.
         if let Some(class) = self.class(recv) {
-            let refused = self.relations.is_inside(&class.name) && !class.declared.contains(method) && super::document_embedded::needs_a_collection(method.as_str());
+            let asks = class.scopes.contains(method) || self.plan.under.contains(&(class.name.clone(), method.clone()));
+            let asks = asks || !class.declared.contains(method) && super::document_embedded::needs_a_collection(method.as_str());
+            let refused = asks && self.relations.is_inside(&class.name) && !self.under_way(class);
             return refused.then(|| format!("`{method}` of {}, which is embedded in another document and has no collection", class.name.0));
         }
         let owner = self.asked(recv, method)?;
@@ -725,7 +815,7 @@ impl<'a> Pass<'a> {
     /// The document `expr` is a criteria of, or the class of.
     fn source(&self, expr: &Expr) -> Option<&'a Document> {
         if let Some(target) = self.documents_of(expr) {
-            return (!self.embeds(expr)).then_some(target);
+            return Some(target);
         }
         if let Some(document) = matches!(&*expr.node, ExprNode::Const { .. } | ExprNode::SelfRef).then(|| self.class(Some(expr))).flatten() {
             return Some(document);
@@ -780,6 +870,9 @@ impl<'a> Pass<'a> {
         if document.declared.contains(method) {
             return None;
         }
+        if self.relations.is_inside(&document.name) {
+            return Some((document, Err("of documents inside another is not modeled".to_string())));
+        }
         if self.role().default {
             return Some((document, Err("of a `default_scope` is not modeled".to_string())));
         }
@@ -811,8 +904,12 @@ impl<'a> Pass<'a> {
         if let Some((document, Ok(included))) = self.included(expr) {
             return Some((document, Link::Included(included)));
         }
-        // Neither counts what the limit leaves.
-        let name = if matches!(method.as_str(), "size" | "length") && args.is_empty() && self.class(recv).is_none() { "count" } else { method.as_str() };
+        // Neither counts what the limit leaves. `count` does of documents inside another ([`Self::sized`]).
+        let sized = matches!(method.as_str(), "size" | "length") && args.is_empty() && self.class(recv).is_none();
+        if sized && self.relations.is_inside(&document.name) {
+            return None;
+        }
+        let name = if sized { "count" } else { method.as_str() };
         let call = match (name, args.as_slice()) {
             ("where", [given]) if is_given(given) => Canonical { distinct: false, method: "where", args: vec![given.clone()] },
             _ => canonical(name, args).ok()??,
@@ -823,7 +920,7 @@ impl<'a> Pass<'a> {
     /// `expr` as a criteria, with what gave it its value as one too.
     fn criteria(&mut self, expr: &Expr) -> Option<Expr> {
         let at = expr.span;
-        if self.documents_of(expr).is_some() && !self.embeds(expr) {
+        if self.documents_of(expr).is_some() {
             let mut list = expr.clone();
             self.list(&mut list);
             return Some(send(at, Some(list), document_relations::CRITERIA, Vec::new()));
@@ -1041,7 +1138,7 @@ fn is_open(call: &Canonical) -> bool {
 }
 
 /// Conditions that are not written out, and are no text or number.
-fn is_given(conditions: &Expr) -> bool {
+pub(super) fn is_given(conditions: &Expr) -> bool {
     !matches!(&*conditions.node, ExprNode::Hash { .. } | ExprNode::Lit { .. } | ExprNode::StringInterp { .. } | ExprNode::Array { .. } | ExprNode::Splat { .. })
         && !matches!(&conditions.ty, Some(Ty::Str | Ty::Sym | Ty::Int | Ty::Array { .. }))
 }
@@ -1055,7 +1152,7 @@ fn class_of(at: Span, class: &ClassId) -> Expr {
 }
 
 /// The methods the scopes become, the parameter the class methods get, and the classes of the criteria.
-fn declare(app: &mut App, documents: &Documents, plan: &Plan, scoped: &HashMap<ClassId, Vec<Symbol>>) -> bool {
+fn declare(app: &mut App, documents: &Documents, relations: &Relations, plan: &Plan, scoped: &HashMap<ClassId, Vec<Symbol>>) -> bool {
     let mut changed = false;
     for model in app.models.iter_mut().filter(|m| documents.iter().any(|document| document.name == m.name)) {
         let class = model.name.clone();
@@ -1083,7 +1180,10 @@ fn declare(app: &mut App, documents: &Documents, plan: &Plan, scoped: &HashMap<C
     }
     for document in documents.iter().filter(|document| plan.used.contains(&document.name)) {
         let default_scopes = scoped.get(&document.name).map(Vec::as_slice).unwrap_or_default();
-        app.library_classes.extend(class(document, default_scopes, plan.included.of.contains(&document.name)));
+        app.library_classes.extend(match relations.is_inside(&document.name) {
+            true => class_of_inside(document),
+            false => class(document, default_scopes, plan.included.of.contains(&document.name)),
+        });
         changed = true;
     }
     changed
@@ -1172,19 +1272,7 @@ fn class(document: &Document, default_scopes: &[Symbol], includes: bool) -> Opti
     line!("def as_default\n{class}.new(@filter, @order, @skipped, @limited, @filter.keys{kept})\nend");
     line!("def narrow(conditions)\n{class}.new(MongoidCriteria.narrowed(@filter, conditions, @defaults), @order, @skipped, @limited, MongoidCriteria.left(@defaults, conditions){kept})\nend");
     line!("def matching(conditions)\nnarrow(MongoidCriteria.conditions(conditions, {class}.fields))\nend");
-    line!("def self.fields\n{{");
-    for column in &document.table.columns {
-        let stored = column.name_in_database().as_str();
-        let cast = super::arel::document_visitor::caster(document.field_type(column));
-        line!("{stored:?} => [{stored:?}, {cast:?}],");
-        if column.name.as_str() != stored {
-            line!("{:?} => [{stored:?}, {cast:?}],", column.name.as_str());
-        }
-    }
-    for (owner, key) in &document.owners {
-        line!("{:?} => [{:?}, \"id\"],", owner.as_str(), key.as_str());
-    }
-    line!("}}\nend");
+    src.push_str(&fields(document));
     line!("def sorted(more)\n{class}.new(@filter, MongoidCriteria.sorted(@order, more), @skipped, @limited, @defaults{kept})\nend");
     line!("def at_most(count)\n{class}.new(@filter, @order, @skipped, MongoidCriteria.number(count, @limited), @defaults{kept})\nend");
     line!("def skip(count)\n{class}.new(@filter, @order, MongoidCriteria.number(count, @skipped), @limited, @defaults{kept})\nend");
@@ -1214,6 +1302,74 @@ fn class(document: &Document, default_scopes: &[Symbol], includes: bool) -> Opti
     line!("def pluck_rows(fields, types)\nMongoidQuery.pluck_rows({collection:?}, fields, types, @filter, @order, @skipped, @limited)\nend");
     line!("def distinct_values(field, type)\nMongoidQuery.distinct({collection:?}, field, type, @filter)\nend\nend");
 
+    made(document, &src)
+}
+
+/// What `where` of a Hash given at run time knows of the fields.
+fn fields(document: &Document) -> String {
+    let mut src = String::new();
+    macro_rules! line { ($($arg:tt)*) => { writeln!(src, $($arg)*).expect("write to a String") } }
+    line!("def self.fields\n{{");
+    for column in &document.table.columns {
+        let stored = column.name_in_database().as_str();
+        let cast = super::arel::document_visitor::caster(document.field_type(column));
+        line!("{stored:?} => [{stored:?}, {cast:?}],");
+        if column.name.as_str() != stored {
+            line!("{:?} => [{stored:?}, {cast:?}],", column.name.as_str());
+        }
+    }
+    for (owner, key) in &document.owners {
+        line!("{:?} => [{:?}, \"id\"],", owner.as_str(), key.as_str());
+    }
+    line!("}}\nend");
+    src
+}
+
+/// The criteria of a document that is inside others: it searches the Array it was made of, as Mongoid does, when it is first
+/// used, and keeps what it found. `tests/mongoid_oracle/embedded_query.expected` records which of its answers the skip and the
+/// limit are for. A limit below 0 is none.
+fn class_of_inside(document: &Document) -> Option<LibraryClass> {
+    let model = document.name.0.as_str();
+    let name = class_name(&document.name);
+    let class = name.0.as_str();
+    let mut src = String::new();
+    macro_rules! line { ($($arg:tt)*) => { writeln!(src, $($arg)*).expect("write to a String") } }
+    line!("class {class}\ndef initialize(documents, filter, order, skipped, limited, defaults)\n@documents = documents\n@filter = filter\n@order = order");
+    line!("@skipped = skipped\n@limited = limited\n@defaults = defaults\n@matched = []\n@asked = false\nend");
+    // Nothing is asked of the class itself, which is refused.
+    line!("def self.all\n{class}.new([], {{}}, {{}}, 0, -1, [])\nend");
+    src.push_str(&fields(document));
+    line!("def self.conditions(conditions)\nMongoidCriteria.conditions(conditions, {class}.fields)\nend");
+    line!("def as_default\n{class}.new(@documents, @filter, @order, @skipped, @limited, @filter.keys)\nend");
+    line!("def narrow(conditions)\n{class}.new(@documents, MongoidCriteria.narrowed(@filter, conditions, @defaults), @order, @skipped, @limited, MongoidCriteria.left(@defaults, conditions))\nend");
+    line!("def matching(conditions)\nnarrow({class}.conditions(conditions))\nend");
+    line!("def sorted(more)\n{class}.new(@documents, @filter, MongoidCriteria.sorted(@order, more), @skipped, @limited, @defaults)\nend");
+    line!("def at_most(count)\n{class}.new(@documents, @filter, @order, @skipped, MongoidCriteria.number(count, @limited), @defaults)\nend");
+    line!("def skip(count)\n{class}.new(@documents, @filter, @order, MongoidCriteria.number(count, @skipped), @limited, @defaults)\nend");
+    line!("def matched\nunless @asked\nfound = @documents.select {{ |document| MongoidSearch.match?(document.{ENCODE}, @filter) }}\n@matched = @order.empty? ? found : in_order(found)\n@asked = true\nend\n@matched\nend");
+    line!("def in_order(documents)\nplaces = MongoidSearch.places(documents.map {{ |document| document.{ENCODE} }}, @order)\nplaces.map {{ |place| documents.fetch(place) }}\nend");
+    line!("def to_a\nfound = matched.drop(@skipped)\n@limited < 0 ? found : found.first(@limited)\nend");
+    line!("def count\nto_a.length\nend\ndef exists?\n!to_a.empty?\nend\ndef empty?\nto_a.empty?\nend");
+    line!("def size\nmatched.length\nend\ndef first\nmatched.first\nend\ndef last\nmatched.last\nend");
+    line!("def first_of(count)\nmatched.first(MongoidCriteria.number(count, 0))\nend\ndef last_of(count)\nmatched.last(MongoidCriteria.number(count, 0))\nend");
+    line!("def id?(id)\nreturn false if id.nil? || id == false\nto_a.any? {{ |document| MongoidCodec.same?(document.id, MongoidQuery.id(id)) }}\nend");
+    line!("def find(id)\nraise Mongoid::Errors::InvalidFind.new if id.nil?\nMongoidDocument.refuse(\"find with several ids\") if id.is_a?(Array)\nMongoidDocument.refuse(\"find with a Hash\") if id.is_a?(Hash)");
+    line!("matched.each {{ |document| return document if document.id.to_s == id.to_s }}\nraise Mongoid::Errors::DocumentNotFound.new({model:?}, id.to_s)\nend");
+    line!("def find_by(asked)\nfilter = MongoidSearch.asked(MongoidCriteria.without(@filter, @defaults, asked), asked)");
+    line!("{class}.new(@documents, filter, @order, @skipped, @limited, []).matched.each {{ |document| return document }}\nraise MongoidQuery.none_found({model:?}, asked)\nend");
+    line!("def values(field, type)\nmatched.map {{ |document| MongoidQuery.read(type, document.{ENCODE}[field]) }}\nend");
+    line!("def distinct_values(field, type)\nvalues(field, type).uniq\nend");
+    line!("def pluck_rows(fields, types)\nmatched.map do |document|\nheld = document.{ENCODE}\nrow = []\nfields.each_with_index {{ |field, i| row.push(MongoidQuery.read(types[i].to_s, held[field])) }}\nrow\nend\nend");
+    line!("def delete_all\ngone = to_a\ngone.first(1).each {{ |document| document.__pull_all(gone.map {{ |one| one.{ENCODE} }}) }}");
+    line!("gone.each do |document|\ndocument.__leave_owner\ndocument.__unseat\ndocument.__note_gone\nend\ngone.length\nend");
+    line!("def destroy_all\ngone = to_a\ngone.each {{ |document| document.destroy }}\ngone.length\nend\nend");
+    made(document, &src)
+}
+
+fn made(document: &Document, src: &str) -> Option<LibraryClass> {
+    let model = document.name.0.as_str();
+    let name = class_name(&document.name);
+    let class = name.0.as_str();
     let file = format!("app/models/{}.rb", class.split("::").map(crate::naming::underscore).collect::<Vec<_>>().join("/"));
     let (parsed, diags) = crate::ingest::prism::scope(|| crate::ingest::ingest_library_classes(src.as_bytes(), &file));
     let mut made = match parsed {
@@ -1270,6 +1426,19 @@ pub(crate) fn runtime() -> ClassInfo {
     info
 }
 
+/// What `MongoidSearch` answers, for the analyzer.
+pub(crate) fn search() -> (ClassId, ClassInfo) {
+    let mut info = ClassInfo::default();
+    for (method, answer) in [
+        ("match?", Ty::Bool),
+        ("places", Ty::Array { elem: Ty::Int.into() }),
+        ("asked", Ty::Hash { key: Ty::Str.into(), value: Ty::Untyped.into() }),
+    ] {
+        info.class_methods.insert(Symbol::from(method), answer);
+    }
+    (ClassId(Symbol::from("MongoidSearch")), info)
+}
+
 fn signature(document: &Document, method: &str, params: &[Param]) -> Ty {
     let class = |id: ClassId| Ty::Class { id, args: vec![].into() };
     let list = |elem: Ty| Ty::Array { elem: elem.into() };
@@ -1292,10 +1461,11 @@ fn signature(document: &Document, method: &str, params: &[Param]) -> Ty {
     let answer = match method {
         "initialize" => Ty::Nil,
         "fields" => hash(list(Ty::Str)),
-        "to_a" | "first_of" | "last_of" | "loaded" => list(one()),
+        "to_a" | "first_of" | "last_of" | "loaded" | "matched" | "in_order" => list(one()),
         "first" | "last" | "one" => Ty::Union { variants: vec![one(), Ty::Nil].into() },
         "find" | "find_by" => one(),
-        "count" => Ty::Int,
+        "count" | "size" | "delete_all" | "destroy_all" => Ty::Int,
+        "conditions" => hash(Ty::Untyped),
         "exists?" | "empty?" | "id?" => Ty::Bool,
         "values" | "distinct_values" => list(Ty::Untyped),
         "pluck_rows" => list(list(Ty::Untyped)),

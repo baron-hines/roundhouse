@@ -7,7 +7,7 @@
 //! it with spinel-mongo. Each must print exactly `EXPECTED`, so the two agree.
 //! `both_files_declare_the_same_driver` needs none of that.
 //!
-//!   SPINEL_MONGO_REPO=https://github.com/baron-hines/spinel-mongo SPINEL_MONGO_REF=v0.3.1 \
+//!   SPINEL_MONGO_REPO=https://github.com/baron-hines/spinel-mongo SPINEL_MONGO_REF=v0.3.3 \
 //!   ROUNDHOUSE_MONGO_TEST_URL=mongodb://127.0.0.1:27017 \
 //!   cargo test --test mongoid_store_mongo_runtime
 //!
@@ -34,14 +34,6 @@ const RUNTIME: [(&str, &str); 4] = [
     ("runtime/spinel/mongo_driver.rbs", "sig/runtime/mongo_driver.rbs"),
     ("runtime/ruby/mongoid/store.rb", "runtime/mongoid/store.rb"),
     ("runtime/ruby/mongoid/store.rbs", "sig/runtime/mongoid/store.rbs"),
-];
-
-/// What mongo_driver.rbs declares and the driver's sig/mongo.rbs doesn't yet.
-/// The driver has the methods; its file types only what its examples call.
-const UNDECLARED: [&str; 3] = [
-    "    def update_many: (Hash[String | Symbol, untyped] filter, Hash[String | Symbol, untyped] update, ?Hash[Symbol, untyped] options) -> Mongo::Operation::Update::Result\n",
-    "    def delete_many: (?Hash[String | Symbol, untyped]? filter, ?Hash[Symbol, untyped] options) -> Mongo::Operation::Delete::Result\n",
-    "        def deleted_count: () -> Integer\n",
 ];
 
 #[test]
@@ -87,12 +79,7 @@ fn the_store_on_spinel() {
 
     let ours = std::fs::read_to_string(root().join("runtime/spinel/mongo_driver.rbs")).expect("read mongo_driver.rbs");
     let theirs = std::fs::read_to_string(driver.join("sig/mongo.rbs")).expect("read spinel-mongo's sig/mongo.rbs");
-    let mut shared = declarations(&ours).to_string();
-    for line in UNDECLARED {
-        assert_eq!(shared.matches(line).count(), 1, "mongo_driver.rbs declares this once: {line}");
-        shared = shared.replacen(line, "", 1);
-    }
-    assert_eq!(shared, declarations(&theirs), "mongo_driver.rbs isn't the driver's sig/mongo.rbs");
+    assert_eq!(declarations(&ours), declarations(&theirs), "mongo_driver.rbs isn't the driver's sig/mongo.rbs");
 }
 
 /// store.rbs repeats MongoDriver's signatures, and Spinel reads both files.

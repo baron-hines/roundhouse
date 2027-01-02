@@ -424,6 +424,7 @@ pub fn census(stage: &str, app: &crate::App) {
         hidden_field_autocomplete,
         executor_around_test_case,
         paperclip_bucket,
+        embedded_documents,
         shard_resolver_source,
         config_ru_url_map,
     } = app;
@@ -615,6 +616,7 @@ pub fn census(stage: &str, app: &crate::App) {
         ("hidden_field_autocomplete", live_delta(|| hidden_field_autocomplete.clone())),
         ("executor_around_test_case", live_delta(|| executor_around_test_case.clone())),
         ("paperclip_bucket", live_delta(|| paperclip_bucket.clone())),
+        ("embedded_documents", live_delta(|| embedded_documents.clone())),
         ("shard_resolver_source", live_delta(|| shard_resolver_source.clone())),
         ("config_ru_url_map", live_delta(|| config_ru_url_map.clone())),
     ];

@@ -50,6 +50,10 @@ module Mongoid
       def initialize: (String name) -> void
     end
 
+    class TooManyNestedAttributeRecords < StandardError
+      def initialize: (String held) -> void
+    end
+
     class ImmutableAttribute < StandardError
       def initialize: (String name, String text) -> void
     end
@@ -88,7 +92,7 @@ module ActiveRecord
     def persisted?: () -> bool
     def to_key: () -> Array[String]?
     def destroy: () -> bool
-    def _destroy: (bool stored) -> bool
+    def __destroy_as: (bool stored) -> bool
     def destroy!: () -> bool
     def delete: () -> bool
     def reload: (?untyped options) -> Base

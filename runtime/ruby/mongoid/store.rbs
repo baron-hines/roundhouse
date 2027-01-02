@@ -4,7 +4,7 @@ module Mongoid
   def self.truncate!: () -> bool
 
   module Store
-    def self.configure: (String uri) -> void
+    def self.configure: (String uri, ?Hash[Symbol, untyped] options) -> void
     def self.close: () -> nil
     def self.isolate: (String file) -> String
     def self.name_part: (String text, Integer most) -> String
@@ -28,6 +28,8 @@ module Mongoid
     def self.delete_all: (String name, Hash[String, untyped] filter) -> Integer
     def self.count: (String name, Hash[String, untyped] filter) -> Integer
     def self.distinct: (String name, String field, Hash[String, untyped] filter) -> Array[untyped]
+    def self.create_index: (String name, Hash[String, untyped] keys, Hash[Symbol, untyped] options) -> nil
+    def self.remove_indexes: (String name) -> nil
   end
 end
 
@@ -41,7 +43,7 @@ module MongoDriver
   %a{abstract}
   def self.id: (String text) -> BSON::ObjectId
   %a{abstract}
-  def self.open: (String uri) -> Mongo::Client
+  def self.open: (String uri, Hash[Symbol, untyped] options) -> Mongo::Client
   %a{abstract}
   def self.close: (Mongo::Client client) -> void
   %a{abstract}
@@ -84,4 +86,10 @@ module MongoDriver
   def self.count: (Mongo::Collection collection, Hash[String, untyped] filter) -> Integer
   %a{abstract}
   def self.distinct: (Mongo::Collection collection, String field, Hash[String, untyped] filter) -> Array[untyped]
+  %a{abstract}
+  def self.create_index: (Mongo::Collection collection, Hash[String, untyped] keys, Hash[Symbol, untyped] options) -> void
+  %a{abstract}
+  def self.remove_indexes: (Mongo::Collection collection) -> void
+  %a{abstract}
+  def self.drop_index: (Mongo::Collection collection, untyped keys) -> void
 end

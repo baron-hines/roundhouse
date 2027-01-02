@@ -1381,6 +1381,7 @@ pub fn nested_attribute_associations(app: &crate::App) -> crate::det::HashMap<(S
     use crate::dialect::{Association, ModelBodyItem};
     let mut out = crate::det::HashMap::default();
     for model in &app.models {
+        // (A document's own are in `embedded_documents` once its relations are methods.)
         let accepts = |assoc: &str| {
             let writer = format!("{assoc}_attributes=");
             model.body.iter().any(|item| match item {
@@ -1399,6 +1400,11 @@ pub fn nested_attribute_associations(app: &crate::App) -> crate::det::HashMap<(S
             };
             if accepts(name.as_str()) {
                 out.insert((model.name.0.as_str().to_string(), name.as_str().to_string()), collection);
+            }
+        }
+        for ((owner, name), (_, list)) in &app.embedded_documents {
+            if owner == &model.name && accepts(name.as_str()) {
+                out.insert((owner.0.as_str().to_string(), name.as_str().to_string()), *list);
             }
         }
     }
