@@ -36,6 +36,14 @@ const RUNTIME: [(&str, &str); 4] = [
     ("runtime/ruby/mongoid/store.rbs", "sig/runtime/mongoid/store.rbs"),
 ];
 
+/// What mongo_driver.rbs declares and the driver's sig/mongo.rbs doesn't yet.
+/// The driver has the methods; its file types only what its examples call.
+const UNDECLARED: [&str; 3] = [
+    "    def update_many: (Hash[String | Symbol, untyped] filter, Hash[String | Symbol, untyped] update, ?Hash[Symbol, untyped] options) -> Mongo::Operation::Update::Result\n",
+    "    def delete_many: (?Hash[String | Symbol, untyped]? filter, ?Hash[Symbol, untyped] options) -> Mongo::Operation::Delete::Result\n",
+    "        def deleted_count: () -> Integer\n",
+];
+
 #[test]
 fn the_store_on_cruby() {
     let Some(db) = TestDb::new("the_store_on_cruby") else { return };
@@ -79,7 +87,12 @@ fn the_store_on_spinel() {
 
     let ours = std::fs::read_to_string(root().join("runtime/spinel/mongo_driver.rbs")).expect("read mongo_driver.rbs");
     let theirs = std::fs::read_to_string(driver.join("sig/mongo.rbs")).expect("read spinel-mongo's sig/mongo.rbs");
-    assert_eq!(declarations(&ours), declarations(&theirs), "mongo_driver.rbs isn't the driver's sig/mongo.rbs");
+    let mut shared = declarations(&ours).to_string();
+    for line in UNDECLARED {
+        assert_eq!(shared.matches(line).count(), 1, "mongo_driver.rbs declares this once: {line}");
+        shared = shared.replacen(line, "", 1);
+    }
+    assert_eq!(shared, declarations(&theirs), "mongo_driver.rbs isn't the driver's sig/mongo.rbs");
 }
 
 /// store.rbs repeats MongoDriver's signatures, and Spinel reads both files.
