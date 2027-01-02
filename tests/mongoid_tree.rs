@@ -337,7 +337,9 @@ fn the_options_let_through_are_the_drivers() {
     let list = |name: &str| ruby_in(&tree, &format!("require './runtime/mongoid/spinel_uri'; puts MongoidSpinelUri::{name}.map(&:downcase)"), &[]);
     let lists = [list("ACTED_ON"), list("TLS"), list("SRV"), list("SKIPPED")];
     let ours = |i: usize| lists[i].lines().collect::<BTreeSet<_>>();
-    assert_eq!(read, (0..3).flat_map(ours).collect());
+    // The driver reads a client's certificate to refuse it when it connects; the tree does as it boots.
+    assert!(ours(3).contains("tlscertificatekeyfile"));
+    assert_eq!(read, (0..3).flat_map(ours).chain(["tlscertificatekeyfile"]).collect());
     if !mongo_gem(test) {
         return;
     }
