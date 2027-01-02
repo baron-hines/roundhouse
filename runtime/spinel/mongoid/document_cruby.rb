@@ -25,3 +25,9 @@ module MongoidDocument
 end
 
 ActiveRecord::Base.prepend(MongoidDocument::OnRuby)
+
+if RUBY_ENGINE == "jruby"
+  require "date"
+  # JRuby's reads a date before 1582-10-15, which is a Julian one, as if it were Gregorian.
+  DateTime.prepend(Module.new { def to_time = julian? ? gregorian.to_time : super })
+end

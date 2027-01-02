@@ -21,7 +21,7 @@ use std::path::Path;
 use mongoid_documents::{mongo_gem, on_cruby_in, on_spin, spinel_mongo, tiny_mongoid, unsaved_only};
 use roundhouse::project::BuildTarget;
 
-const TARGETS: [BuildTarget; 2] = [BuildTarget::Ruby, BuildTarget::Spinel];
+const TARGETS: [BuildTarget; 3] = [BuildTarget::Ruby, BuildTarget::Jruby, BuildTarget::Spinel];
 
 /// Every file under `tree`, by its path there; the ones that are text with it.
 fn files(tree: &Path) -> Vec<(String, String)> {
@@ -57,7 +57,7 @@ fn code(files: &[(String, String)]) -> impl Iterator<Item = (&str, &str)> {
 }
 
 #[test]
-fn neither_tree_has_a_sql_database() {
+fn no_tree_has_a_sql_database() {
     for target in TARGETS {
         // A SQL app's become db/seed.sql too.
         let (tree, _) = tiny_mongoid().write("db/seeds.rb", "Shipment.create!(name: \"boxcar\")\n").emit(target);
@@ -90,12 +90,14 @@ fn neither_tree_has_a_sql_database() {
 
 #[test]
 fn each_tree_names_its_driver() {
-    let (tree, _) = tiny_mongoid().emit(BuildTarget::Ruby);
-    let ruby = files(&tree);
-    let gems: Vec<&str> = text(&ruby, "Gemfile").lines().filter(|line| line.trim_start().starts_with("gem ")).collect();
-    assert!(gems.contains(&"gem \"mongo\", \"2.26.0\""), "{gems:?}");
-    // Its ActiveSupport would meet the tree's own.
-    assert!(!gems.iter().any(|gem| gem.contains("mongoid")), "{gems:?}");
+    for target in [BuildTarget::Ruby, BuildTarget::Jruby] {
+        let (tree, _) = tiny_mongoid().emit(target);
+        let ruby = files(&tree);
+        let gems: Vec<&str> = text(&ruby, "Gemfile").lines().filter(|line| line.trim_start().starts_with("gem ")).collect();
+        assert!(gems.contains(&"gem \"mongo\", \"2.26.0\""), "{target:?}: {gems:?}");
+        // Its ActiveSupport would meet the tree's own.
+        assert!(!gems.iter().any(|gem| gem.contains("mongoid")), "{target:?}: {gems:?}");
+    }
 
     let (tree, _) = tiny_mongoid().emit(BuildTarget::Spinel);
     let manifest = std::fs::read_to_string(tree.join("spin.toml")).expect("spin.toml");
@@ -153,7 +155,7 @@ fn boot_configures_the_store() {
         let config = text(&files, "config/mongoid.rb");
         assert!(config.contains(uris), "{target:?}: {config}");
         // The gem logs to stdout; spinel-mongo has no logger.
-        assert_eq!(config.contains("Mongo::Logger.logger = ::Logger.new($stderr, level: ::Logger::WARN)"), target == BuildTarget::Ruby, "{config}");
+        assert_eq!(config.contains("Mongo::Logger.logger = ::Logger.new($stderr, level: ::Logger::WARN)"), target != BuildTarget::Spinel, "{config}");
         let boot = text(&files, "boot.rb");
         let at = |line: &str| boot.lines().position(|l| l == line).unwrap_or_else(|| panic!("{target:?}: no {line}"));
         assert!(at("Rails.env_name = ENV[\"RAILS_ENV\"]") < at("MongoidConfig.configure(Rails.env.to_s)"), "{target:?}");
@@ -234,7 +236,7 @@ fn hosts_and_a_database_become_a_uri() {
     let variable = default_client(&format!("{hosts}      database: x_<%= ENV['NAME'] %>\n"));
     for target in TARGETS {
         // The Spinel tree's driver has one connection, and says nothing of a pool.
-        let pool = if target == BuildTarget::Ruby { "?maxPoolSize=3" } else { "" };
+        let pool = if target != BuildTarget::Spinel { "?maxPoolSize=3" } else { "" };
         assert_eq!(configured(&written, target, &[("MONGO_HOST", "db1")]), format!("mongodb://db1:27017,db2/a%25b%3Fc%23d%2Fe%3Af%40g{pool}"), "{target:?}");
         let read = configured(&variable, target, &[("MONGO_HOST", "db1"), ("NAME", "a%b?c#d/e:f@g")]);
         assert_eq!(read, "mongodb://db1:27017,db2/x_a%25b%3Fc%23d%2Fe%3Af%40g", "{target:?}");

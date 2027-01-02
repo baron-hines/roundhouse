@@ -32,7 +32,7 @@ mod mongoid_documents;
 
 use roundhouse::project::BuildTarget;
 
-use mongoid_documents::{casts, documents_app, literal, on_cruby, on_spinel, recorded_steps, HELPERS, STEPS, TOO_BIG, TYPES, WRITES};
+use mongoid_documents::{casts, documents_app, literal, on_cruby, on_spinel, on_this_ruby, recorded_steps, HELPERS, STEPS, TOO_BIG, TYPES, WRITES};
 
 const CENSUS: &str = include_str!("mongoid_oracle/census.txt");
 const BYTES: &str = include_str!("mongoid_oracle/bytes.expected");
@@ -909,6 +909,7 @@ fn compare(printed: &str, spinel: bool) {
     let mut wrong = Vec::new();
     let mut check = |what: String, expected: String, shape: &dyn Fn(&str) -> String| {
         let found = shape(lines.next().unwrap_or("(nothing)"));
+        let expected = if spinel { expected } else { on_this_ruby(&what, expected) };
         if found != expected {
             wrong.push(format!("{what}\n  expected {expected}\n  found    {found}"));
         }

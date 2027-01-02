@@ -2611,7 +2611,8 @@ fn inject_cruby_date_calendar_boot_requires(
 /// dynamic backends may never render a type, so a type-position check
 /// alone would silently emit a String/Time or call an absent intrinsic.
 fn reject_unsupported_dates(app: &App, target: BuildTarget) -> Result<(), String> {
-    if matches!(target, BuildTarget::Blog | BuildTarget::Ruby | BuildTarget::Spinel) {
+    // JRuby's adapter is what is unverified, and a tree of Mongoid's documents has none.
+    if matches!(target, BuildTarget::Blog | BuildTarget::Ruby | BuildTarget::Spinel) || is_mongoid_tree(target, app) {
         return Ok(());
     }
     if app_uses_date(app) {
@@ -7813,8 +7814,13 @@ fn ruby_family_runtime_files(
     // content replaces the spinel-tree file that `apply_pay_demand`
     // already annotated in `spinel_files`.
     apply_pay_demand(&mut files, app)?;
-    if flavor == RubyFlavor::CRuby && is_mongoid_tree(BuildTarget::Ruby, app) {
+    if crate::lower::documents::is_document_app(app) {
         apply_mongoid_tree(&mut files, app, RequireTarget::RubyFamily)?;
+        if flavor == RubyFlavor::JRuby {
+            // `bundle exec ruby` is MRI where both are installed (the README's `## Run`).
+            let (_, rakefile) = files.iter_mut().find(|(p, _)| p == "Rakefile").ok_or("Mongoid tree: Rakefile not found")?;
+            *rakefile = rakefile.replace("bundle exec ruby -r ./main -e 'Main.connect_default_adapter!; ", "jruby -S bundle exec jruby -r ./main -e 'Main.connect_default_adapter!; ");
+        }
     } else if flavor == RubyFlavor::CRuby && crate::emit::shared::schema_sql::Dialect::current() == crate::emit::shared::schema_sql::Dialect::Postgres {
         apply_postgresql_tree(&mut files, app, RequireTarget::RubyFamily)?;
     }
@@ -8883,7 +8889,7 @@ at_exit { Db.exec(\"DROP SCHEMA IF EXISTS \" + TEST_SCHEMA + \" CASCADE\") }\n";
 const SPINEL_MONGO: &str = "mongo = { git = \"https://github.com/baron-hines/spinel-mongo\", ref = \"v0.3.3\" }";
 
 /// The tree of an app whose models are Mongoid's (`lower::documents::is_document_app`): its documents are in MongoDB,
-/// behind `Mongoid::Store`, on the mongo gem in the Ruby tree and on spinel-mongo in the Spinel one, which `spin_shape`
+/// behind `Mongoid::Store`, on the mongo gem in the Ruby and JRuby trees and on spinel-mongo in the Spinel one, which `spin_shape`
 /// lists for the `require "mongo"` it finds in runtime/mongo_driver.rb.
 ///
 /// The SQL databases, their drivers and the tests of them stay behind. runtime/db.rb is runtime/ruby/mongoid/db.rb,
@@ -9278,10 +9284,13 @@ fn with_mongoid_readme(mut files: Vec<(String, String)>, target: BuildTarget, ap
     }
     let (sqlite, mongodb) = match target {
         BuildTarget::Spinel => ("- A C toolchain + SQLite headers (`libsqlite3-dev`) — the binary links `-lsqlite3`\n", "- A C toolchain\n"),
+        // Its SQLite comes with a gem.
+        BuildTarget::Jruby => ("- JRuby 10+ (JDK 21+)\n", "- JRuby 10+ (JDK 21+)\n"),
         _ => ("- SQLite (system library)\n", ""),
     };
     let seed = match target {
         BuildTarget::Spinel => "./build/bin/blog db:seed",
+        BuildTarget::Jruby => "jruby -S bundle exec jruby -S rake db:seed",
         _ => "bundle exec rake db:seed",
     };
     let seeds = if files.iter().any(|(p, _)| p == "db/seeds.rb") {
@@ -9295,7 +9304,11 @@ fn with_mongoid_readme(mut files: Vec<(String, String)>, target: BuildTarget, ap
         return Err(gone("its SQLite line"));
     }
     *readme = readme.replacen(sqlite, &format!("{mongodb}- A MongoDB server\n"), 1);
-    let setup = readme.find("## Setup\n").ok_or_else(|| gone("a Setup section"))?;
+    let setup = match readme.find("## Setup\n") {
+        Some(at) => at,
+        None if target == BuildTarget::Jruby => readme.find("## Run\n").ok_or_else(|| gone("a Run section"))?,
+        None => return Err(gone("a Setup section")),
+    };
     let run = readme.find("## Run\n").ok_or_else(|| gone("a Run section"))?;
     readme.replace_range(
         setup..run,
@@ -9308,9 +9321,9 @@ fn with_mongoid_readme(mut files: Vec<(String, String)>, target: BuildTarget, ap
     Ok(files)
 }
 
-/// Whether `target`'s tree of `app` is [`apply_mongoid_tree`]'s. The JRuby tree is still a SQL one.
+/// Whether `target`'s tree of `app` is [`apply_mongoid_tree`]'s.
 fn is_mongoid_tree(target: BuildTarget, app: &App) -> bool {
-    matches!(target, BuildTarget::Spinel | BuildTarget::Ruby) && crate::lower::documents::is_document_app(app)
+    matches!(target, BuildTarget::Spinel | BuildTarget::Ruby | BuildTarget::Jruby) && crate::lower::documents::is_document_app(app)
 }
 
 /// Run the app's `after_initialize` callbacks (the generated

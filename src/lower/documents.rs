@@ -124,7 +124,7 @@ pub(crate) fn configuration_gaps_for_target(app: &App, target: crate::build_targ
 }
 
 /// What the error every document model has says of it.
-const NO_RUNTIME: &str = "stored and queried by the ruby and spinel targets alone";
+const NO_RUNTIME: &str = "stored and queried by the ruby, jruby and spinel targets alone";
 
 pub(crate) fn diagnostics(app: &App) -> Vec<Diagnostic> {
     if !is_document_app(app) {
@@ -353,7 +353,7 @@ pub(crate) fn report_no_runtime(app: &App, target: &str) {
 /// Drops the two errors above for the targets that keep documents. Any other, a futamura tree's among them, has both.
 pub fn drop_answered_by_target(target: crate::build_target::BuildTarget, diagnostics: &mut Vec<Diagnostic>) {
     use crate::build_target::BuildTarget;
-    if matches!(target, BuildTarget::Ruby | BuildTarget::Spinel) {
+    if matches!(target, BuildTarget::Ruby | BuildTarget::Jruby | BuildTarget::Spinel) {
         diagnostics.retain(|d| !matches!(&d.kind, DiagnosticKind::Unsupported { construct, detail, .. } if construct.as_str().starts_with("Mongoid") && detail.ends_with(NO_RUNTIME)));
     }
 }

@@ -181,6 +181,9 @@ fn compare(printed: Option<&str>, name: &str) {
         false => (part(printed, name).into_iter().map(String::from).collect::<Vec<_>>(), part(RECORDED, name)),
     };
     for (i, line) in recorded.iter().enumerate() {
+        // JRuby's `Float("12.")` raises, so Mongoid there asks for the text.
+        let text = mongoid_documents::on_jruby() && i > 0 && recorded[i - 1] == " \"12.\"" && *line == "  find {price: decimal 12}";
+        let line = if text { &"  find {price: \"12.\"}" } else { line };
         assert_eq!(printed.get(i).map(String::as_str), Some(*line), "line {} of `{name}`, after:\n{}", i + 1, recorded[i.saturating_sub(4)..i].join("\n"));
     }
     assert_eq!(printed.len(), recorded.len(), "`{name}` goes on: {:?}", &printed[recorded.len()..]);
