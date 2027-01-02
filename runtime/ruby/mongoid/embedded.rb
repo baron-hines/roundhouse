@@ -342,6 +342,17 @@ module ActiveRecord
       whole.nil? ? false : whole.include?(name)
     end
 
+    def __forget_whole
+      @__whole = nil
+      nil
+    end
+
+    # Mongoid runs the callbacks of the ones it takes out when the next update is sent.
+    def __refuse_cascading_out(name)
+      MongoidDocument.refuse("taking documents out of `" + name + "`, which has `cascade_callbacks`, among other attributes")
+      nil
+    end
+
     # The next update removes `name`.
     def __send_none(name)
       whole = @__whole

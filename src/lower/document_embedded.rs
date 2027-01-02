@@ -279,7 +279,7 @@ fn hooks(own: &[&Embedded], owner: &ClassId) -> Vec<ModelBodyItem> {
     for e in own {
         line!("{} = nil", e.held());
     }
-    line!("nil\nend\nend");
+    line!("__forget_whole\nnil\nend\nend");
     typed(&src, owner, |method| {
         let name = method.name.as_str();
         let answer = match name {
@@ -421,7 +421,8 @@ impl Embedded {
                 // The one it had is destroyed, by an update of its own where nothing is written over it.
                 line!("def {name}=(document)\nMongoidDocument.refuse(\"`{name}=` with what is no {target}\") unless document.nil? || document.is_a?({target})");
                 line!("before = {held}\nreturn nil if document.nil? && before.nil?\nreturn nil if !document.nil? && !before.nil? && before.equal?(document)");
-                line!("if __assigning?\n__put_{name}(document)\n__send_none({0:?}) if document.nil?\n__removed.delete({0:?}) unless document.nil?\nreturn nil\nend", self.stored.as_str());
+                let refused = if self.cascades { format!("__refuse_cascading_out({name:?}) if document.nil?\n") } else { String::new() };
+                line!("if __assigning?\n{refused}__put_{name}(document)\n__send_none({0:?}) if document.nil?\n__removed.delete({0:?}) unless document.nil?\nreturn nil\nend", self.stored.as_str());
                 line!("stored = persisted?\nbefore._destroy(document.nil?) if stored && !before.nil?");
                 line!("__put_{name}(document)\ndocument.save if stored && !document.nil?\nnil\nend");
                 line!("def __put_{name}(document)\nbefore = {held}\nbefore.__unseat unless before.nil?\n{held} = document");
@@ -508,9 +509,12 @@ impl Embedded {
         line!("given.push(document.__to_bson_document) if stored\nend");
         line!("if stored && valid\nif replaces\n@owner.__change_within(\"$set\", {stored:?}, given)\nelsif !given.empty?\n@owner.__change_within(\"$push\", {stored:?}, {{ \"$each\" => given }})\nend");
         line!("added.each {{ |document| document.__after_batch }}\nend\nnil\nend");
+        line!("def same_order?(documents)\nreturn false unless documents.length == @held.length\nsame = true");
+        line!("documents.each_with_index {{ |document, i| same = false unless MongoidCodec.same?(@held[i].id, document.id) }}\nsame\nend");
         line!("def forget_all\ngone = @held\ngone.each do |document|\nlet_go(document)\ndocument.__unseat\ndocument.__note_gone\nend\nnil\nend");
-        line!("def replace(documents)\ngiven = documents.nil? ? [] : documents\nif given.empty?\nif @owner.__assigning? && !@held.empty?\nforget_all\n@owner.__send_none({stored:?})\nelse\nremove_at_once(false)\nend\nreturn nil\nend");
-        line!("return nil if given.length == @held.length && given.all? {{ |document| among?(document.id) }}");
+        let refused = if self.cascades { format!("@owner.__refuse_cascading_out({:?})\n", self.name.as_str()) } else { String::new() };
+        line!("def replace(documents)\ngiven = documents.nil? ? [] : documents\nif given.empty?\nif @owner.__assigning? && !@held.empty?\n{refused}forget_all\n@owner.__send_none({stored:?})\nelse\nremove_at_once(false)\nend\nreturn nil\nend");
+        line!("return nil if same_order?(given)");
         // Among other attributes they are stored with those.
         line!("@held = []\nif @owner.__assigning?\ngiven.each {{ |document| add(document) }}\n@owner.__send_whole({stored:?})\nelse\nadd_at_once(given, true)\nend\nnil\nend");
         line!("def remove(document)\n@held.each do |had|\nnext unless MongoidCodec.same?(had.id, document.id)\nhad.delete\nhad.__unseat\nreturn had\nend\nnil\nend");

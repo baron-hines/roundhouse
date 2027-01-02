@@ -48,6 +48,9 @@ const REFUSED: &str = r#"class Refused
   def self.each_way
     told("moved") { Parcel.new(name: "other").inspections << made.inspections.first }
     told("no owner") { made.inspections.first.parcel = nil }
+    crate = Crate.create(name: "refused", lid: Lid.new(hue: "red"), slats: [Slat.new(wood: "oak")])
+    told("a list emptied") { crate.update(slats: []) }
+    told("one taken out") { crate.update(lid: nil) }
   end
 end
 "#;
@@ -276,11 +279,13 @@ constructs! {
 
 fn the_rest_is_refused(printed: Option<&str>) {
     let Some(printed) = printed else { return };
-    let told: Vec<&str> = part(printed, "refused").into_iter().filter(|line| !line.starts_with("  sends ")).collect();
+    let told: Vec<&str> = part(printed, "refused").into_iter().filter(|line| line.contains(": Mongoid: ")).collect();
     let refused = |way: &str, what: &str| format!("  {way}: Mongoid: {what} is not supported yet");
     let expected = [
         refused("moved", "moving a stored document from one document into another"),
         refused("no owner", "`parcel = nil`, which Mongoid does not store,"),
+        refused("a list emptied", "taking documents out of `slats`, which has `cascade_callbacks`, among other attributes"),
+        refused("one taken out", "taking documents out of `lid`, which has `cascade_callbacks`, among other attributes"),
     ];
     assert_eq!(told, expected);
 }

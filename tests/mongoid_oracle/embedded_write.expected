@@ -204,25 +204,42 @@ Recorded by embedded_write.rb. Don't edit.
   assigned: 0
   sends update parcels {_id: id1} {$unset: {inspections: true}, $set: {note: "j"}}
   empty: true
+  sends insert parcels {_id: id8, name: "kept", inspections: [{_id: id9, inspector: "ann"}, {_id: id10, inspector: "bob"}]}
+  sends find parcels {name: "kept"}
+  sends update parcels {_id: id8} {$set: {note: "n", inspections: [{_id: id10, inspector: "bob"}, {_id: id9, inspector: "ann"}]}}
+  turned around: true
+  sends update parcels {_id: id8} {$set: {note: "m", inspections: [{_id: id9, inspector: "ann", score: 5}, {_id: id11, inspector: "z"}]}}
+  one kept: true
+  sends find parcels {_id: id8}
+  sends update parcels {_id: id8} {$set: {note: "l"}}
+  read again: true
+  sends find parcels {_id: id8}
+  sends update parcels {_id: id8} {$set: {note: "k"}}
+  and again: true 2
+  sends update parcels {_id: id8} {$push: {inspections: {_id: id12, inspector: "w"}}}
+  one saved first: true
+  sends update parcels {_id: id8} {$set: {inspections: [{_id: id12, inspector: "w"}]}}
+  then the rest: true
   crate before_save
-  sends insert crates {_id: id8, name: "among too", updated_at: a time, created_at: a time}
+  sends insert crates {_id: id13, name: "among too", updated_at: a time, created_at: a time}
   crate after_save
   lid after_commit red
   crate before_save
   slat before_save oak
   lid before_save red
   slat before_create oak
-  sends update crates {_id: id8} {$set: {updated_at: a time, slats: [{_id: id9, wood: "oak", updated_at: a time, created_at: a time}], lid: {_id: id10, hue: "red"}}}
+  sends update crates {_id: id13} {$set: {updated_at: a time, slats: [{_id: id14, wood: "oak", updated_at: a time, created_at: a time}], lid: {_id: id15, hue: "red"}}}
   slat after_create oak
-  sends update crates {_id: id8} {$set: {updated_at: a time}}
+  sends update crates {_id: id13} {$set: {updated_at: a time}}
   lid after_save red
-  sends update crates {_id: id8} {$set: {updated_at: a time}}
+  sends update crates {_id: id13} {$set: {updated_at: a time}}
   slat after_save oak
   crate after_save
   with callbacks: true
   refused: false
   stored {_id: id1, name: "among", note: "j"}
-  stored {_id: id8, name: "among too", updated_at: a time, created_at: a time, lid: {_id: id10, hue: "red"}, slats: [{_id: id9, wood: "oak", updated_at: a time, created_at: a time}]}
+  stored {_id: id8, name: "kept", inspections: [{_id: id12, inspector: "w"}], note: "k"}
+  stored {_id: id13, name: "among too", updated_at: a time, created_at: a time, lid: {_id: id15, hue: "red"}, slats: [{_id: id14, wood: "oak", updated_at: a time, created_at: a time}]}
 
 == given an owner
   sends insert parcels {_id: id1, name: "owned", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}

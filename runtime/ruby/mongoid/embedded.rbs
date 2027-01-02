@@ -66,6 +66,8 @@ module ActiveRecord
     def __assigning?: () -> bool
     def __send_whole: (String name) -> nil
     def __sends_whole?: (String name) -> bool
+    def __forget_whole: () -> nil
+    def __refuse_cascading_out: (String name) -> nil
     def __send_none: (String name) -> nil
     def __assigning: (bool given) -> nil
     def __updates: () -> MongoidUpdate

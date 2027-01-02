@@ -356,6 +356,23 @@ class EmbeddedWrites
     parcel.assign_attributes(inspections: [], note: "j")
     told("assigned", parcel.inspections.size.to_s)
     told("empty", parcel.save.to_s)
+    parcel = made("kept")
+    had = parcel.inspections.to_a
+    told("turned around", parcel.update(note: "n", inspections: had.reverse).to_s)
+    had.first.score = 5
+    told("one kept", parcel.update(note: "m", inspections: [had.first, Inspection.new(inspector: "z")]).to_s)
+    parcel.assign_attributes(inspections: [Inspection.new(inspector: "x")])
+    parcel.reload
+    parcel.note = "l"
+    told("read again", parcel.save.to_s)
+    parcel.assign_attributes(inspections: [])
+    parcel.reload
+    parcel.note = "k"
+    told("and again", parcel.save.to_s + " " + parcel.inspections.size.to_s)
+    added = Inspection.new(inspector: "w")
+    parcel.assign_attributes(inspections: [added])
+    told("one saved first", added.save.to_s)
+    told("then the rest", parcel.save.to_s)
     crate = Crate.create(name: "among too")
     told("with callbacks", crate.update(lid: Lid.new(hue: "red"), slats: [Slat.new(wood: "oak")]).to_s)
     told("refused", crate.update(slats: [Slat.new(wood: "")]).to_s)
@@ -581,6 +598,7 @@ puts "", "== among other attributes"
 SEEN.clear
 EmbeddedWrites.among_others
 stored("parcels", "among")
+stored("parcels", "kept")
 stored("crates", "among too")
 puts "", "== given an owner"
 SEEN.clear
