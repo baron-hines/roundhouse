@@ -333,6 +333,29 @@ Recorded by embedded_write.rb. Don't edit.
   the parent: true
   stored none
 
+== one that does not touch its parent
+  crate before_save
+  sends insert crates {_id: id1, name: "untouched", updated_at: a time, created_at: a time}
+  crate after_save
+  sends update crates {_id: id1} {$push: {tags: {_id: id2, word: "a"}}}
+  tag after_save a
+  crate before_save
+  sends update crates {_id: id1} {$set: {updated_at: a time}, $push: {tags: {$each: [{_id: id3, word: "b"}]}}}
+  tag after_save b
+  crate after_save
+  built: true
+  crate before_save
+  sends update crates {_id: id1} {$set: {updated_at: a time, tags.0.word: "c"}}
+  tag after_save c
+  crate after_save
+  by the parent: true
+  sends update crates {_id: id1, tags._id: id3} {$set: {tags.$.word: "d"}}
+  tag after_save d
+  itself: true
+  sends update crates {_id: id1} {$pull: {tags: {_id: id2}}}
+  destroy: true
+  stored {_id: id1, name: "untouched", updated_at: a time, created_at: a time, tags: [{_id: id3, word: "d"}]}
+
 == one that is not valid
   crate before_save
   sends insert crates {_id: id1, name: "invalid", updated_at: a time, created_at: a time}

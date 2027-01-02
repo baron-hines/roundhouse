@@ -96,6 +96,7 @@ class Crate
   embeds_many :slats, cascade_callbacks: true
   embeds_many :nails
   embeds_one :lid, cascade_callbacks: true
+  embeds_many :tags, cascade_callbacks: true
   before_save { puts "  crate before_save" }
   after_save { puts "  crate after_save" }
 end
@@ -135,6 +136,14 @@ class Lid
   embedded_in :crate
   before_save { puts "  lid before_save " + hue.to_s }
   after_save { puts "  lid after_save " + hue.to_s }
+end
+
+# == app/models/tag.rb
+class Tag
+  include Mongoid::Document
+  field :word, type: String
+  embedded_in :crate, touch: false
+  after_save { puts "  tag after_save " + word.to_s }
 end
 
 # == app/models/embedded_writes.rb
@@ -388,6 +397,17 @@ class EmbeddedWrites
     told("the parent", crate.destroy.to_s)
   end
 
+  def self.untouched
+    crate = Crate.create(name: "untouched")
+    crate.tags.create(word: "a")
+    crate.tags.build(word: "b")
+    told("built", crate.save.to_s)
+    crate.tags.first.word = "c"
+    told("by the parent", crate.save.to_s)
+    told("itself", crate.tags.last.update(word: "d").to_s)
+    told("destroy", crate.tags.first.destroy.to_s)
+  end
+
   def self.invalid
     crate = Crate.create(name: "invalid")
     one = crate.slats.create(wood: "")
@@ -506,6 +526,10 @@ puts "", "== callbacks of what is removed"
 SEEN.clear
 EmbeddedWrites.cascade_removes
 stored("crates", "cascade remove")
+puts "", "== one that does not touch its parent"
+SEEN.clear
+EmbeddedWrites.untouched
+stored("crates", "untouched")
 puts "", "== one that is not valid"
 SEEN.clear
 EmbeddedWrites.invalid
