@@ -46,6 +46,7 @@ Rails.application.routes.draw do
   root "shipments#index"
   resources :shipments
   get "crates/:id/given", to: "crates#given"
+  get "named/:name", to: "crates#named"
   resources :crates
 end
 # == app/models/crate.rb
@@ -94,6 +95,11 @@ class CratesController < ApplicationController
   end
 
   def given
+  end
+
+  def named
+    one = Crate.find_by(name: params[:name])
+    redirect_to crate_url(one)
   end
 
   def create
@@ -223,6 +229,12 @@ class CratesControllerTest < ActionDispatch::IntegrationTest
     assert_select "input.listed", count: 2
     assert_select "input.listed[name='crate[inspections_attributes][1][inspector]'][value='bob']", count: 1
     assert_select "input.one[name='crate[inspections_attributes][2][inspector]'][value='bob']", count: 1
+  end
+
+  test "one found by its name is redirected to" do
+    @crate.update!(name: "ash")
+    get "/named/ash"
+    assert_redirected_to crate_url(@crate)
   end
 
   test "creates them" do

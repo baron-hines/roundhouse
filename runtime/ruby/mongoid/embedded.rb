@@ -203,10 +203,10 @@ module MongoidNested
     found = []
     case given
     when Hash
-      names = given.keys.map { |key| key.to_s }
-      order = names.each_with_index.map { |name, i| [name.to_i, i] }.sort
+      numbers = given.keys.map { |key| key.to_s.to_i }
       values = given.values
-      order.each { |place| found.push(entry(values[place[1]])) }
+      places = (0...numbers.size).to_a.sort_by { |place| [numbers[place], place] }
+      places.each { |place| found.push(entry(values[place])) }
     when Array then given.each { |one| found.push(entry(one)) }
     else raise ArgumentError, "Attributes for a nested association must be a Hash or an Array of them."
     end

@@ -4297,6 +4297,10 @@ fn build_class_info_with_finder_inputs(
         info.attributes = row;
     }
 
+    if !model.storage.is_relational() {
+        crate::lower::mongoid_codec::register(&model.name, &mut info);
+    }
+
     // Explicit signatures are authoritative. Precise source-body returns
     // are filled below, after semantic scope/relation classification has
     // had first refusal for otherwise unsigned methods.

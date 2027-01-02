@@ -99,7 +99,7 @@ const RUNTIME_METHODS: &[&str] = &[
     "error_full_messages_for", "error_messages_for", "errors", "errors_json", "fill_timestamps", "global_id_options", "has_attribute",
     "has_changes_to_save", "hash", "id_previously_changed", "increment", "initialize", "initialize_dup", "inspect", "lock", "logger",
     "mark_persisted", "method_missing", "model_name", "new_record", "persisted", "previous_changes", "previously_new_record", "read_attribute",
-    "read_attribute_before_type_cast", "readonly", "reload", "remove_attribute", "respond_to", "respond_to_missing", "restore_attribute", "restore_attributes", "save",
+    "flagged_for_destroy", "marked_for_destruction", "read_attribute_before_type_cast", "readonly", "reload", "remove_attribute", "respond_to", "respond_to_missing", "restore_attribute", "restore_attributes", "save",
     "save_after_validation", "saved_change_to_attribute", "saved_change_to_id", "saved_changes", "serializable_hash", "singleton_class",
     "singleton_method_added", "slice", "stamps_timestamps", "suppressed_turbo_broadcasts", "to_gid", "to_gid_param", "to_gid_uri", "to_global_id",
     "to_json", "to_key", "to_param", "to_partial_path", "to_sgid", "to_sgid_param", "to_signed_global_id", "toggle", "touch", "touch_later",
