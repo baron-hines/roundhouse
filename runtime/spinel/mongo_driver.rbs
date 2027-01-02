@@ -1,7 +1,8 @@
 # Typing for runtime/spinel/mongo_driver.rb, and for the driver's methods:
 # those are sig/mongo.rbs of spinel-mongo v0.3.1, whose tests hold them to
-# the driver and to the mongo gem. tests/mongoid_store_mongo_runtime.rs fails
-# when the two differ.
+# the driver and to the mongo gem, and the few that file lacks, which
+# tests/mongoid_store_mongo_runtime.rs lists. It fails when the two differ
+# in anything else.
 module MongoDriver
   def self.id?: (String text) -> bool
   def self.id: (String text) -> BSON::ObjectId
