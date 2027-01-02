@@ -103,11 +103,12 @@ module MongoidQuery
     Time.utc(time.year, time.month, time.day)
   end
 
-  # Text that is no id is looked for as it is, and finds nothing.
+  # Text that is no id is looked for as it is, and finds nothing. A document is looked for by its own.
   def self.id(value)
     case value
     when Array then value.map { |given| id(given) }
     when String then MongoDriver.id?(value) ? MongoDriver.id(value) : value
+    when ActiveRecord::Base then value.id
     else plain(value)
     end
   end

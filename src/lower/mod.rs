@@ -91,6 +91,7 @@ pub mod bool_fold;
 pub(crate) mod document_accessors;
 pub(crate) mod document_criteria;
 pub(crate) mod document_queries;
+pub(crate) mod document_relations;
 pub mod documents;
 pub(crate) mod mongoid_codec;
 pub mod friendly_id;

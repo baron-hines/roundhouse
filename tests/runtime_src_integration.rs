@@ -1705,7 +1705,8 @@ fn every_runtime_method_body_concretely_typed() {
     // MEASURED 2178 with what a document's field was before a change (mongoid/document.rb), +7: the same.
     // MEASURED 2229 with a query put together as an app runs (mongoid/criteria.rb), +51: a condition's value is of any class,
     // and so is what a request gives for a limit.
-    const CEILING: usize = 2229;
+    // MEASURED 2233 with what a has_many holds that isn't stored (mongoid/criteria.rb, mongoid/query.rb), +4: the same.
+    const CEILING: usize = 2233;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"

@@ -100,6 +100,18 @@ module MongoidCriteria
     found
   end
 
+  # `filter` without the documents that have one of these ids.
+  def self.except(filter, ids)
+    found = copied(filter)
+    others = { "$nor" => [{ "_id" => { "$in" => ids } }] }
+    if found.key?("$and")
+      found["$and"].push(others)
+    else
+      found["$and"] = [others]
+    end
+    found
+  end
+
   # A field sorted by already keeps its place and takes the later direction.
   def self.sorted(order, more)
     found = {}

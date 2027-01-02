@@ -16,6 +16,7 @@ module MongoidCriteria
   def self.left: (Array[String] defaults, Hash[String, untyped] conditions) -> Array[String]
   def self.without: (Hash[String, untyped] filter, Array[String] defaults, Array[Array[untyped]] asked) -> Hash[String, untyped]
   def self.conditions: (untyped given, Hash[String, Array[String]] fields) -> Hash[String, untyped]
+  def self.except: (Hash[String, untyped] filter, Array[untyped] ids) -> Hash[String, untyped]
   def self.sorted: (Hash[String, untyped] order, Hash[String, untyped] more) -> Hash[String, untyped]
   def self.keyed: (Hash[String, untyped] order) -> Hash[String, untyped]
   def self.backward: (Hash[String, untyped] order) -> Hash[String, untyped]

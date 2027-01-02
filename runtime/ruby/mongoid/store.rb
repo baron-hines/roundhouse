@@ -158,6 +158,17 @@ module Mongoid
       nil
     end
 
+    # The same fields in every document `filter` matches. Runs no callback.
+    def self.update_all(name, filter, set)
+      MongoDriver.update_all(collection(name), filter, { "$set" => set })
+      nil
+    end
+
+    # Answers how many there were.
+    def self.delete_all(name, filter)
+      MongoDriver.delete_all(collection(name), filter)
+    end
+
     def self.count(name, filter)
       MongoDriver.count(collection(name), filter)
     end

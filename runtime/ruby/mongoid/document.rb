@@ -130,6 +130,18 @@ module Mongoid
       end
     end
 
+    class UnsavedDocument < StandardError
+      def initialize(owner, name)
+        super(
+          MongoidDocument.message(
+            "Attempted to save " + name + " before the parent " + owner + ".",
+            "You cannot call create or create! through the association (" + name + ") whose parent (" + owner + ") is not already saved. This would cause the database to be out of sync since the child could potentially reference a nonexistent parent.",
+            "Make sure to only use create or create! when the parent document " + owner + " is persisted."
+          )
+        )
+      end
+    end
+
     class ImmutableAttribute < StandardError
       def initialize(name, text)
         super(
@@ -158,10 +170,48 @@ module ActiveRecord
       found
     end
 
+    def self.create(attrs = {})
+      document = new(attrs)
+      document.__save_given
+      document.save
+      document
+    end
+
     def self.create!(attrs = {})
       document = new(attrs)
+      document.__save_given
       document._raise_unsaved("create!") unless document.save
       document
+    end
+
+    # ---- Relations (src/lower/document_relations.rs writes each model's own) --------
+
+    # Saves the documents `create` was given for a has_many, which Mongoid does ahead of their owner.
+    def __save_given
+      nil
+    end
+
+    # What was loaded of its relations is gone.
+    def __forget_relations
+      nil
+    end
+
+    # Whether a document this one holds lets it be saved. A stored one that has not changed is not asked, nor one that is
+    # asking this one.
+    def __allows?(other)
+      return true if other.destroyed? || (other.persisted? && !other.changed?)
+      return true if other.__asking?
+      before = @__asking
+      @__asking = true
+      begin
+        other.valid?
+      ensure
+        @__asking = before
+      end
+    end
+
+    def __asking?
+      @__asking == true
     end
 
     # One that was never saved stays new once it is destroyed.
@@ -312,6 +362,7 @@ module ActiveRecord
     # What was assigned is gone, and the errors stay. A record that is marked read-only stays so.
     def reload(options = nil)
       _adapter_reload
+      __forget_relations
       @saved_changes = nil
       @id_previously_changed = false
       @__before_last_save = nil

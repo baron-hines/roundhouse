@@ -537,7 +537,8 @@ pub(crate) fn expand(app: &mut App) {
     // analysis (`lower::scope_chain`), so no call site types `record`.
     let mut signatures: Vec<(crate::ident::ClassId, String, crate::ident::ClassId)> = Vec::new();
     let mut called_back: Vec<(crate::ident::ClassId, String, crate::ident::ClassId)> = Vec::new();
-    for model in &mut app.models {
+    // A document's relations are `lower::document_relations`'.
+    for model in app.models.iter_mut().filter(|m| m.storage.is_relational()) {
         let mut inserts: Vec<(usize, Vec<ModelBodyItem>)> = Vec::new();
         for (index, item) in model.body.iter().enumerate() {
             let ModelBodyItem::Association { assoc, .. } = item else { continue };

@@ -228,7 +228,8 @@ pub(crate) fn expand(app: &mut App) {
     let schema = &app.schema;
     let keyless_table = |name: &Symbol| schema.tables.get(name).is_some_and(|t| t.known_keyless && !t.columns.iter().any(|c| c.primary_key));
     let mut signatures: Vec<(ClassId, Symbol, Ty)> = Vec::new();
-    for model in &mut app.models {
+    // A document's relations are `lower::document_relations`'.
+    for model in app.models.iter_mut().filter(|m| m.storage.is_relational()) {
         let mut inserts: Vec<(usize, Vec<ModelBodyItem>)> = Vec::new();
         for (index, item) in model.body.iter().enumerate() {
             let ModelBodyItem::Association { assoc, .. } = item else { continue };

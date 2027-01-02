@@ -33,6 +33,8 @@ pub(crate) struct Document {
     /// And its own class methods.
     pub(crate) methods: HashSet<Symbol>,
     pub(crate) default_scoped: bool,
+    /// Each belongs_to's name, and its key under the name it is stored by.
+    pub(crate) owners: Vec<(Symbol, Symbol)>,
 }
 
 impl Documents {
@@ -45,6 +47,7 @@ impl Documents {
                 declared: declared(app, &includes, model),
                 scopes: model.scopes().map(|scope| scope.name.clone()).filter(|name| !crate::lower::default_scope::names(model).contains(name)).collect(),
                 methods: model.methods().filter(|m| m.receiver == MethodReceiver::Class).map(|m| m.name.clone()).collect(),
+                owners: crate::lower::document_relations::owners(model, &table),
                 default_scoped: crate::lower::default_scope::default_scope(model).is_some(),
                 name: model.name.clone(),
                 table,
@@ -313,8 +316,10 @@ impl<'a> Chain<'a> {
         Some(self.reference(key.name.clone()))
     }
 
-    /// A field by its own name or the one it is stored under, either of which Mongoid takes.
+    /// A field by its own name or the one it is stored under, either of which Mongoid takes, as it does a belongs_to's for
+    /// its key.
     pub(crate) fn field(&self, name: &Symbol) -> Option<ColRef> {
+        let name = self.document.owners.iter().find(|(owner, _)| owner == name).map_or(name, |(_, key)| key);
         let column = self.document.table.columns.iter().find(|c| &c.name == name || c.name_in_database() == name)?;
         Some(self.reference(column.name.clone()))
     }

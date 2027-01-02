@@ -73,6 +73,11 @@ const LISTED: &[&str] = &[
 /// Of those, the ones that are a query without a block, or Ruby's own where they have an argument.
 const WITH_A_BLOCK: &[&str] = &["count", "find", "select", "sum"];
 
+/// Whether `method` asks the server for what no query here does.
+pub(super) fn unmodeled(method: &str, block: bool) -> bool {
+    !(block && ENUMERABLE.contains(&method)) && (UNMODELED.contains(&method) || WRITES.contains(&method) || OF_A_CRITERIA.contains(&method))
+}
+
 /// Whether `method` of a criteria answers the same of the Array of its documents.
 fn answers_as_a_list(method: &str, block: bool) -> bool {
     LISTED.contains(&method) && (block || !WITH_A_BLOCK.contains(&method))
