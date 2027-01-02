@@ -57,7 +57,8 @@ fn ids_in_urls_and_pages_on_cruby() {
     passes(&db, ruby);
 }
 
-/// By the Makefile's own rules.
+/// By the Makefile's own rule for this one test. The app's others are
+/// `mongoid_create_find_mongo_runtime`'s, and take minutes each.
 #[test]
 fn ids_in_urls_and_pages_on_spinel() {
     let test = "ids_in_urls_and_pages_on_spinel";
@@ -67,9 +68,10 @@ fn ids_in_urls_and_pages_on_spinel() {
     }
     let (tree, errors) = app().emit(BuildTarget::Spinel);
     unsaved_only(&errors);
-    let built = Command::new("make").arg("spinel-test-build").current_dir(&*tree).output().expect("make");
+    let program = format!("build/test/{TEST}");
+    let built = Command::new("make").arg(&program).current_dir(&*tree).output().expect("make");
     assert!(built.status.success(), "{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    let mut binary = Command::new(tree.join("build/test").join(TEST));
+    let mut binary = Command::new(tree.join(&program));
     binary.current_dir(&*tree);
     passes(&db, binary);
 }
