@@ -328,7 +328,8 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
     for col in columns() {
         line!("when {:?} then {}", col.name_in_database().as_str(), ivar(col));
     }
-    line!("else nil\nend\nend");
+    let embeds = super::document_embedded::embeds(model);
+    line!("else {}\nend\nend", if embeds { "__embedded(name)" } else { "nil" });
     line!("def {WRITTEN}\n@__written\nend");
     line!("def {KEEP}(name, value)\n@__kept[name] = value\n@__written.push(name)\nnil\nend");
     line!("def {CHANGED}\n@__changed\nend\ndef {REMOVED}\n@__removed\nend");
@@ -384,7 +385,13 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
     let pairs: Vec<String> = serialized.iter().map(|c| format!("{:?} => self.{}", c.name_in_database().as_str(), c.name)).collect();
     // What no field has is there too, and not the name of its class.
     line!("def {SERIALIZED}\nfields = {{ {} }}", pairs.join(", "));
-    line!("others = @__kept.keys.reject {{ |name| fields.key?(name) || name == \"_type\" }}\nreturn fields if others.empty?");
+    line!("others = @__kept.keys.reject {{ |name| fields.key?(name) || name == \"_type\" }}");
+    if embeds {
+        line!("within = __embeds.select {{ |name| @__written.include?(name) }}\nreturn fields if others.empty? && within.empty?");
+        line!("within.each {{ |name| fields[name] = __embedded_json(name) }}");
+    } else {
+        line!("return fields if others.empty?");
+    }
     line!("others.each {{ |name| fields[name] = {HELD}(name) }}\nMongoidDocument.by_name(fields)\nend");
     for name in ["attribute_names", "self.attribute_names"] {
         line!("def {name}\n[{}]\nend", attribute_names(table).join(", "));

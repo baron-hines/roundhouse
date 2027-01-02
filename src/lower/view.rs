@@ -1395,6 +1395,7 @@ pub fn nested_attribute_associations(app: &crate::App) -> crate::det::HashMap<(S
             let (name, collection) = match association {
                 Association::HasMany { name, .. } | Association::HasAndBelongsToMany { name, .. } => (name, true),
                 Association::HasOne { name, .. } | Association::BelongsTo { name, .. } => (name, false),
+                Association::Embedded { name, how, .. } => (name, *how == crate::dialect::Embedding::Many),
             };
             if accepts(name.as_str()) {
                 out.insert((model.name.0.as_str().to_string(), name.as_str().to_string()), collection);
@@ -1450,6 +1451,7 @@ pub fn nested_attribute_associations(app: &crate::App) -> crate::det::HashMap<(S
             let (name, collection) = match association {
                 Association::HasMany { name, .. } | Association::HasAndBelongsToMany { name, .. } => (name, true),
                 Association::HasOne { name, .. } | Association::BelongsTo { name, .. } => (name, false),
+                Association::Embedded { name, how, .. } => (name, *how == crate::dialect::Embedding::Many),
             };
             if writes(name.as_str()) {
                 out.entry((model.name.0.as_str().to_string(), name.as_str().to_string())).or_insert(collection);

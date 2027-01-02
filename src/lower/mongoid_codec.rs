@@ -37,13 +37,14 @@ use crate::ident::{ClassId, Symbol};
 use crate::lower::document_accessors::{
     field_type, ivar, parse, APPLY_FIXED_DEFAULTS, APPLY_LATE_DEFAULTS, CHANGED, HELD, KEEP, REMOVED, SETTLE, STORED, WRITTEN,
 };
+use crate::lower::document_embedded;
 use crate::lower::model_to_library::fn_sig;
 use crate::lower::model_to_library::schema::model_declares_after_initialize;
 use crate::schema::{Column, Table};
 use crate::ty::Ty;
 
-const ENCODE: &str = "__to_bson_document";
-const DECODE: &str = "__from_bson_document";
+pub(super) const ENCODE: &str = "__to_bson_document";
+pub(super) const DECODE: &str = "__from_bson_document";
 const LOAD: &str = "__load_bson_document";
 const RELOAD: &str = "__reload_bson_document";
 const ALL: &str = "_adapter_all";
@@ -77,6 +78,7 @@ pub(crate) const QUERIES: [&str; 4] = [QUERY, QUERY_FIRST, QUERY_BY, QUERY_FIND]
 /// Whether a document has a generated method or instance variable of this name, which the app then can't give it.
 pub(crate) fn is_generated(name: &str) -> bool {
     matches!(name, ENCODE | DECODE | LOAD | RELOAD | APPLY_FIXED_DEFAULTS | APPLY_LATE_DEFAULTS | STORED | WRITTEN | KEEP | "__kept" | "__given")
+        || document_embedded::HOOKS.contains(&name)
         || matches!(name, CHANGED | REMOVED | HELD | SETTLE)
         || QUERIES.contains(&name)
         || name.starts_with("__default_")
@@ -113,7 +115,9 @@ fn source(model: &Model, table: &Table) -> String {
     for col in &table.columns {
         line!("when {:?}\n{}", col.name_in_database().as_str(), load(model, col));
     }
-    line!("else @__kept[name] = MongoidCodec.kept(value)\nend\n@__written.push(name)\nend");
+    // What is embedded is no field's value, and its hook notes the name where there is any.
+    let embeds = document_embedded::embeds(model);
+    line!("else\n{}@__kept[name] = MongoidCodec.kept(value)\nend\n@__written.push(name)\nend", if embeds { "next if __embed(name, value)\n" } else { "" });
     line!("mark_persisted!\n_note_hydrated\n{APPLY_FIXED_DEFAULTS}\n{APPLY_LATE_DEFAULTS}");
     if model_declares_after_initialize(model) {
         line!("after_initialize");
@@ -123,7 +127,7 @@ fn source(model: &Model, table: &Table) -> String {
     for col in &table.columns {
         line!("{} = nil", ivar(col));
     }
-    line!("@__written.clear\n@__kept.clear\n{LOAD}(doc)\nend");
+    line!("@__written.clear\n@__kept.clear\n{}{LOAD}(doc)\nend", if embeds { "__unembed\n" } else { "" });
     // Mongoid's commands: neither a sort nor a limit is sent.
     let collection = table.name.as_str();
     line!("def self.{ALL}\nfound = []\nMongoid::Store.each({collection:?}, {{}}, {{}}, 0, 0) {{ |doc| found.push({DECODE}(doc)) }}\nfound\nend");

@@ -136,7 +136,8 @@ impl Aliases {
                         Association::BelongsTo { name, target, .. }
                         | Association::HasMany { name, target, .. }
                         | Association::HasOne { name, target, .. }
-                        | Association::HasAndBelongsToMany { name, target, .. } => (name.clone(), target.clone()),
+                        | Association::HasAndBelongsToMany { name, target, .. }
+                        | Association::Embedded { name, target, .. } => (name.clone(), target.clone()),
                     })
                     .collect();
                 (model.name.clone(), (model.table.0.as_str().to_string(), targets))

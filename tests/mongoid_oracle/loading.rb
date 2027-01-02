@@ -244,6 +244,8 @@ class ListSteps
     told("include?", x.cars.include?(Car.find_by(name: "a")).to_s)
     x = Train.find_by(number: "2")
     told("select", x.cars.select { |car| car.name == "other" }.size.to_s)
+    x = fresh
+    told("at", named(x.cars[1]) + " " + x.cars[9].nil?.to_s)
   end
 
   def self.builds

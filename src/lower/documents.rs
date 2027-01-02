@@ -260,6 +260,9 @@ pub(super) fn relation_gap(app: &App, model: &Model, assoc: &Association) -> Opt
     if beyond_mongoid(assoc) {
         return Some("it has an option that is not modeled for a document".to_string());
     }
+    if let Association::Embedded { .. } = assoc {
+        return super::document_embedded::gap(app, model, assoc);
+    }
     if let Association::BelongsTo { foreign_key, .. } = assoc
         && !has_field(app, model, foreign_key)
     {
@@ -268,11 +271,18 @@ pub(super) fn relation_gap(app: &App, model: &Model, assoc: &Association) -> Opt
     let (target, key) = match assoc {
         Association::BelongsTo { target, .. } => (target, None),
         Association::HasMany { target, foreign_key, .. } | Association::HasOne { target, foreign_key, .. } => (target, Some(foreign_key)),
-        Association::HasAndBelongsToMany { .. } => return Some("keys kept in an array are not modeled".to_string()),
+        Association::Embedded { .. } | Association::HasAndBelongsToMany { .. } => return Some("keys kept in an array are not modeled".to_string()),
     };
     let Some(other) = app.models.iter().find(|m| &m.name == target && !m.storage.is_relational()) else {
         return Some(format!("{} is no document of this app", target.0));
     };
+    // One inside another document has no collection to look in.
+    if super::document_embedded::is_embedded(other) {
+        return Some(format!("{} is embedded in another document", target.0));
+    }
+    if super::document_embedded::is_embedded(model) && !matches!(assoc, Association::BelongsTo { .. }) {
+        return Some(format!("{} is embedded in another document, which can have only a `belongs_to`", model.name.0));
+    }
     if let Some(Err(why)) = mongoid_model::inverse_key(app, model, assoc) {
         return Some(why);
     }
@@ -298,6 +308,7 @@ fn beyond_mongoid(assoc: &Association) -> bool {
             named || scope.is_some() || *autosave || *validate || *unvalidated || rails_only(dependent)
         }
         Association::HasAndBelongsToMany { .. } => true,
+        Association::Embedded { .. } => false,
     }
 }
 
@@ -317,7 +328,9 @@ fn taken_field<'a>(app: &'a App, model: &Model) -> Option<&'a Symbol> {
 
 /// Refuses a method the app gives a name `mongoid_codec` or `document_accessors` gives one of theirs.
 fn generated(method: &MethodDef, owner: &str, out: &mut Vec<Diagnostic>) {
-    if mongoid_codec::is_generated(method.name.as_str()) {
+    // Those `document_embedded` has put there by now are at no place in the app.
+    let ours = method.name_span.is_synthetic() && super::document_embedded::HOOKS.contains(&method.name.as_str());
+    if mongoid_codec::is_generated(method.name.as_str()) && !ours {
         let detail = format!("`{}` of {owner}: every document has a method of its own by that name", method.name);
         out.push(Diagnostic::unsupported(method.name_span, None, "Mongoid", detail));
     }

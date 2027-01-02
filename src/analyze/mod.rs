@@ -960,6 +960,10 @@ impl Analyzer {
                     let answer = crate::lower::mongoid_codec::query_answer(&model.name, name).expect("a query's answer");
                     cls.class_methods.insert(Symbol::from(name), answer);
                 }
+                // What `lower::document_embedded` calls on a document inside another.
+                let codec = crate::lower::document_embedded::codec(&model.name);
+                cls.class_methods.extend(codec.class_methods);
+                cls.instance_methods.extend(codec.instance_methods);
                 // Mongoid's own links, where ingest did not know that what they are called on is a criteria.
                 for link in crate::lower::document_criteria::LINKS {
                     cls.class_methods.entry(Symbol::from(*link)).or_insert(Ty::Relation { of: model.name.clone() });
@@ -11271,7 +11275,7 @@ pub(crate) fn extract_controller_const_assignments(
 /// same shape. Shared by the model's own declarations and by
 /// concern-`included do` declarations so both register identically.
 fn association_member_ty(assoc: &crate::dialect::Association) -> (Symbol, Ty) {
-    use crate::dialect::Association;
+    use crate::dialect::{Association, Embedding};
     match assoc {
         // Polymorphic belongs_to with a resolved implementor set —
         // the reader yields any implementor (or nil); dispatch on the
@@ -11290,14 +11294,16 @@ fn association_member_ty(assoc: &crate::dialect::Association) -> (Symbol, Ty) {
             (name.clone(), Ty::Union { variants: variants.into() })
         }
         Association::BelongsTo { name, target, .. }
-        | Association::HasOne { name, target, .. } => (
+        | Association::HasOne { name, target, .. }
+        | Association::Embedded { name, target, how: Embedding::One | Embedding::In, .. } => (
             name.clone(),
             Ty::Union {
                 variants: vec![Ty::Class { id: target.clone(), args: vec![].into() }, Ty::Nil].into(),
             },
         ),
         Association::HasMany { name, target, .. }
-        | Association::HasAndBelongsToMany { name, target, .. } => (
+        | Association::HasAndBelongsToMany { name, target, .. }
+        | Association::Embedded { name, target, how: Embedding::Many, .. } => (
             name.clone(),
             Ty::Array { elem: std::sync::Arc::new(Ty::Class { id: target.clone(), args: vec![].into() }) },
         ),
@@ -11320,7 +11326,8 @@ fn unknown_association_targets(app: &App, classes: &HashMap<ClassId, ClassInfo>)
                 Association::BelongsTo { target, .. }
                 | Association::HasOne { target, .. }
                 | Association::HasMany { target, .. }
-                | Association::HasAndBelongsToMany { target, .. } => target,
+                | Association::HasAndBelongsToMany { target, .. }
+                | Association::Embedded { target, .. } => target,
             };
             if target.0.as_str().is_empty() || classes.contains_key(target) {
                 continue;

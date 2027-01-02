@@ -95,7 +95,8 @@ pub struct AssociationEdge {
 pub fn compute_association_graph(app: &App) -> Vec<AssociationEdge> {
     let mut edges: Vec<AssociationEdge> = Vec::new();
     for model in &app.models {
-        for assoc in model.associations() {
+        // What is embedded is part of its owner's document, and no edge: nothing looks it up.
+        for assoc in model.associations().filter(|a| !matches!(a, Association::Embedded { .. })) {
             edges.push(lift_edge(model.name.clone(), assoc));
         }
     }
@@ -113,6 +114,7 @@ fn lift_edge(from: ClassId, assoc: &Association) -> AssociationEdge {
 
 fn lift_edge_shape(from: ClassId, assoc: &Association) -> AssociationEdge {
     match assoc {
+        Association::Embedded { .. } => unreachable!("compute_association_graph lifts none"),
         Association::HasMany {
             name,
             target,

@@ -17,7 +17,7 @@ use std::fmt::Write;
 
 use crate::analyze::ClassInfo;
 use crate::app::App;
-use crate::dialect::{Association, Dependent, LibraryClass, MethodDef, Model, ModelBodyItem, Param, Validation, ValidationRule};
+use crate::dialect::{Association, Dependent, Embedding, LibraryClass, MethodDef, Model, ModelBodyItem, Param, Validation, ValidationRule};
 use crate::det::HashSet;
 use crate::expr::{Expr, ExprNode, Literal};
 use crate::ident::{ClassId, Symbol};
@@ -30,15 +30,16 @@ use super::arel::build::column_name_arg;
 use super::arel::document_visitor::{constant, send};
 use super::document_accessors::{ivar, parse};
 use super::document_criteria::{class_name, generated};
+use super::document_embedded::{self, Embedded};
 
 /// What the relations' methods ask of the document runtime, for the analyzer.
 pub(crate) fn runtime() -> Vec<(ClassId, ClassInfo)> {
-    let module = |name: &str, method: &str, answer: Ty| {
+    let module = |name: &str, methods: Vec<(&str, Ty)>| {
         let mut info = ClassInfo::default();
-        info.class_methods.insert(Symbol::from(method), answer);
+        info.class_methods.extend(methods.into_iter().map(|(method, answer)| (Symbol::from(method), answer)));
         (ClassId(Symbol::from(name)), info)
     };
-    vec![module("MongoidCodec", "same?", Ty::Bool), module("MongoidDocument", "refuse", Ty::Nil)]
+    vec![module("MongoidCodec", vec![("same?", Ty::Bool), ("plain", Ty::Untyped)]), module("MongoidDocument", vec![("refuse", Ty::Nil)])]
 }
 
 /// The criteria of a has_many's documents.
@@ -80,6 +81,7 @@ fn dependent(assoc: &Association) -> Dependent {
 /// The relations the app's documents have, without those that are refused.
 pub(super) struct Relations {
     all: Vec<Related>,
+    embedded: Vec<Embedded>,
 }
 
 fn key_of(assoc: &Association) -> Option<(&ClassId, &Symbol)> {
@@ -87,7 +89,7 @@ fn key_of(assoc: &Association) -> Option<(&ClassId, &Symbol)> {
         Association::BelongsTo { target, foreign_key, .. }
         | Association::HasMany { target, foreign_key, .. }
         | Association::HasOne { target, foreign_key, .. } => Some((target, foreign_key)),
-        Association::HasAndBelongsToMany { .. } => None,
+        Association::HasAndBelongsToMany { .. } | Association::Embedded { .. } => None,
     }
 }
 
@@ -153,7 +155,7 @@ impl Relations {
                 });
             }
         }
-        Self { all }
+        Self { all, embedded: document_embedded::of(app) }
     }
 
     /// The documents that are looked for.
@@ -164,11 +166,22 @@ impl Relations {
     /// What the has_many `name` of `owner` has documents of.
     pub(super) fn list(&self, owner: &ClassId, name: &Symbol) -> Option<&ClassId> {
         self.all.iter().find(|r| matches!(r.kind, Kind::HasMany) && &r.owner == owner && &r.name == name).map(|r| &r.target)
+            .or_else(|| self.embedded.iter().find(|e| e.is_list() && &e.owner == owner && &e.name == name).map(|e| &e.target))
+    }
+
+    /// Whether `name` of `owner` reads what is embedded in it, or what it is embedded in.
+    pub(super) fn embeds(&self, owner: &ClassId, name: &Symbol) -> bool {
+        self.embedded.iter().any(|e| &e.owner == owner && &e.name == name)
+    }
+
+    /// Whether `class` is kept inside another document.
+    pub(super) fn is_inside(&self, class: &ClassId) -> bool {
+        self.embedded.iter().any(|e| e.is_inside() && &e.owner == class)
     }
 
     /// Whether `name` of `owner` reads a relation.
     pub(super) fn reads(&self, owner: &ClassId, name: &Symbol) -> bool {
-        self.all.iter().any(|r| &r.owner == owner && &r.name == name)
+        self.all.iter().any(|r| &r.owner == owner && &r.name == name) || self.embeds(owner, name)
     }
 
     /// What the arguments of an `includes` of `owner`'s documents name, or why that isn't known.
@@ -194,7 +207,7 @@ impl Relations {
             }
             _ => return Err("names relations that are not written out".to_string()),
         };
-        if !self.reads(owner, &name) {
+        if !self.reads(owner, &name) || self.embeds(owner, &name) {
             return Err(format!("names `{name}`, which is no relation of {} that is modeled", owner.0));
         }
         found.relations.insert((owner.clone(), name.clone()));
@@ -276,7 +289,8 @@ impl Relations {
             model.body = body;
         }
         app.library_classes.extend(self.all.iter().filter(|r| matches!(r.kind, Kind::HasMany)).filter_map(|r| r.list_class(included.has(r))));
-        !self.all.is_empty()
+        document_embedded::declare(&self.embedded, app);
+        !self.all.is_empty() || !self.embedded.is_empty()
     }
 }
 
@@ -320,10 +334,10 @@ pub(super) fn taken(app: &App, model: &Model, assoc: &Association) -> Option<Str
     if let Some(own) = own {
         return Some(format!("the class has a method `{own}` of its own"));
     }
-    if matches!(assoc, Association::HasMany { .. }) {
+    if matches!(assoc, Association::HasMany { .. } | Association::Embedded { how: Embedding::Many, .. }) {
         let list = list_name(&model.name, assoc.name());
         if app.models.iter().any(|m| m.name == list)
-            || app.library_classes.iter().any(|class| class.name == list && !class.methods().any(|m| m.name.as_str() == CRITERIA))
+            || app.library_classes.iter().any(|class| class.name == list && !class.methods().any(|m| matches!(m.name.as_str(), CRITERIA | document_embedded::HOLD)))
         {
             return Some(format!("its documents have a class named {}, which is the app's", list.0));
         }
@@ -332,7 +346,7 @@ pub(super) fn taken(app: &App, model: &Model, assoc: &Association) -> Option<Str
 }
 
 /// The class of a has_many's documents.
-fn list_name(owner: &ClassId, name: &Symbol) -> ClassId {
+pub(super) fn list_name(owner: &ClassId, name: &Symbol) -> ClassId {
     ClassId(Symbol::from(format!("{}{}", owner.0, crate::naming::camelize(name.as_str()))))
 }
 
@@ -412,7 +426,7 @@ fn shared(own: &[&Related]) -> String {
 }
 
 /// The methods `src` declares, for `owner`. `answers` has what each answers, by its name and its parameters.
-fn methods(src: &str, owner: &ClassId, answers: &dyn Fn(&MethodDef, &str, &[Param]) -> Ty) -> Vec<ModelBodyItem> {
+pub(super) fn methods(src: &str, owner: &ClassId, answers: &dyn Fn(&MethodDef, &str, &[Param]) -> Ty) -> Vec<ModelBodyItem> {
     let made = parse(src, "<document_relations>", &format!("the relations of `{}`", owner.0));
     let item = |mut method: MethodDef| {
         let name = method.name.as_str().to_string();
@@ -424,21 +438,21 @@ fn methods(src: &str, owner: &ClassId, answers: &dyn Fn(&MethodDef, &str, &[Para
     made.into_iter().map(item).collect()
 }
 
-fn finish(method: &mut MethodDef, owner: &ClassId) {
+pub(super) fn finish(method: &mut MethodDef, owner: &ClassId) {
     method.enclosing_class = Some(owner.0.clone());
     method.name_span = Span::synthetic();
     generated(&mut method.body);
 }
 
-fn class(id: &ClassId) -> Ty {
+pub(super) fn class(id: &ClassId) -> Ty {
     Ty::Class { id: id.clone(), args: vec![].into() }
 }
 
-fn or_nil(ty: Ty) -> Ty {
+pub(super) fn or_nil(ty: Ty) -> Ty {
     Ty::Union { variants: vec![ty, Ty::Nil].into() }
 }
 
-fn signed(params: &[Param], typed: impl Fn(&str) -> Ty, answer: Ty) -> Ty {
+pub(super) fn signed(params: &[Param], typed: impl Fn(&str) -> Ty, answer: Ty) -> Ty {
     let params = params.iter().map(|param| crate::ty::Param {
         name: param.name.clone(),
         ty: typed(param.name.as_str()).into(),
@@ -447,7 +461,7 @@ fn signed(params: &[Param], typed: impl Fn(&str) -> Ty, answer: Ty) -> Ty {
     Ty::Fn(Box::new(FnTy { params: params.collect::<Vec<_>>().into(), block: None, ret: answer.into(), effects: Default::default() }))
 }
 
-fn validation(attribute: &str, rule: ValidationRule) -> ModelBodyItem {
+pub(super) fn validation(attribute: &str, rule: ValidationRule) -> ModelBodyItem {
     ModelBodyItem::Validation {
         validation: Validation {
             prepend: false,

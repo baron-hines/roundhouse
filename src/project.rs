@@ -14452,7 +14452,7 @@ fn report_unsupported_bundled_constants(app: &App, target: BuildTarget) {
                 crate::dialect::Association::BelongsTo { default, .. } => (None, default.as_ref(), &[][..]),
                 crate::dialect::Association::HasMany { scope, extension, .. } => (scope.as_ref(), None, extension.as_slice()),
                 crate::dialect::Association::HasOne { scope, .. } => (scope.as_ref(), None, &[][..]),
-                crate::dialect::Association::HasAndBelongsToMany { .. } => (None, None, &[][..]),
+                crate::dialect::Association::HasAndBelongsToMany { .. } | crate::dialect::Association::Embedded { .. } => (None, None, &[][..]),
             };
             if let Some(scope) = scope {
                 visit(scope);

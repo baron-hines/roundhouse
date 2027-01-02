@@ -24,7 +24,7 @@
 use crate::det::HashMap;
 
 use crate::app::App;
-use crate::dialect::Association;
+use crate::dialect::{Association, Embedding};
 use crate::expr::Expr;
 use crate::ident::Symbol;
 use crate::span::Span;
@@ -105,10 +105,14 @@ impl RecordShapes {
                         let closed = !targets.is_empty() && targets.iter().all(|t| out.is_model(t));
                         (name, closed.then_some(RecordValue::OneOf(targets)))
                     }
-                    Association::BelongsTo { name, target, .. } | Association::HasOne { name, target, .. } => {
+                    Association::BelongsTo { name, target, .. }
+                    | Association::HasOne { name, target, .. }
+                    | Association::Embedded { name, target, how: Embedding::One | Embedding::In, .. } => {
                         (name, Some(RecordValue::One(target.0.as_str().to_string())))
                     }
-                    Association::HasMany { name, target, .. } | Association::HasAndBelongsToMany { name, target, .. } => {
+                    Association::HasMany { name, target, .. }
+                    | Association::HasAndBelongsToMany { name, target, .. }
+                    | Association::Embedded { name, target, how: Embedding::Many, .. } => {
                         (name, Some(RecordValue::Many(target.0.as_str().to_string())))
                     }
                 };
