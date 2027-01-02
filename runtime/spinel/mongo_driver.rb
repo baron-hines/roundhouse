@@ -20,16 +20,16 @@ module MongoDriver
   # errors quote the URI or a part of it, and where a password isn't
   # percent-encoded any part may be a piece of it: only the error's class is
   # passed on.
-  def self.open(uri)
+  def self.open(uri, options)
     client = nil
     refusal = ""
     begin
-      client = Mongo::Client.new(uri)
+      client = Mongo::Client.new(uri, options)
     rescue StandardError => e
       refusal = e.class.name.to_s
     end
     # Not in the rescue, where the driver's error would come along as the cause.
-    raise "The MongoDB driver can't use the URI it was given (" + refusal + "). The URI is not shown, as it may hold a password: check its scheme (mongodb://), its hosts and options, and that the user, the password and the database are percent-encoded" if client.nil?
+    raise "The MongoDB driver can't use the URI it was given (" + refusal + "). The URI is not shown, as it may hold a password: check its scheme (mongodb:// or mongodb+srv://), its hosts and options, and that the user, the password and the database are percent-encoded" if client.nil?
     client
   end
 

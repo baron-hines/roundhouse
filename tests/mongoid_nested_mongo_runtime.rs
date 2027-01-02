@@ -8,7 +8,7 @@
 //! `tests/mongoid_oracle/nested_form.rb` holds a form with their fields and its
 //! controller test, which passes with Rails 8.1.4 and Mongoid 9.1.1, and here.
 //!
-//!   SPINEL_MONGO_REPO=https://github.com/baron-hines/spinel-mongo SPINEL_MONGO_REF=v0.3.1 \
+//!   SPINEL_MONGO_REPO=https://github.com/baron-hines/spinel-mongo SPINEL_MONGO_REF=v0.3.3 \
 //!   ROUNDHOUSE_MONGO_TEST_URL=mongodb://127.0.0.1:27017 \
 //!   cargo test --test mongoid_nested_mongo_runtime
 //!

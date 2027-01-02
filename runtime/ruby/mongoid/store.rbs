@@ -4,7 +4,7 @@ module Mongoid
   def self.truncate!: () -> bool
 
   module Store
-    def self.configure: (String uri) -> void
+    def self.configure: (String uri, ?Hash[Symbol, untyped] options) -> void
     def self.close: () -> nil
     def self.isolate: (String file) -> String
     def self.name_part: (String text, Integer most) -> String
@@ -43,7 +43,7 @@ module MongoDriver
   %a{abstract}
   def self.id: (String text) -> BSON::ObjectId
   %a{abstract}
-  def self.open: (String uri) -> Mongo::Client
+  def self.open: (String uri, Hash[Symbol, untyped] options) -> Mongo::Client
   %a{abstract}
   def self.close: (Mongo::Client client) -> void
   %a{abstract}

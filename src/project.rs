@@ -8880,7 +8880,7 @@ at_exit { Db.exec(\"DROP SCHEMA IF EXISTS \" + TEST_SCHEMA + \" CASCADE\") }\n";
 }
 
 /// spin.toml's line for the driver. `.forgejo/workflows/mongoid.yml` tests with the same one.
-const SPINEL_MONGO: &str = "mongo = { git = \"https://github.com/baron-hines/spinel-mongo\", ref = \"v0.3.1\" }";
+const SPINEL_MONGO: &str = "mongo = { git = \"https://github.com/baron-hines/spinel-mongo\", ref = \"v0.3.3\" }";
 
 /// The tree of an app whose models are Mongoid's (`lower::documents::is_document_app`): its documents are in MongoDB,
 /// behind `Mongoid::Store`, on the mongo gem in the Ruby tree and on spinel-mongo in the Spinel one, which `spin_shape`
@@ -8933,6 +8933,7 @@ fn apply_mongoid_tree(files: &mut Vec<(String, String)>, app: &App, target: Requ
         .filter(|name| config.contains(&format!("def self.{name}(")))
         .map(|name| format!("  def self.{name}: (String text) -> String\n"))
         .collect();
+    let options = if config.contains("def self.options(") { "  def self.options: (String env) -> Hash[Symbol, untyped]\n" } else { "" };
     files.push(("config/mongoid.rb".to_string(), config));
     files.push(("config/mongoid_indexes.rb".to_string(), mongoid_indexes(app)));
     files.push((
@@ -8941,7 +8942,7 @@ fn apply_mongoid_tree(files: &mut Vec<(String, String)>, app: &App, target: Requ
     ));
     files.push((
         "sig/config/mongoid.rbs".to_string(),
-        format!("module MongoidConfig\n  def self.uri: (String env) -> String?\n  def self.configure: (String env) -> nil\n{checks}end\n"),
+        format!("module MongoidConfig\n  def self.uri: (String env) -> String?\n{options}  def self.configure: (String env) -> nil\n{checks}end\n"),
     ));
 
     // Each cut runs from the first text to the second, which stays.
@@ -9145,7 +9146,7 @@ fn document_signatures(files: &mut [(String, String)], target: RequireTarget) ->
 /// environment variable stays one, read when `boot.rb` calls `configure`. An environment without a client has none
 /// here, as it has none in Mongoid, and the store says so when it is first asked for something.
 fn mongoid_config(app: &App, target: RequireTarget) -> String {
-    use crate::app::{MongoidServer, RedisSetting};
+    use crate::app::{MongoidServer, MongoidTlsOption, RedisSetting};
     // What has a meaning of its own in a URI, in a database's name: `%` first, which the others are written with.
     const IN_A_URI: [(&str, &str); 6] = [("%", "%25"), ("?", "%3F"), ("#", "%23"), ("/", "%2F"), (":", "%3A"), ("@", "%40")];
     use crate::emit::ruby::expr::ruby_str_literal;
@@ -9164,7 +9165,7 @@ fn mongoid_config(app: &App, target: RequireTarget) -> String {
         _ => None,
     };
     let (mut any_host, mut any_database) = (false, false);
-    let mut arms = String::new();
+    let (mut arms, mut option_arms) = (String::new(), String::new());
     for client in app.mongoid.iter().flat_map(|config| &config.clients) {
         let mut parts = Vec::new();
         match &client.server {
@@ -9187,8 +9188,26 @@ fn mongoid_config(app: &App, target: RequireTarget) -> String {
             }
         }
         arms.push_str(&format!("    when {} then {}\n", ruby_str_literal(&client.env), parts.join(" + ")));
+        let options: Vec<String> = client
+            .tls
+            .iter()
+            .map(|(name, option)| match option {
+                MongoidTlsOption::Flag(on) => format!("{name}: {on}"),
+                MongoidTlsOption::Path(path) => format!("{name}: {}", value(path)),
+            })
+            .collect();
+        if !options.is_empty() {
+            option_arms.push_str(&format!("    when {} then {{ {} }}\n", ruby_str_literal(&client.env), options.join(", ")));
+        }
     }
     let uri = if arms.is_empty() { "    nil\n".to_string() } else { format!("    case env\n{arms}    end\n") };
+    let (options, with_options) = match option_arms.as_str() {
+        "" => (String::new(), ""),
+        arms => (
+            format!("\n  # What the client's `options` ask of the driver, for TLS.\n  def self.options(env)\n    case env\n{arms}    else {{}}\n    end\n  end\n"),
+            ", MongoidConfig.options(env)",
+        ),
+    };
     let logger = match target {
         // spinel-mongo logs nothing.
         RequireTarget::Spinel => "",
@@ -9220,7 +9239,11 @@ fn mongoid_config(app: &App, target: RequireTarget) -> String {
         ));
     }
     let (require, check) = match target {
-        RequireTarget::Spinel => ("require_relative \"../runtime/mongoid/spinel_uri\"\n", "    MongoidSpinelUri.check(uri)\n"),
+        // The driver's TLS is a file of its own, as what requires it links libssl.
+        RequireTarget::Spinel if app.mongoid.as_ref().is_some_and(crate::ingest::mongoid_yml::asks_for_tls) => {
+            ("require \"mongo/tls\"\nrequire_relative \"../runtime/mongoid/spinel_uri\"\n", "    MongoidSpinelUri.check(uri, true)\n")
+        }
+        RequireTarget::Spinel => ("require_relative \"../runtime/mongoid/spinel_uri\"\n", "    MongoidSpinelUri.check(uri, false)\n"),
         RequireTarget::RubyFamily => ("", ""),
     };
     format!(
@@ -9234,12 +9257,13 @@ fn mongoid_config(app: &App, target: RequireTarget) -> String {
          \x20 def self.uri(env)\n\
          {uri}\
          \x20 end\n\
+         {options}\
          \n\
          \x20 def self.configure(env)\n\
          \x20   uri = MongoidConfig.uri(env)\n\
          \x20   return nil if uri.nil?\n\
          {check}\
-         \x20   Mongoid::Store.configure(uri)\n\
+         \x20   Mongoid::Store.configure(uri{with_options})\n\
          \x20   nil\n\
          \x20 end\n\
          {checks}\

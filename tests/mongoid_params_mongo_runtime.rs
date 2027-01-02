@@ -4,7 +4,7 @@
 //! Rails 8.1.4 and Mongoid 9.1.1. The app it is for is emitted here, and the
 //! same test passes on CRuby with the `mongo` gem and compiled by Spinel.
 //!
-//!   SPINEL_MONGO_REPO=https://github.com/baron-hines/spinel-mongo SPINEL_MONGO_REF=v0.3.1 \
+//!   SPINEL_MONGO_REPO=https://github.com/baron-hines/spinel-mongo SPINEL_MONGO_REF=v0.3.3 \
 //!   ROUNDHOUSE_MONGO_TEST_URL=mongodb://127.0.0.1:27017 \
 //!   cargo test --test mongoid_params_mongo_runtime
 //!

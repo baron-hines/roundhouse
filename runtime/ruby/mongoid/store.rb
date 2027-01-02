@@ -20,9 +20,10 @@ module Mongoid
 
   module Store
     # Called again, it replaces the client it had. A URI the driver refuses
-    # raises before that.
-    def self.configure(uri)
-      opened = MongoDriver.open(uri)
+    # raises before that. `options` are the driver's own, which win over the
+    # URI's.
+    def self.configure(uri, options = {})
+      opened = MongoDriver.open(uri, options)
       own = @own_name
       opened = MongoDriver.use(opened, own) unless own.nil?
       replaced = @client

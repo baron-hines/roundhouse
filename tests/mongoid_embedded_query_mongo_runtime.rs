@@ -5,7 +5,7 @@
 //! `embedded_query.expected`. An app with its models prints the same, one test for each
 //! part of it. Mongoid searches such documents in memory: none of it asks the server.
 //!
-//!   SPINEL_MONGO_REPO=https://github.com/baron-hines/spinel-mongo SPINEL_MONGO_REF=v0.3.1 \
+//!   SPINEL_MONGO_REPO=https://github.com/baron-hines/spinel-mongo SPINEL_MONGO_REF=v0.3.3 \
 //!   ROUNDHOUSE_MONGO_TEST_URL=mongodb://127.0.0.1:27017 \
 //!   cargo test --test mongoid_embedded_query_mongo_runtime
 //!

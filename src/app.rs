@@ -2288,6 +2288,15 @@ pub struct MongoidClient {
     /// The environment's name in the file.
     pub span: crate::span::Span,
     pub server: MongoidServer,
+    /// The TLS options of `clients.default.options`, by the driver's names, in the file's order.
+    pub tls: Vec<(String, MongoidTlsOption)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum MongoidTlsOption {
+    Flag(bool),
+    /// A path, in parts as a server's values are.
+    Path(Vec<RedisSetting>),
 }
 
 /// Where a client connects. Each value is its parts in order, the text of
