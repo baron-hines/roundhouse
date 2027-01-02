@@ -482,6 +482,8 @@ pub struct ClassInfo {
     /// `<owner>.<name>.update(attrs)` to `__<name>_update` only for these,
     /// so the analyzer types that call only for these too.
     pub held_has_many: crate::det::HashSet<Symbol>,
+    /// The lists a document keeps inside itself (`embeds_many`), which answer queries as a has_many does.
+    pub embedded_lists: crate::det::HashSet<Symbol>,
     /// Modules mixed in via `include` (e.g. a controller's
     /// `include IntervalHelper`). A mixed-in module's instance methods
     /// become instance methods of the includer, so dispatch consults

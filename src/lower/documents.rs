@@ -57,12 +57,12 @@ pub(crate) fn is_document_app(app: &App) -> bool {
 /// their place: `error_details` is where a validation puts what it finds. `tests/mongoid_codec_runtime.rs` compares them
 /// with the emitted trees'.
 const RUNTIME_METHODS: &[&str] = &[
-    "__allows", "__apply_fixed_defaults", "__apply_late_defaults", "__asking", "__call_runtime_callback", "__database_name", "__forget_relations", "__inspected", "__keep", "__load_bson_document", "__note_gone", "__release_dependents", "__run_runtime_callbacks",
+    "__allows", "__apply_fixed_defaults", "__apply_late_defaults", "__asking", "__call_runtime_callback", "__database_name", "__forget_relations", "__inspected", "__keep", "__load_bson_document", "__note_gone", "__pull_all", "__release_dependents", "__run_runtime_callbacks",
     "__run_runtime_callbacks_once", "__runtime_callback_condition", "__save_given", "__stored", "__to_bson_document", "__track_saved_changes", "__written",
     "__add_changes", "__after_batch", "__after_save", "__all_inside", "__assigning", "__before_batch", "__before_create", "__before_destroy",
     "__before_save", "__before_update", "__cascading", "__change_within", "__collection_name", "__commit_inside", "__delete_within",
-    "__destroyed_with_owner", "__destroys_inside", "__forget_stored", "__forget_touch", "__forget_whole", "__gather_cascading", "__insert",
-    "__inside", "__inside_only", "__leave_owner", "__mark_stored", "__let_go", "__move_to", "__no_documents", "__note_within", "__place", "__position", "__put",
+    "__destroy_as", "__destroyed_with_owner", "__destroys_inside", "__forget_stored", "__forget_touch", "__forget_whole", "__gather_cascading", "__insert",
+    "__inside", "__inside_only", "__leave_owner", "__mark_stored", "__let_go", "__assigned_within", "__flag_out", "__flagged", "__let_flagged_go", "__pulled", "__move_to", "__no_documents", "__note_within", "__place", "__position", "__put",
     "__refuse_cascading_out", "__root", "__run_touched", "__seat_in", "__selector", "__send_none", "__send_whole", "__send_within", "__sends_whole",
     "__settle_own", "__settle_saved", "__stamp", "__touch_owner", "__touches", "__unseat", "__updates", "__whole", "_destroy",
     "_adapter_delete", "_adapter_delete_row", "_adapter_insert", "_adapter_reload", "_adapter_touch", "_adapter_update", "_adapter_update_row",
@@ -99,7 +99,7 @@ const RUNTIME_METHODS: &[&str] = &[
     "error_full_messages_for", "error_messages_for", "errors", "errors_json", "fill_timestamps", "global_id_options", "has_attribute",
     "has_changes_to_save", "hash", "id_previously_changed", "increment", "initialize", "initialize_dup", "inspect", "lock", "logger",
     "mark_persisted", "method_missing", "model_name", "new_record", "persisted", "previous_changes", "previously_new_record", "read_attribute",
-    "read_attribute_before_type_cast", "readonly", "reload", "remove_attribute", "respond_to", "respond_to_missing", "restore_attribute", "restore_attributes", "save",
+    "flagged_for_destroy", "marked_for_destruction", "read_attribute_before_type_cast", "readonly", "reload", "remove_attribute", "respond_to", "respond_to_missing", "restore_attribute", "restore_attributes", "save",
     "save_after_validation", "saved_change_to_attribute", "saved_change_to_id", "saved_changes", "serializable_hash", "singleton_class",
     "singleton_method_added", "slice", "stamps_timestamps", "suppressed_turbo_broadcasts", "to_gid", "to_gid_param", "to_gid_uri", "to_global_id",
     "to_json", "to_key", "to_param", "to_partial_path", "to_sgid", "to_sgid_param", "to_signed_global_id", "toggle", "touch", "touch_later",

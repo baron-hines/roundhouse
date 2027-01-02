@@ -610,6 +610,10 @@ pub struct App {
     /// (`ingest::extend_splice`), by name.
     #[serde(default, skip_serializing_if = "std::collections::HashSet::is_empty")]
     pub spliced_class_methods: crate::det::HashSet<Symbol>,
+    /// The documents each model keeps inside its own, by model and relation: the class, and whether it is a list. From
+    /// before `lower::document_embedded` puts methods in the place of the declarations, for the forms' `fields_for`.
+    #[serde(skip)]
+    pub embedded_documents: BTreeMap<(ClassId, Symbol), (ClassId, bool)>,
     /// The `time_tag` calls `ingest::time_tag` rewrote to the `tag.time`
     /// builder, by span: `project::report_time_tag_calls` refuses them on the
     /// targets whose `iso8601` of a record's time differs from Rails'. Each
@@ -1890,6 +1894,7 @@ impl App {
             paperclip_attachments: Vec::new(),
             paperclip_stores: false,
             paperclip_bucket: false,
+            embedded_documents: BTreeMap::new(),
             paperclip_sources: Vec::new(),
             generated_route_helpers: Vec::new(),
             generated_route_helper_calls: Vec::new(),
