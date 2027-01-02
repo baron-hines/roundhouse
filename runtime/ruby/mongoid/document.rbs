@@ -34,6 +34,10 @@ module Mongoid
       def initialize: (ActiveRecord::Base document) -> void
     end
 
+    class DeleteRestriction < ActiveRecord::DeleteRestrictionError
+      def initialize: (String name, String relation) -> void
+    end
+
     class ReadonlyDocument < ActiveRecord::ReadOnlyRecord
       def initialize: (String name) -> void
     end
@@ -54,6 +58,8 @@ module ActiveRecord
     @__asking: bool?
     def __save_given: () -> nil
     def __forget_relations: () -> nil
+    def __release_dependents: () -> bool
+    def __note_gone: () -> nil
     def __allows?: (Base other) -> bool
     def __asking?: () -> bool
     def self.create: (?Hash[Symbol, untyped] attrs) -> Base

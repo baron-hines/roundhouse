@@ -139,7 +139,6 @@ fn what_is_not_read_says_why() {
         ("  has_many :docks", "relation", "Dock is no document of this app"),
         ("  has_many :attributes, class_name: \"Port\"", "relation", "a method of its own by that name"),
         ("  field :port, type: String\n  belongs_to :port", "relation", "a field has that name"),
-        ("  has_many :ports, inverse_of: :shipment, dependent: :destroy", "relation", "not done yet"),
     ] {
         let found = refused(line);
         assert!(found.iter().any(|f| f.starts_with(&format!("Mongoid {construct}: ")) && f.contains(why)), "{line}: {found:?}");

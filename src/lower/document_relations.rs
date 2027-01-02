@@ -17,7 +17,7 @@ use std::fmt::Write;
 
 use crate::analyze::ClassInfo;
 use crate::app::App;
-use crate::dialect::{Association, LibraryClass, MethodDef, Model, ModelBodyItem, Param, Validation, ValidationRule};
+use crate::dialect::{Association, Dependent, LibraryClass, MethodDef, Model, ModelBodyItem, Param, Validation, ValidationRule};
 use crate::expr::{Expr, ExprNode};
 use crate::ident::{ClassId, Symbol};
 use crate::lower::model_to_library::fn_sig;
@@ -62,6 +62,17 @@ struct Related {
     collection: String,
     /// The other side, where the target declares it.
     inverse: Option<(Symbol, bool)>,
+    /// What the owner's `destroy` does to the target, and what leaving the relation does.
+    dependent: Dependent,
+    /// Whether the target has dependents of its own, which a `delete_all` then deletes it for by itself.
+    target_has_dependents: bool,
+}
+
+fn dependent(assoc: &Association) -> Dependent {
+    match assoc {
+        Association::HasMany { dependent, .. } | Association::HasOne { dependent, .. } => dependent.clone(),
+        _ => Dependent::None,
+    }
 }
 
 /// The relations the app's documents have, without those that are refused.
@@ -109,6 +120,8 @@ impl Relations {
                     key,
                     collection: other.name.to_string(),
                     inverse: inverse.map(|a| (a.name().clone(), matches!(a, Association::HasMany { .. }))),
+                    dependent: dependent(assoc),
+                    target_has_dependents: target_model.associations().any(|a| dependent(a) != Dependent::None),
                 });
             }
         }
@@ -159,6 +172,7 @@ impl Relations {
             }
             body.extend(methods(&shared(&own), &model.name, &|_, name, _| match name {
                 "__save_given" | "__forget_relations" => Ty::Nil,
+                "__release_dependents" => Ty::Bool,
                 _ => Ty::Untyped,
             }));
             model.body = body;
@@ -272,7 +286,7 @@ pub(super) fn on_list(expr: &Expr, target: &ClassId) -> Result<Option<Expr>, Str
     }
 }
 
-/// The model's own of the two the runtime calls.
+/// The model's own of those the runtime calls.
 fn shared(own: &[&Related]) -> String {
     let mut src = String::from("class Document\ndef __save_given\n");
     for related in own.iter().filter(|r| matches!(r.kind, Kind::HasMany)) {
@@ -286,7 +300,14 @@ fn shared(own: &[&Related]) -> String {
             writeln!(src, "{held}_read = false").expect("write to a String");
         }
     }
-    src.push_str("nil\nend\nend\n");
+    src.push_str("nil\nend\n");
+    // In the order they are declared in; one that refuses leaves what went before it.
+    if own.iter().any(|r| r.dependent != Dependent::None) {
+        src.push_str("def __release_dependents\n");
+        own.iter().for_each(|related| related.release(&mut src));
+        src.push_str("true\nend\n");
+    }
+    src.push_str("end\n");
     src
 }
 
@@ -473,7 +494,12 @@ impl Related {
         line!("def __note_{name}(document)\n__seat_{name}(document)\nnil\nend");
         // The one it had is stored without its key.
         line!("def __take_{name}(document)\n__refuse_{name}(document)\nbefore = self.{name}\nreturn nil if !before.nil? && before.equal?(document)");
-        line!("unless before.nil?\n{}before.save if persisted?\nend\n__seat_{name}(nil)\nunless document.nil?", self.unbind("before"));
+        let leaves = match self.dependent {
+            // Mongoid calls a method the document has not got.
+            Dependent::DeleteAll => format!("raise NoMethodError.new(\"undefined method 'delete_all' for an instance of {target}\")"),
+            _ => self.cascade("before"),
+        };
+        line!("unless before.nil?\n{}if persisted?\n{leaves}\nend\nend\n__seat_{name}(nil)\nunless document.nil?", self.unbind("before"));
         match &self.inverse {
             Some((inverse, _)) => line!("document.{inverse} = self"),
             None => line!("document.{key} = @id"),
@@ -498,6 +524,49 @@ impl Related {
         line!("def __note_{name}(document)\nself.{name}.note(document)\nnil\nend");
         line!("def __check_{name}\nheld = {held}\nerrors.add(:{name}, :invalid) unless held.nil? || held.allowed?\nnil\nend\nend");
         src
+    }
+
+    fn is_destructive(&self) -> bool {
+        matches!(self.dependent, Dependent::DeleteAll | Dependent::Destroy)
+    }
+
+    /// Before the owner is deleted by its `destroy`.
+    fn release(&self, src: &mut String) {
+        macro_rules! line { ($($arg:tt)*) => { writeln!(src, $($arg)*).expect("write to a String") } }
+        let name = self.name.as_str();
+        let many = matches!(self.kind, Kind::HasMany);
+        let (held, is_none) = if many { (format!("self.{name}"), format!("self.{name}.empty?")) } else { (format!("dependent_{name}"), format!("dependent_{name}.nil?")) };
+        if !many && self.dependent != Dependent::None {
+            line!("{held} = self.{name}");
+        }
+        let each = |does: &str| {
+            if many { format!("{held}.to_a.each {{ |document| document.{does} }}") } else { format!("{held}.{does} unless {is_none}") }
+        };
+        match self.dependent {
+            Dependent::Destroy => line!("{}", each("destroy")),
+            Dependent::DeleteAll if many && !self.target_has_dependents => line!("{held}.remove_keys"),
+            Dependent::DeleteAll => line!("{}", each("delete")),
+            Dependent::Nullify if many => line!("{held}.remove_keys"),
+            Dependent::Nullify => line!("unless {is_none}\n{}{held}.save\nend", self.unbind(&held)),
+            Dependent::RestrictWithError => line!(
+                "unless {is_none}\nerrors.add(:{name}, :destroy_restrict_with_error_dependencies_exist, message: \"is not empty and prevents the document from being destroyed\")\nreturn false\nend"
+            ),
+            Dependent::RestrictWithException => {
+                // The class its message names is the list's.
+                let class = if many { "Mongoid::Association::Referenced::HasMany::Enumerable" } else { self.target.0.as_str() };
+                line!("raise Mongoid::Errors::DeleteRestriction.new({class:?}, {name:?}) unless {is_none}");
+            }
+            Dependent::None | Dependent::Delete | Dependent::DestroyAsync => {}
+        }
+    }
+
+    /// What is done to a stored document that leaves the relation, whose key is gone.
+    fn cascade(&self, document: &str) -> String {
+        match self.dependent {
+            Dependent::Destroy => format!("{document}.destroy"),
+            Dependent::DeleteAll => format!("{document}.delete"),
+            _ => format!("{document}.save"),
+        }
     }
 
     /// The class of a has_many's documents. Its methods have no name that a pass for ActiveRecord's knows, but for those
@@ -538,12 +607,19 @@ impl Related {
         line!("def drop(document)\n@held = @held.reject {{ |had| MongoidCodec.same?(had.id, document.id) }}\n@added = @added.reject {{ |had| MongoidCodec.same?(had.id, document.id) }}\nnil\nend");
         line!("def unbind(document)\n{}nil\nend", self.unbind("document"));
         line!("def remove(document)\nreturn nil unless among?(@held, document.id) || among?(@added, document.id) || {CRITERIA}.id?(document.id)");
-        line!("drop(document)\nunbind(document)\ndocument.save if @owner.persisted?\ndocument\nend");
+        line!("drop(document)\nunbind(document)\n{} if @owner.persisted?\ndocument\nend", self.cascade("document"));
+        // Every document the server has for `filter` leaves.
+        line!("def release_all(filter)");
+        if self.is_destructive() {
+            line!("Mongoid::Store.delete_all({collection:?}, filter)\nnil\nend\ndef released(document)\nunbind(document)\ndocument.__note_gone\nnil\nend");
+        } else {
+            line!("Mongoid::Store.update_all({collection:?}, filter, {{ {stored:?} => nil }})\nnil\nend\ndef released(document)\nunbind(document)\nend");
+        }
         line!("def replace(documents)\ngiven = documents.nil? ? [] : documents\nkept = given.map {{ |document| document.id }}");
-        line!("Mongoid::Store.update_all({collection:?}, {{ {stored:?} => @owner.id, \"_id\" => {{ \"$nin\" => kept }} }}, {{ {stored:?} => nil }})");
-        line!("(@held + @added).each do |document|\nnext if among?(given, document.id)\ndrop(document)\nunbind(document)\nend");
+        line!("release_all({{ {stored:?} => @owner.id, \"_id\" => {{ \"$nin\" => kept }} }})");
+        line!("(@held + @added).each do |document|\nnext if among?(given, document.id)\ndrop(document)\nreleased(document)\nend");
         line!("add_all(given.reject {{ |document| MongoidCodec.same?(document.{key}, @owner.id) }})\nnil\nend");
-        line!("def remove_keys\nMongoid::Store.update_all({collection:?}, {{ {stored:?} => @owner.id }}, {{ {stored:?} => nil }})\n(@held + @added).each {{ |document| unbind(document) }}\nforget\nself\nend");
+        line!("def remove_keys\nrelease_all({{ {stored:?} => @owner.id }})\n(@held + @added).each {{ |document| released(document) }}\nforget\nself\nend");
         line!("def forget\n@loaded = false\n@held = []\n@added = []\nnil\nend");
         line!("def remove_all\ngone = Mongoid::Store.delete_all({collection:?}, {{ {stored:?} => @owner.id }})\nforget\nto_a\ngone\nend");
         line!("def destroy_each\nfound = {CRITERIA}.to_a\nfound.each {{ |document| document.destroy }}\nforget\nto_a\nfound.size\nend");
@@ -578,6 +654,7 @@ impl Related {
             "document" => one(),
             "documents" if method.name.as_str() == "replace" => or_nil(many()),
             "documents" => many(),
+            "filter" => Ty::Hash { key: Ty::Str.into(), value: Ty::Untyped.into() },
             _ => Ty::Untyped,
         };
         let answer = match method.name.as_str() {

@@ -1,0 +1,586 @@
+Recorded by dependent.rb. Don't edit.
+
+== destroy
+  sends insert destroyers {_id: an id, name: "a"}
+  after_commit a
+  sends insert parts {_id: an id, name: "a1", destroyer_id: O-a}
+  sends insert parts {_id: an id, name: "a2", destroyer_id: O-a}
+  sends find destroyers {_id: O-a}
+  before_destroy a
+  sends find parts {destroyer_id: O-a}
+  before_destroy a1
+  sends delete parts {_id: P-a1}
+  after_destroy a1
+  before_destroy a2
+  sends delete parts {_id: P-a2}
+  after_destroy a2
+  sends find badges {destroyer_id: O-a} limit 1
+  sends delete destroyers {_id: O-a}
+  after_destroy a
+  after_commit a
+  destroy: true true
+  sends find parts {name: "a1"} sort {_id: 1} limit 1
+  sends find parts {name: "a2"} sort {_id: 1} limit 1
+  its parts: gone, gone
+  sends insert destroyers {_id: an id, name: "b"}
+  after_commit b
+  sends insert parts {_id: an id, name: "b1", destroyer_id: O-b}
+  sends insert parts {_id: an id, name: "b2", destroyer_id: O-b}
+  sends find destroyers {_id: O-b}
+  sends find parts {destroyer_id: O-b}
+  before_destroy b
+  before_destroy b1
+  sends delete parts {_id: P-b1}
+  after_destroy b1
+  before_destroy b2
+  sends delete parts {_id: P-b2}
+  after_destroy b2
+  sends find badges {destroyer_id: O-b} limit 1
+  sends delete destroyers {_id: O-b}
+  after_destroy b
+  after_commit b
+  destroy when loaded: true true O-b
+  sends insert destroyers {_id: an id, name: "c"}
+  after_commit c
+  sends find destroyers {_id: O-c}
+  before_destroy c
+  sends find parts {destroyer_id: O-c}
+  sends find badges {destroyer_id: O-c} limit 1
+  sends delete destroyers {_id: O-c}
+  after_destroy c
+  after_commit c
+  with none: true
+  before_destroy d
+  sends find parts {destroyer_id: an id}
+  sends delete destroyers {_id: an id}
+  after_destroy d
+  after_commit d
+  a new one: true
+  sends insert destroyers {_id: an id, name: "e"}
+  after_commit e
+  sends insert parts {_id: an id, name: "e1", destroyer_id: O-e}
+  sends insert parts {_id: an id, name: "e2", destroyer_id: O-e}
+  sends find destroyers {_id: O-e}
+  sends delete destroyers {_id: O-e}
+  delete: true
+  sends find parts {name: "e1"} sort {_id: 1} limit 1
+  its parts: kept by O-e
+
+== leaving, destroy
+  sends insert destroyers {_id: an id, name: "f"}
+  after_commit f
+  sends insert parts {_id: an id, name: "f1", destroyer_id: O-f}
+  sends insert parts {_id: an id, name: "f2", destroyer_id: O-f}
+  sends find destroyers {_id: O-f}
+  sends find parts {destroyer_id: O-f, name: "f1"}
+  sends find parts {destroyer_id: O-f, _id: P-f1} limit 1 fields _id
+  before_destroy f1
+  sends delete parts {_id: P-f1}
+  after_destroy f1
+  sends find parts {name: "f1"} sort {_id: 1} limit 1
+  delete one: true nobody, gone
+  sends delete all parts {destroyer_id: O-f}
+  sends find parts {name: "f2"} sort {_id: 1} limit 1
+  clear: gone
+  sends insert destroyers {_id: an id, name: "g"}
+  after_commit g
+  sends insert parts {_id: an id, name: "g1", destroyer_id: O-g}
+  sends insert parts {_id: an id, name: "g2", destroyer_id: O-g}
+  sends find destroyers {_id: O-g}
+  sends find parts {name: "g2"}
+  sends delete all parts {destroyer_id: O-g, _id: {$nin: [P-g2]}}
+  sends find parts {name: "g1"} sort {_id: 1} limit 1
+  sends find parts {name: "g2"} sort {_id: 1} limit 1
+  replace: gone, kept by O-g
+  sends delete all parts {destroyer_id: O-g}
+  sends find parts {destroyer_id: O-g}
+  sends find parts {name: "g2"} sort {_id: 1} limit 1
+  delete_all: gone
+
+== a has_one, destroy
+  sends insert destroyers {_id: an id, name: "h"}
+  after_commit h
+  sends find badges {destroyer_id: O-h} limit 1
+  sends insert badges {_id: an id, name: "h1", destroyer_id: O-h}
+  before_destroy h1
+  sends delete badges {_id: B-h1}
+  after_destroy h1
+  sends insert badges {_id: B-h2, name: "h2", destroyer_id: O-h}
+  sends find badges {name: "h1"} sort {_id: 1} limit 1
+  another badge: gone, true
+  before_destroy h2
+  sends delete badges {_id: B-h2}
+  after_destroy h2
+  sends find badges {name: "h2"} sort {_id: 1} limit 1
+  no badge: gone
+  sends insert badges {_id: B-h3, name: "h3", destroyer_id: O-h}
+  sends find destroyers {_id: O-h}
+  before_destroy h
+  sends find parts {destroyer_id: O-h}
+  sends find badges {destroyer_id: O-h} limit 1
+  before_destroy h3
+  sends delete badges {_id: B-h3}
+  after_destroy h3
+  sends delete destroyers {_id: O-h}
+  after_destroy h
+  after_commit h
+  destroy: true
+  sends find badges {name: "h3"} sort {_id: 1} limit 1
+  its badge: gone
+
+== delete_all
+  sends insert deleters {_id: an id, name: "a"}
+  after_commit a
+  sends insert parts {_id: an id, name: "a1", deleter_id: O-a}
+  sends insert parts {_id: an id, name: "a2", deleter_id: O-a}
+  sends find deleters {_id: O-a}
+  before_destroy a
+  sends delete all parts {deleter_id: O-a}
+  sends find badges {deleter_id: O-a} limit 1
+  sends delete deleters {_id: O-a}
+  after_destroy a
+  after_commit a
+  destroy: true true
+  sends find parts {name: "a1"} sort {_id: 1} limit 1
+  sends find parts {name: "a2"} sort {_id: 1} limit 1
+  its parts: gone, gone
+  sends insert deleters {_id: an id, name: "b"}
+  after_commit b
+  sends insert parts {_id: an id, name: "b1", deleter_id: O-b}
+  sends insert parts {_id: an id, name: "b2", deleter_id: O-b}
+  sends find deleters {_id: O-b}
+  sends find parts {deleter_id: O-b}
+  before_destroy b
+  sends delete all parts {deleter_id: O-b}
+  sends find badges {deleter_id: O-b} limit 1
+  sends delete deleters {_id: O-b}
+  after_destroy b
+  after_commit b
+  destroy when loaded: true true nobody
+  sends insert deleters {_id: an id, name: "c"}
+  after_commit c
+  sends find deleters {_id: O-c}
+  before_destroy c
+  sends delete all parts {deleter_id: O-c}
+  sends find badges {deleter_id: O-c} limit 1
+  sends delete deleters {_id: O-c}
+  after_destroy c
+  after_commit c
+  with none: true
+  before_destroy d
+  sends delete all parts {deleter_id: an id}
+  sends delete deleters {_id: an id}
+  after_destroy d
+  after_commit d
+  a new one: true
+  sends insert deleters {_id: an id, name: "e"}
+  after_commit e
+  sends insert parts {_id: an id, name: "e1", deleter_id: O-e}
+  sends insert parts {_id: an id, name: "e2", deleter_id: O-e}
+  sends find deleters {_id: O-e}
+  sends delete deleters {_id: O-e}
+  delete: true
+  sends find parts {name: "e1"} sort {_id: 1} limit 1
+  its parts: kept by nobody
+
+== leaving, delete_all
+  sends insert deleters {_id: an id, name: "f"}
+  after_commit f
+  sends insert parts {_id: an id, name: "f1", deleter_id: O-f}
+  sends insert parts {_id: an id, name: "f2", deleter_id: O-f}
+  sends find deleters {_id: O-f}
+  sends find parts {deleter_id: O-f, name: "f1"}
+  sends find parts {deleter_id: O-f, _id: P-f1} limit 1 fields _id
+  sends delete parts {_id: P-f1}
+  sends find parts {name: "f1"} sort {_id: 1} limit 1
+  delete one: true nobody, gone
+  sends delete all parts {deleter_id: O-f}
+  sends find parts {name: "f2"} sort {_id: 1} limit 1
+  clear: gone
+  sends insert deleters {_id: an id, name: "g"}
+  after_commit g
+  sends insert parts {_id: an id, name: "g1", deleter_id: O-g}
+  sends insert parts {_id: an id, name: "g2", deleter_id: O-g}
+  sends find deleters {_id: O-g}
+  sends find parts {name: "g2"}
+  sends delete all parts {deleter_id: O-g, _id: {$nin: [P-g2]}}
+  sends find parts {name: "g1"} sort {_id: 1} limit 1
+  sends find parts {name: "g2"} sort {_id: 1} limit 1
+  replace: gone, kept by O-g
+  sends delete all parts {deleter_id: O-g}
+  sends find parts {deleter_id: O-g}
+  sends find parts {name: "g2"} sort {_id: 1} limit 1
+  delete_all: gone
+
+== a has_one, delete_all
+  sends insert deleters {_id: an id, name: "h"}
+  after_commit h
+  sends find badges {deleter_id: O-h} limit 1
+  sends insert badges {_id: an id, name: "h1", deleter_id: O-h}
+  no badge: undefined method 'delete_all' for an instance of Badge
+  sends find deleters {_id: O-h}
+  before_destroy h
+  sends delete all parts {deleter_id: O-h}
+  sends find badges {deleter_id: O-h} limit 1
+  sends delete badges {_id: B-h1}
+  sends delete deleters {_id: O-h}
+  after_destroy h
+  after_commit h
+  destroy: true
+  sends count badges {name: "h1"}
+  its badge: 0
+
+== nullify
+  sends insert nullifiers {_id: an id, name: "a"}
+  after_commit a
+  sends insert parts {_id: an id, name: "a1", nullifier_id: O-a}
+  sends insert parts {_id: an id, name: "a2", nullifier_id: O-a}
+  sends find nullifiers {_id: O-a}
+  before_destroy a
+  sends update all parts {nullifier_id: O-a} {$set: {nullifier_id: nil}}
+  sends find badges {nullifier_id: O-a} limit 1
+  sends delete nullifiers {_id: O-a}
+  after_destroy a
+  after_commit a
+  destroy: true true
+  sends find parts {name: "a1"} sort {_id: 1} limit 1
+  sends find parts {name: "a2"} sort {_id: 1} limit 1
+  its parts: kept by nobody, kept by nobody
+  sends insert nullifiers {_id: an id, name: "b"}
+  after_commit b
+  sends insert parts {_id: an id, name: "b1", nullifier_id: O-b}
+  sends insert parts {_id: an id, name: "b2", nullifier_id: O-b}
+  sends find nullifiers {_id: O-b}
+  sends find parts {nullifier_id: O-b}
+  before_destroy b
+  sends update all parts {nullifier_id: O-b} {$set: {nullifier_id: nil}}
+  sends find badges {nullifier_id: O-b} limit 1
+  sends delete nullifiers {_id: O-b}
+  after_destroy b
+  after_commit b
+  destroy when loaded: true false nobody
+  sends insert nullifiers {_id: an id, name: "c"}
+  after_commit c
+  sends find nullifiers {_id: O-c}
+  before_destroy c
+  sends update all parts {nullifier_id: O-c} {$set: {nullifier_id: nil}}
+  sends find badges {nullifier_id: O-c} limit 1
+  sends delete nullifiers {_id: O-c}
+  after_destroy c
+  after_commit c
+  with none: true
+  before_destroy d
+  sends update all parts {nullifier_id: an id} {$set: {nullifier_id: nil}}
+  sends delete nullifiers {_id: an id}
+  after_destroy d
+  after_commit d
+  a new one: true
+  sends insert nullifiers {_id: an id, name: "e"}
+  after_commit e
+  sends insert parts {_id: an id, name: "e1", nullifier_id: O-e}
+  sends insert parts {_id: an id, name: "e2", nullifier_id: O-e}
+  sends find nullifiers {_id: O-e}
+  sends delete nullifiers {_id: O-e}
+  delete: true
+  sends find parts {name: "e1"} sort {_id: 1} limit 1
+  its parts: kept by nobody
+
+== leaving, nullify
+  sends insert nullifiers {_id: an id, name: "f"}
+  after_commit f
+  sends insert parts {_id: an id, name: "f1", nullifier_id: O-f}
+  sends insert parts {_id: an id, name: "f2", nullifier_id: O-f}
+  sends find nullifiers {_id: O-f}
+  sends find parts {nullifier_id: O-f, name: "f1"}
+  sends find parts {nullifier_id: O-f, _id: P-f1} limit 1 fields _id
+  sends update parts {_id: P-f1} {$set: {nullifier_id: nil}}
+  sends find parts {name: "f1"} sort {_id: 1} limit 1
+  delete one: false nobody, kept by nobody
+  sends update all parts {nullifier_id: O-f} {$set: {nullifier_id: nil}}
+  sends find parts {name: "f2"} sort {_id: 1} limit 1
+  clear: kept by nobody
+  sends insert nullifiers {_id: an id, name: "g"}
+  after_commit g
+  sends insert parts {_id: an id, name: "g1", nullifier_id: O-g}
+  sends insert parts {_id: an id, name: "g2", nullifier_id: O-g}
+  sends find nullifiers {_id: O-g}
+  sends find parts {name: "g2"}
+  sends update all parts {nullifier_id: O-g, _id: {$nin: [P-g2]}} {$set: {nullifier_id: nil}}
+  sends find parts {name: "g1"} sort {_id: 1} limit 1
+  sends find parts {name: "g2"} sort {_id: 1} limit 1
+  replace: kept by nobody, kept by O-g
+  sends delete all parts {nullifier_id: O-g}
+  sends find parts {nullifier_id: O-g}
+  sends find parts {name: "g2"} sort {_id: 1} limit 1
+  delete_all: gone
+
+== a has_one, nullify
+  sends insert nullifiers {_id: an id, name: "h"}
+  after_commit h
+  sends find badges {nullifier_id: O-h} limit 1
+  sends insert badges {_id: an id, name: "h1", nullifier_id: O-h}
+  sends update badges {_id: B-h1} {$set: {nullifier_id: nil}}
+  sends insert badges {_id: B-h2, name: "h2", nullifier_id: O-h}
+  sends find badges {name: "h1"} sort {_id: 1} limit 1
+  another badge: kept by nobody, false
+  sends update badges {_id: B-h2} {$set: {nullifier_id: nil}}
+  sends find badges {name: "h2"} sort {_id: 1} limit 1
+  no badge: kept by nobody
+  sends insert badges {_id: B-h3, name: "h3", nullifier_id: O-h}
+  sends find nullifiers {_id: O-h}
+  before_destroy h
+  sends update all parts {nullifier_id: O-h} {$set: {nullifier_id: nil}}
+  sends find badges {nullifier_id: O-h} limit 1
+  sends update badges {_id: B-h3} {$set: {nullifier_id: nil}}
+  sends delete nullifiers {_id: O-h}
+  after_destroy h
+  after_commit h
+  destroy: true
+  sends find badges {name: "h3"} sort {_id: 1} limit 1
+  its badge: kept by nobody
+
+== restrict_with_error
+  sends insert refusers {_id: an id, name: "a"}
+  after_commit a
+  sends insert parts {_id: an id, name: "a1", refuser_id: O-a}
+  sends insert parts {_id: an id, name: "a2", refuser_id: O-a}
+  sends find refusers {_id: O-a}
+  before_destroy a
+  sends find parts {refuser_id: O-a} limit 1 fields _id
+  after_commit a
+  destroy: false false Parts is not empty and prevents the document from being destroyed
+  sends find parts {name: "a1"} sort {_id: 1} limit 1
+  sends find parts {name: "a2"} sort {_id: 1} limit 1
+  its parts: kept by nobody, kept by nobody
+  sends insert refusers {_id: an id, name: "b"}
+  after_commit b
+  sends insert parts {_id: an id, name: "b1", refuser_id: O-b}
+  sends insert parts {_id: an id, name: "b2", refuser_id: O-b}
+  sends find refusers {_id: O-b}
+  sends find parts {refuser_id: O-b}
+  before_destroy b
+  after_commit b
+  destroy when loaded: false false O-b
+  sends insert refusers {_id: an id, name: "c"}
+  after_commit c
+  sends find refusers {_id: O-c}
+  before_destroy c
+  sends find parts {refuser_id: O-c} limit 1 fields _id
+  sends find badges {refuser_id: O-c} limit 1
+  sends delete refusers {_id: O-c}
+  after_destroy c
+  after_commit c
+  with none: true
+  before_destroy d
+  sends find parts {refuser_id: an id} limit 1 fields _id
+  sends delete refusers {_id: an id}
+  after_destroy d
+  after_commit d
+  a new one: true
+  sends insert refusers {_id: an id, name: "e"}
+  after_commit e
+  sends insert parts {_id: an id, name: "e1", refuser_id: O-e}
+  sends insert parts {_id: an id, name: "e2", refuser_id: O-e}
+  sends find refusers {_id: O-e}
+  sends delete refusers {_id: O-e}
+  delete: true
+  sends find parts {name: "e1"} sort {_id: 1} limit 1
+  its parts: kept by nobody
+
+== leaving, restrict_with_error
+  sends insert refusers {_id: an id, name: "f"}
+  after_commit f
+  sends insert parts {_id: an id, name: "f1", refuser_id: O-f}
+  sends insert parts {_id: an id, name: "f2", refuser_id: O-f}
+  sends find refusers {_id: O-f}
+  sends find parts {refuser_id: O-f, name: "f1"}
+  sends find parts {refuser_id: O-f, _id: P-f1} limit 1 fields _id
+  sends update parts {_id: P-f1} {$set: {refuser_id: nil}}
+  sends find parts {name: "f1"} sort {_id: 1} limit 1
+  delete one: false nobody, kept by nobody
+  sends update all parts {refuser_id: O-f} {$set: {refuser_id: nil}}
+  sends find parts {name: "f2"} sort {_id: 1} limit 1
+  clear: kept by nobody
+  sends insert refusers {_id: an id, name: "g"}
+  after_commit g
+  sends insert parts {_id: an id, name: "g1", refuser_id: O-g}
+  sends insert parts {_id: an id, name: "g2", refuser_id: O-g}
+  sends find refusers {_id: O-g}
+  sends find parts {name: "g2"}
+  sends update all parts {refuser_id: O-g, _id: {$nin: [P-g2]}} {$set: {refuser_id: nil}}
+  sends find parts {name: "g1"} sort {_id: 1} limit 1
+  sends find parts {name: "g2"} sort {_id: 1} limit 1
+  replace: kept by nobody, kept by O-g
+  sends delete all parts {refuser_id: O-g}
+  sends find parts {refuser_id: O-g}
+  sends find parts {name: "g2"} sort {_id: 1} limit 1
+  delete_all: gone
+
+== a has_one, restrict_with_error
+  sends insert refusers {_id: an id, name: "h"}
+  after_commit h
+  sends find badges {refuser_id: O-h} limit 1
+  sends insert badges {_id: an id, name: "h1", refuser_id: O-h}
+  sends update badges {_id: B-h1} {$set: {refuser_id: nil}}
+  sends insert badges {_id: B-h2, name: "h2", refuser_id: O-h}
+  sends find badges {name: "h1"} sort {_id: 1} limit 1
+  another badge: kept by nobody, false
+  sends update badges {_id: B-h2} {$set: {refuser_id: nil}}
+  sends find badges {name: "h2"} sort {_id: 1} limit 1
+  no badge: kept by nobody
+  sends insert badges {_id: B-h3, name: "h3", refuser_id: O-h}
+  sends find refusers {_id: O-h}
+  before_destroy h
+  sends find parts {refuser_id: O-h} limit 1 fields _id
+  sends find badges {refuser_id: O-h} limit 1
+  after_commit h
+  destroy: false Badge is not empty and prevents the document from being destroyed
+  sends find badges {name: "h3"} sort {_id: 1} limit 1
+  its badge: kept by nobody
+
+== restrict_with_exception
+  sends insert raisers {_id: an id, name: "a"}
+  after_commit a
+  sends insert parts {_id: an id, name: "a1", raiser_id: O-a}
+  sends insert parts {_id: an id, name: "a2", raiser_id: O-a}
+  sends find raisers {_id: O-a}
+  before_destroy a
+  sends find parts {raiser_id: O-a} limit 1 fields _id
+  raises: Cannot destroy Mongoid::Association::Referenced::HasMany::Enumerable because of dependent 'parts'.
+  sends find parts {name: "a1"} sort {_id: 1} limit 1
+  sends find parts {name: "a2"} sort {_id: 1} limit 1
+  its parts: kept by nobody, kept by nobody
+  sends insert raisers {_id: an id, name: "b"}
+  after_commit b
+  sends insert parts {_id: an id, name: "b1", raiser_id: O-b}
+  sends insert parts {_id: an id, name: "b2", raiser_id: O-b}
+  sends find raisers {_id: O-b}
+  sends find parts {raiser_id: O-b}
+  before_destroy b
+  raises: when loaded
+  sends insert raisers {_id: an id, name: "c"}
+  after_commit c
+  sends find raisers {_id: O-c}
+  before_destroy c
+  sends find parts {raiser_id: O-c} limit 1 fields _id
+  sends find badges {raiser_id: O-c} limit 1
+  sends delete raisers {_id: O-c}
+  after_destroy c
+  after_commit c
+  with none: true
+  before_destroy d
+  sends find parts {raiser_id: an id} limit 1 fields _id
+  sends delete raisers {_id: an id}
+  after_destroy d
+  after_commit d
+  a new one: true
+  sends insert raisers {_id: an id, name: "e"}
+  after_commit e
+  sends insert parts {_id: an id, name: "e1", raiser_id: O-e}
+  sends insert parts {_id: an id, name: "e2", raiser_id: O-e}
+  sends find raisers {_id: O-e}
+  sends delete raisers {_id: O-e}
+  delete: true
+  sends find parts {name: "e1"} sort {_id: 1} limit 1
+  its parts: kept by nobody
+
+== leaving, restrict_with_exception
+  sends insert raisers {_id: an id, name: "f"}
+  after_commit f
+  sends insert parts {_id: an id, name: "f1", raiser_id: O-f}
+  sends insert parts {_id: an id, name: "f2", raiser_id: O-f}
+  sends find raisers {_id: O-f}
+  sends find parts {raiser_id: O-f, name: "f1"}
+  sends find parts {raiser_id: O-f, _id: P-f1} limit 1 fields _id
+  sends update parts {_id: P-f1} {$set: {raiser_id: nil}}
+  sends find parts {name: "f1"} sort {_id: 1} limit 1
+  delete one: false nobody, kept by nobody
+  sends update all parts {raiser_id: O-f} {$set: {raiser_id: nil}}
+  sends find parts {name: "f2"} sort {_id: 1} limit 1
+  clear: kept by nobody
+  sends insert raisers {_id: an id, name: "g"}
+  after_commit g
+  sends insert parts {_id: an id, name: "g1", raiser_id: O-g}
+  sends insert parts {_id: an id, name: "g2", raiser_id: O-g}
+  sends find raisers {_id: O-g}
+  sends find parts {name: "g2"}
+  sends update all parts {raiser_id: O-g, _id: {$nin: [P-g2]}} {$set: {raiser_id: nil}}
+  sends find parts {name: "g1"} sort {_id: 1} limit 1
+  sends find parts {name: "g2"} sort {_id: 1} limit 1
+  replace: kept by nobody, kept by O-g
+  sends delete all parts {raiser_id: O-g}
+  sends find parts {raiser_id: O-g}
+  sends find parts {name: "g2"} sort {_id: 1} limit 1
+  delete_all: gone
+
+== a has_one, restrict_with_exception
+  sends insert raisers {_id: an id, name: "h"}
+  after_commit h
+  sends find badges {raiser_id: O-h} limit 1
+  sends insert badges {_id: an id, name: "h1", raiser_id: O-h}
+  sends update badges {_id: B-h1} {$set: {raiser_id: nil}}
+  sends insert badges {_id: B-h2, name: "h2", raiser_id: O-h}
+  sends find badges {name: "h1"} sort {_id: 1} limit 1
+  another badge: kept by nobody, false
+  sends update badges {_id: B-h2} {$set: {raiser_id: nil}}
+  sends find badges {name: "h2"} sort {_id: 1} limit 1
+  no badge: kept by nobody
+  sends insert badges {_id: B-h3, name: "h3", raiser_id: O-h}
+  sends find raisers {_id: O-h}
+  before_destroy h
+  sends find parts {raiser_id: O-h} limit 1 fields _id
+  sends find badges {raiser_id: O-h} limit 1
+  raises: Cannot destroy Badge because of dependent 'badge'.
+  sends find badges {name: "h3"} sort {_id: 1} limit 1
+  its badge: kept by nobody
+
+== dependents of dependents
+  sends insert shelves {_id: an id, name: "a"}
+  sends insert boxes {_id: an id, name: "a1", shelf_id: S-a}
+  sends insert labels {_id: an id, name: "a1", box_id: X-a1}
+  sends insert boxes {_id: an id, name: "a2", shelf_id: S-a}
+  sends insert labels {_id: an id, name: "a2", box_id: X-a2}
+  sends find shelves {_id: S-a}
+  before_destroy a
+  sends find boxes {shelf_id: S-a}
+  sends delete boxes {_id: X-a1}
+  sends delete boxes {_id: X-a2}
+  sends find labels {shelf_id: S-a} limit 1 fields _id
+  sends delete shelves {_id: S-a}
+  after_destroy a
+  sends count boxes {}
+  sends count labels {}
+  destroy: true 0 boxes, 2 labels
+  sends insert shelves {_id: an id, name: "b"}
+  sends insert boxes {_id: an id, name: "b1", shelf_id: S-b}
+  sends insert labels {_id: an id, name: "b1", box_id: X-b1}
+  sends insert boxes {_id: an id, name: "b2", shelf_id: S-b}
+  sends insert labels {_id: an id, name: "b2", box_id: X-b2}
+  sends find shelves {_id: S-b}
+  sends insert labels {_id: an id, name: "own", shelf_id: S-b}
+  before_destroy b
+  sends find boxes {shelf_id: S-b}
+  sends delete boxes {_id: X-b1}
+  sends delete boxes {_id: X-b2}
+  sends count boxes {}
+  one goes before the other refuses: false Labels is not empty and prevents the document from being destroyed, 0 boxes
+  before_destroy b
+  sends delete boxes {_id: X-b1}
+  sends delete boxes {_id: X-b2}
+  destroy!: Mongoid::Errors::DocumentNotDestroyed
+  the errors then: Labels is not empty and prevents the document from being destroyed; Labels is not empty and prevents the document from being destroyed
+
+== one that stops
+  sends insert crates {_id: an id, name: "a"}
+  sends insert slats {_id: an id, name: "nailed", crate_id: C-a}
+  sends insert slats {_id: an id, name: "loose", crate_id: C-a}
+  sends find slats {crate_id: C-a}
+  sends delete slats {_id: S-loose}
+  sends delete crates {_id: C-a}
+  sends find slats {}
+  one that stops: true nailed
+  sends insert boxes {_id: an id, name: "stuck", stuck: true}
+  sends insert labels {_id: an id, name: "l", box_id: X-stuck}
+  before_destroy stuck
+  sends count labels {name: "l"}
+  the owner stops: false 1
