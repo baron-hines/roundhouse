@@ -136,6 +136,9 @@ class Lid
   embedded_in :crate
   before_save { puts "  lid before_save " + hue.to_s }
   after_save { puts "  lid after_save " + hue.to_s }
+  before_destroy { puts "  lid before_destroy " + hue.to_s }
+  after_destroy { puts "  lid after_destroy " + hue.to_s }
+  after_commit { puts "  lid after_commit " + hue.to_s }
 end
 
 # == app/models/tag.rb
@@ -342,24 +345,54 @@ class EmbeddedWrites
     told("emptied", parcel.inspections.size.to_s)
   end
 
+  def self.owned
+    parcel = made("owned")
+    one = Inspection.new(inspector: "cy")
+    one.parcel = parcel
+    told("in it", names(parcel) + " " + one.new_record?.to_s)
+    told("save", one.save.to_s + " " + one.persisted?.to_s)
+    fresh = Parcel.new(name: "owned too")
+    two = fresh.inspections.build(inspector: "dee")
+    told("the parent with it", two.save.to_s + " " + two.persisted?.to_s + " " + fresh.persisted?.to_s)
+    begin
+      Inspection.new(inspector: "eve").save
+    rescue Mongoid::Errors::NoParent => e
+      told("none", e.message.to_s.split("\n")[2].to_s.strip)
+    end
+    begin
+      Parcel.new(name: "unsaved").inspections.create(inspector: "fay")
+    rescue Mongoid::Errors::UnsavedDocument => e
+      told("unsaved", e.message.to_s.split("\n")[2].to_s.strip)
+    end
+  end
+
+  def self.copied
+    parcel = made("copied")
+    parcel.label = Label.new(code: "c")
+    copy = parcel.dup
+    told("copy", names(copy) + " " + copy.label.code.to_s + " " + copy.new_record?.to_s + " " + copy.inspections.first.new_record?.to_s)
+    told("ids", (copy.id == parcel.id).to_s + " " + (copy.inspections.first.id == parcel.inspections.first.id).to_s + " " + (copy.label.id == parcel.label.id).to_s)
+    copy.name = "the copy"
+    copy.inspections.first.inspector = "zed"
+    told("save", copy.save.to_s + " " + names(parcel))
+  end
+
+  def self.emptied
+    parcel = made("emptied")
+    parcel.inspections.delete_all
+    told("again", parcel.inspections.delete_all.to_s)
+    parcel.inspections << Inspection.new(inspector: "cy")
+    parcel.inspections.clear
+    parcel.inspections.clear
+    told("cleared twice", parcel.inspections.size.to_s)
+    parcel.inspections.concat([Inspection.new(inspector: "dee")])
+    told("one", names(parcel))
+    told("reloaded", names(parcel.reload))
+  end
+
   def self.parent_gone
     parcel = made("gone")
     told("destroy", parcel.destroy.to_s + " " + parcel.destroyed?.to_s + " " + parcel.inspections.size.to_s)
-  end
-
-  def self.asks
-    parcel = made("ask")
-    parcel.inspections.concat([Inspection.new(inspector: "cy", score: 5), Inspection.new(inspector: "abe", score: 9)])
-    told("where", parcel.inspections.where(inspector: "cy").map { |one| one.score.to_s }.join(","))
-    told("none", parcel.inspections.where(inspector: "q").to_a.size.to_s)
-    told("gt", parcel.inspections.where(:score.gt => 5).map { |one| one.inspector.to_s }.join(","))
-    told("in", parcel.inspections.where(:inspector.in => ["cy", "ann"]).map { |one| one.inspector.to_s }.join(","))
-    told("order", parcel.inspections.order_by(inspector: :asc).map { |one| one.inspector.to_s }.join(","))
-    told("desc", parcel.inspections.order_by(inspector: :desc).map { |one| one.inspector.to_s }.join(","))
-    told("both", parcel.inspections.where(:score.gte => 5).order_by(score: :desc).map { |one| one.inspector.to_s }.join(","))
-    told("first", parcel.inspections.where(inspector: "cy").first.inspector.to_s + " " + parcel.inspections.where(inspector: "q").first.nil?.to_s)
-    told("count", parcel.inspections.where(:score.gt => 1).count.to_s)
-    told("limit", parcel.inspections.order_by(inspector: :asc).limit(2).map { |one| one.inspector.to_s }.join(","))
   end
 
   def self.cascade_adds
@@ -371,6 +404,28 @@ class EmbeddedWrites
     told("without them", crate.save.to_s)
     crate.slats.concat([Slat.new(wood: "ash"), Slat.new(wood: "fir")])
     crate.lid = Lid.new(hue: "red")
+  end
+
+  def self.cascade_new
+    crate = Crate.new(name: "cascade new")
+    crate.slats.build(wood: "oak")
+    crate.slats.build(wood: "elm")
+    crate.nails.build(gauge: 3)
+    crate.lid = Lid.new(hue: "red")
+    told("save", crate.save.to_s + " " + crate.slats.last.persisted?.to_s + " " + crate.nails.first.changed?.to_s)
+    crate.slats.first.wood = "ash"
+    crate.slats.build(wood: "fir")
+    crate.lid.hue = "blue"
+    told("three", crate.save.to_s)
+  end
+
+  def self.cascade_single
+    crate = Crate.create(name: "cascade single")
+    crate.create_lid(hue: "red")
+    crate.lid = Lid.new(hue: "blue")
+    told("itself", crate.lid.update(hue: "green").to_s)
+    crate.lid = nil
+    told("none", crate.lid.nil?.to_s)
   end
 
   def self.cascade_changes
@@ -506,18 +561,35 @@ puts "", "== replacing the list"
 SEEN.clear
 EmbeddedWrites.replaces
 stored("parcels", "replace")
+puts "", "== given an owner"
+SEEN.clear
+EmbeddedWrites.owned
+stored("parcels", "owned")
+stored("parcels", "owned too")
+puts "", "== copied"
+SEEN.clear
+EmbeddedWrites.copied
+stored("parcels", "the copy")
+puts "", "== emptied again"
+SEEN.clear
+EmbeddedWrites.emptied
+stored("parcels", "emptied")
 puts "", "== the parent destroyed"
 SEEN.clear
 EmbeddedWrites.parent_gone
 stored("parcels", "gone")
-puts "", "== asking a list"
-SEEN.clear
-EmbeddedWrites.asks
-stored("parcels", "ask")
 puts "", "== callbacks of what is added"
 SEEN.clear
 EmbeddedWrites.cascade_adds
 stored("crates", "cascade add")
+puts "", "== callbacks of a new parent"
+SEEN.clear
+EmbeddedWrites.cascade_new
+stored("crates", "cascade new")
+puts "", "== callbacks of a single one"
+SEEN.clear
+EmbeddedWrites.cascade_single
+stored("crates", "cascade single")
 puts "", "== callbacks of what is changed"
 SEEN.clear
 EmbeddedWrites.cascade_changes

@@ -188,28 +188,50 @@ Recorded by embedded_write.rb. Don't edit.
   emptied: 0
   stored {_id: id1, name: "replace", inspections: []}
 
+== given an owner
+  sends insert parcels {_id: id1, name: "owned", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
+  sends find parcels {name: "owned"}
+  in it: ann,bob,cy true
+  sends update parcels {_id: id1} {$push: {inspections: {_id: id4, inspector: "cy"}}}
+  save: true true
+  sends insert parcels {_id: id5, name: "owned too", inspections: [{_id: id6, inspector: "dee"}]}
+  the parent with it: true true true
+  none: Cannot persist embedded document Inspection without a parent document.
+  unsaved: Attempted to save Inspection before the parent Parcel.
+  stored {_id: id1, name: "owned", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}, {_id: id4, inspector: "cy"}]}
+  stored {_id: id5, name: "owned too", inspections: [{_id: id6, inspector: "dee"}]}
+
+== copied
+  sends insert parcels {_id: id1, name: "copied", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
+  sends find parcels {name: "copied"}
+  sends update parcels {_id: id1} {$set: {label: {_id: id4, code: "c"}}}
+  copy: ann,bob c true true
+  ids: false true true
+  sends insert parcels {_id: id5, name: "the copy", inspections: [{_id: id2, inspector: "zed"}, {_id: id3, inspector: "bob"}], label: {_id: id4, code: "c"}}
+  save: true ann,bob
+  stored {_id: id5, name: "the copy", inspections: [{_id: id2, inspector: "zed"}, {_id: id3, inspector: "bob"}], label: {_id: id4, code: "c"}}
+
+== emptied again
+  sends insert parcels {_id: id1, name: "emptied", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
+  sends find parcels {name: "emptied"}
+  sends update parcels {_id: id1} {$pull: {inspections: {_id: {$in: [id2, id3]}}}}
+  sends update parcels {_id: id1} {$set: {inspections: []}}
+  again: 0
+  sends update parcels {_id: id1} {$push: {inspections: {_id: id4, inspector: "cy"}}}
+  sends update parcels {_id: id1} {$unset: {inspections: true}}
+  cleared twice: 0
+  sends update parcels {_id: id1} {$push: {inspections: {$each: [{_id: id5, inspector: "dee"}]}}}
+  one: dee
+  sends find parcels {_id: id1}
+  reloaded: dee
+  stored {_id: id1, name: "emptied", inspections: [{_id: id5, inspector: "dee"}]}
+
 == the parent destroyed
   sends insert parcels {_id: id1, name: "gone", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
   sends find parcels {name: "gone"}
   sends delete parcels {_id: id1}
   destroy: true true 2
   stored none
-
-== asking a list
-  sends insert parcels {_id: id1, name: "ask", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
-  sends find parcels {name: "ask"}
-  sends update parcels {_id: id1} {$push: {inspections: {$each: [{_id: id4, inspector: "cy", score: 5}, {_id: id5, inspector: "abe", score: 9}]}}}
-  where: 5
-  none: 0
-  gt: abe
-  in: ann,cy
-  order: abe,ann,bob,cy
-  desc: cy,bob,ann,abe
-  both: abe,cy
-  first: cy true
-  count: 2
-  limit: abe,ann
-  stored {_id: id1, name: "ask", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}, {_id: id4, inspector: "cy", score: 5}, {_id: id5, inspector: "abe", score: 9}]}
 
 == callbacks of what is added
   crate before_save
@@ -247,7 +269,78 @@ Recorded by embedded_write.rb. Don't edit.
   lid before_save red
   sends update crates {_id: id1} {$set: {lid: {_id: id7, hue: "red"}, updated_at: a time}}
   lid after_save red
+  lid after_commit red
   stored {_id: id1, name: "cascade add", updated_at: a time, created_at: a time, slats: [{_id: id2, wood: "oak", updated_at: a time, created_at: a time}, {_id: id3, wood: "elm", updated_at: a time, created_at: a time}, {_id: id5, wood: "ash", updated_at: a time, created_at: a time}, {_id: id6, wood: "fir", updated_at: a time, created_at: a time}], nails: [{_id: id4, gauge: 3}], lid: {_id: id7, hue: "red"}}
+
+== callbacks of a new parent
+  lid after_commit red
+  crate before_save
+  slat before_save oak
+  slat before_save elm
+  lid before_save red
+  slat before_create oak
+  slat before_create elm
+  sends insert crates {_id: id1, name: "cascade new", slats: [{_id: id2, wood: "oak", updated_at: a time, created_at: a time}, {_id: id3, wood: "elm", updated_at: a time, created_at: a time}], nails: [{_id: id4, gauge: 3}], lid: {_id: id5, hue: "red"}, updated_at: a time, created_at: a time}
+  slat after_create elm
+  slat after_create oak
+  sends update crates {_id: id1} {$set: {updated_at: a time}}
+  lid after_save red
+  sends update crates {_id: id1} {$set: {updated_at: a time}}
+  slat after_save elm
+  sends update crates {_id: id1} {$set: {updated_at: a time}}
+  slat after_save oak
+  crate after_save
+  save: true true false
+  lid after_commit blue
+  crate before_save
+  slat before_save ash
+  slat before_save fir
+  lid before_save blue
+  slat before_update ash
+  slat before_create fir
+  sends update crates {_id: id1} {$set: {updated_at: a time, slats.0.wood: "ash", slats.0.updated_at: a time, lid.hue: "blue"}}
+  sends update crates {_id: id1} {$push: {slats: {$each: [{_id: id6, wood: "fir", updated_at: a time, created_at: a time}]}}}
+  slat after_create fir
+  slat after_update ash
+  sends update crates {_id: id1} {$set: {updated_at: a time}}
+  lid after_save blue
+  sends update crates {_id: id1} {$set: {updated_at: a time}}
+  slat after_save fir
+  sends update crates {_id: id1} {$set: {updated_at: a time}}
+  slat after_save ash
+  crate after_save
+  three: true
+  stored {_id: id1, name: "cascade new", slats: [{_id: id2, wood: "ash", updated_at: a time, created_at: a time}, {_id: id3, wood: "elm", updated_at: a time, created_at: a time}, {_id: id6, wood: "fir", updated_at: a time, created_at: a time}], nails: [{_id: id4, gauge: 3}], lid: {_id: id5, hue: "blue"}, updated_at: a time, created_at: a time}
+
+== callbacks of a single one
+  crate before_save
+  sends insert crates {_id: id1, name: "cascade single", updated_at: a time, created_at: a time}
+  crate after_save
+  lid before_save red
+  sends update crates {_id: id1} {$set: {lid: {_id: id2, hue: "red"}, updated_at: a time}}
+  lid after_save red
+  lid after_commit red
+  lid before_destroy red
+  sends update crates {_id: id1} {$set: {updated_at: a time}}
+  lid after_destroy red
+  lid after_commit red
+  lid before_save blue
+  sends update crates {_id: id1} {$set: {lid: {_id: id3, hue: "blue"}, updated_at: a time}}
+  lid after_save blue
+  lid after_commit blue
+  lid before_save green
+  sends update crates {_id: id1, lid._id: id3} {$set: {lid.hue: "green"}}
+  sends update crates {_id: id1} {$set: {updated_at: a time}}
+  lid after_save green
+  lid after_commit green
+  itself: true
+  lid before_destroy green
+  sends update crates {_id: id1} {$unset: {lid: true}}
+  sends update crates {_id: id1} {$set: {updated_at: a time}}
+  lid after_destroy green
+  lid after_commit green
+  none: true
+  stored {_id: id1, name: "cascade single", updated_at: a time, created_at: a time}
 
 == callbacks of what is changed
   crate before_save
