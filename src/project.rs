@@ -8934,6 +8934,11 @@ fn apply_mongoid_tree(files: &mut Vec<(String, String)>, app: &App, target: Requ
         .map(|name| format!("  def self.{name}: (String text) -> String\n"))
         .collect();
     files.push(("config/mongoid.rb".to_string(), config));
+    files.push(("config/mongoid_indexes.rb".to_string(), mongoid_indexes(app)));
+    files.push((
+        "sig/config/mongoid_indexes.rbs".to_string(),
+        "module MongoidIndexes\n  def self.create: () -> nil\n  def self.remove: () -> nil\nend\n".to_string(),
+    ));
     files.push((
         "sig/config/mongoid.rbs".to_string(),
         format!("module MongoidConfig\n  def self.uri: (String env) -> String?\n  def self.configure: (String env) -> nil\n{checks}end\n"),
@@ -8952,7 +8957,7 @@ fn apply_mongoid_tree(files: &mut Vec<(String, String)>, app: &App, target: Requ
     // Before the models, whose class bodies may ask for the store, and after the runtime that knows `Rails.env`.
     const MODELS: &str = "require_relative \"app/models\"\n";
     let on_ruby = if target == RequireTarget::Spinel { "" } else { "require_relative \"runtime/mongoid/document_cruby\"\n" };
-    cut("boot.rb", MODELS, "", &format!("require_relative \"runtime/mongoid/document\"\n{on_ruby}require_relative \"config/mongoid\"\nMongoidConfig.configure(Rails.env.to_s)\n{MODELS}"))?;
+    cut("boot.rb", MODELS, "", &format!("require_relative \"runtime/mongoid/document\"\n{on_ruby}require_relative \"config/mongoid\"\nMongoidConfig.configure(Rails.env.to_s)\n{MODELS}require_relative \"config/mongoid_indexes\"\n"))?;
     cut(
         "main.rb",
         "  # First-time setup. Idempotent:",
@@ -9018,16 +9023,20 @@ fn apply_mongoid_tree(files: &mut Vec<(String, String)>, app: &App, target: Requ
                 "",
                 "      when Symbol then value.to_s\n      when BSON::ObjectId, BSON::Decimal128 then value.to_s\n",
             )?;
-            cut("main.rb", "if command == \"db:migrate\" || command == \"db:prepare\"\n", "    binding_arg = \"\"\n", "if command == \"db:migrate\" || command == \"db:prepare\" || command == \"db:seed\"\n\
+            cut("main.rb", "if command == \"db:migrate\" || command == \"db:prepare\"\n", "    binding_arg = \"\"\n", "if command == \"db:migrate\" || command == \"db:prepare\" || command == \"db:seed\" || command == \"db:mongoid:create_indexes\" || command == \"db:mongoid:remove_indexes\"\n\
                  \x20     Main.connect_default_adapter!\n\
                  \x20     if command == \"db:seed\"\n\
                  \x20       Rails.application.load_seed\n\
+                 \x20     elsif command == \"db:mongoid:create_indexes\"\n\
+                 \x20       MongoidIndexes.create\n\
+                 \x20     elsif command == \"db:mongoid:remove_indexes\"\n\
+                 \x20       MongoidIndexes.remove\n\
                  \x20     else\n\
                  \x20       puts command + \": nothing to do, MongoDB has no schema\"\n\
                  \x20     end\n\
                  \x20     exit(0)\n\
                  \x20   end\n")?;
-            cut("main.rb", " db:migrate | db:prepare\"\n", "", " db:seed\"\n")?;
+            cut("main.rb", " db:migrate | db:prepare\"\n", "", " db:seed | db:mongoid:create_indexes | db:mongoid:remove_indexes\"\n")?;
             cut(
                 "main.rb",
                 "        puts \"  SQLite file:",
@@ -9074,12 +9083,36 @@ fn apply_mongoid_tree(files: &mut Vec<(String, String)>, app: &App, target: Requ
                  \x20 desc \"Nothing to do: MongoDB has no schema\"\n\
                  \x20 task :migrate\n\n\
                  \x20 desc \"Nothing to do: MongoDB has no schema\"\n\
-                 \x20 task :prepare\n\
+                 \x20 task :prepare\n\n\
+                 \x20 namespace :mongoid do\n\
+                 \x20   desc \"Build the indexes the models declare\"\n\
+                 \x20   task :create_indexes do\n\
+                 \x20     sh \"bundle exec ruby -r ./main -e 'Main.connect_default_adapter!; MongoidIndexes.create'\"\n\
+                 \x20   end\n\n\
+                 \x20   desc \"Drop every index of the collections whose models declare some\"\n\
+                 \x20   task :remove_indexes do\n\
+                 \x20     sh \"bundle exec ruby -r ./main -e 'Main.connect_default_adapter!; MongoidIndexes.remove'\"\n\
+                 \x20   end\n\
+                 \x20 end\n\
                  end\n\n",
             )?;
         }
     }
     Ok(())
+}
+
+/// What Mongoid's `db:mongoid:create_indexes` and `db:mongoid:remove_indexes` do: ask each model that declares an index.
+fn mongoid_indexes(app: &App) -> String {
+    let declaring = app.models.iter().filter(|m| !crate::lower::mongoid_codec::indexes(m).is_empty());
+    let names: Vec<&str> = declaring.map(|m| m.name.0.as_str()).collect();
+    let each = |method: &str| names.iter().map(|name| format!("    {name}.{method}\n")).collect::<String>();
+    format!(
+        "# frozen_string_literal: true\n\
+         # The indexes the models declare. Nothing builds them but db:mongoid:create_indexes.\n\
+         module MongoidIndexes\n  def self.create\n{}    nil\n  end\n\n  def self.remove\n{}    nil\n  end\nend\n",
+        each("create_indexes"),
+        each("remove_indexes")
+    )
 }
 
 /// Drops what mongoid/document.rbs declares again from the other signatures of `ActiveRecord::Base` and its `Relation`:

@@ -74,7 +74,7 @@ pub(super) fn has_text_reader(ty: FieldType) -> bool {
 }
 
 pub(super) fn field_type(model: &Model, col: &Column) -> FieldType {
-    if let Storage::Document { types } = &model.storage
+    if let Storage::Document { types, .. } = &model.storage
         && let Some(declared) = types.get(&col.name)
     {
         return *declared;
@@ -465,7 +465,7 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
 /// Whether Mongoid sets the field when it inserts the document: `ingest::mongoid_model` adds the timestamps a
 /// `Mongoid::Timestamps` brings, which no `field` declares.
 fn stamped(model: &Model, table: &Table, name: &str) -> bool {
-    let declared = matches!(&model.storage, Storage::Document { types } if types.contains_key(&Symbol::from(name)));
+    let declared = matches!(&model.storage, Storage::Document { types, .. } if types.contains_key(&Symbol::from(name)));
     !declared && table.columns.iter().any(|c| c.name.as_str() == name)
 }
 

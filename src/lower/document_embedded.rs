@@ -65,7 +65,7 @@ pub(super) fn needs_a_collection(method: &str) -> bool {
     const OTHERS: &[&str] = &[
         "all", "first", "last", "count", "find", "find_by", "find_by!", "where", "create", "create!", "exists?", "empty?", "any?", "none?", "pluck", "pick", "distinct",
         "order", "limit", "offset", "ids", "each", "map", "to_a", "size", "length", "includes", "destroy_all", "delete_all", "update_all", "find_each",
-        "find_or_create_by", "find_or_create_by!", "find_or_initialize_by", "collection",
+        "find_or_create_by", "find_or_create_by!", "find_or_initialize_by", "collection", "create_indexes", "remove_indexes",
     ];
     // One can be made on its own.
     method != "new" && (OTHERS.contains(&method) || QUERIES.contains(&method) || super::document_criteria::LINKS.contains(&method) || super::document_queries::unmodeled(method, false))

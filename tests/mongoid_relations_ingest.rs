@@ -89,7 +89,7 @@ fn a_belongs_to_adds_its_key_where_it_is_declared() {
     let keys = table.columns.iter().filter(|c| c.name.as_str().ends_with("_id"));
     assert!(keys.clone().count() == 2 && keys.clone().all(|c| c.col_type == ColumnType::ObjectId && c.nullable));
     let car = app.models.iter().find(|m| m.name.0.as_str() == "Car").unwrap();
-    let Storage::Document { types } = &car.storage else { panic!("no document") };
+    let Storage::Document { types, .. } = &car.storage else { panic!("no document") };
     assert_eq!(types.iter().find(|(name, _)| name.as_str() == "train_id").map(|(_, ty)| *ty), Some(FieldType::ObjectId));
 }
 

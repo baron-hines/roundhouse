@@ -62,7 +62,36 @@ pub enum Storage {
     /// Documents of a MongoDB collection (`ingest::mongoid_model`): no SQL is written for one.
     /// Each field's declared type is kept, by column: `Time` and `DateTime` have one `ColumnType`, as
     /// `Array` and `Hash` do, but not one cast.
-    Document { types: IndexMap<Symbol, FieldType> },
+    Document {
+        types: IndexMap<Symbol, FieldType>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        indexes: Vec<DocumentIndex>,
+    },
+}
+
+/// An index a Mongoid document declares. Not one of its table's `Index`es, which are what SQL is written from and have
+/// neither a direction for each key nor MongoDB's options.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentIndex {
+    /// Each field by its path in the stored document, with the direction or the kind of its key.
+    pub keys: Vec<(String, IndexKey)>,
+    /// By the driver's names, in the order they are sent.
+    pub options: Vec<(Symbol, IndexOption)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IndexKey {
+    Ascending,
+    Descending,
+    /// `"2d"`, `"2dsphere"` or `"hashed"`.
+    Kind(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IndexOption {
+    Flag(bool),
+    Number(i64),
+    Text(String),
 }
 
 /// A Mongoid field's `type:`.

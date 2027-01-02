@@ -32,7 +32,7 @@
 
 use std::fmt::Write;
 
-use crate::dialect::{FieldType, MethodDef, MethodReceiver, Model};
+use crate::dialect::{DocumentIndex, FieldType, IndexKey, IndexOption, MethodDef, MethodReceiver, Model, Storage};
 use crate::ident::{ClassId, Symbol};
 use crate::lower::document_accessors::{
     field_type, ivar, parse, APPLY_FIXED_DEFAULTS, APPLY_LATE_DEFAULTS, CHANGED, HELD, KEEP, REMOVED, SETTLE, STORED, WRITTEN,
@@ -51,6 +51,9 @@ const ALL: &str = "_adapter_all";
 const FIND: &str = "_adapter_find_by_id";
 const COUNT: &str = "_adapter_count";
 const COLLECTION: &str = "collection";
+/// What builds the indexes a document declares, and what drops those its collection has.
+pub(crate) const CREATE_INDEXES: &str = "create_indexes";
+const REMOVE_INDEXES: &str = "remove_indexes";
 
 /// The documents a filter matches.
 pub(crate) const QUERY: &str = "__query";
@@ -76,6 +79,9 @@ pub(crate) fn query_answer(model: &ClassId, name: &str) -> Option<Ty> {
 pub(crate) fn register(model: &ClassId, info: &mut crate::analyze::ClassInfo) {
     for name in QUERIES {
         info.class_methods.insert(Symbol::from(name), query_answer(model, name).expect("a query's answer"));
+    }
+    for name in [CREATE_INDEXES, REMOVE_INDEXES] {
+        info.class_methods.entry(Symbol::from(name)).or_insert(Ty::Bool);
     }
     let codec = super::document_embedded::codec(model);
     info.class_methods.extend(codec.class_methods);
@@ -148,12 +154,55 @@ fn source(model: &Model, table: &Table) -> String {
     let class = model.name.0.as_str();
     line!("def self.{QUERY_BY}(filter, sort, skip, limit, asked)\n{DECODE}(MongoidQuery.find_by({class:?}, {collection:?}, filter, sort, skip, limit, asked))\nend");
     line!("def self.{QUERY_FIND}(filter, sort, skip, limit, id)\n{DECODE}(MongoidQuery.find({class:?}, {collection:?}, filter, sort, skip, limit, id))\nend");
-    let own = |m: &MethodDef| m.name.as_str() == COLLECTION && m.receiver == MethodReceiver::Class;
-    if !model.methods().any(own) && !model.scopes().any(|s| s.name.as_str() == COLLECTION) {
+    let own = |name: &str| {
+        model.methods().any(|m| m.name.as_str() == name && m.receiver == MethodReceiver::Class) || model.scopes().any(|s| s.name.as_str() == name)
+    };
+    if !own(COLLECTION) {
         line!("def self.{COLLECTION}\nMongoid::Store.collection({collection:?})\nend");
+    }
+    let declared = indexes(model);
+    if !own(CREATE_INDEXES) {
+        line!("def self.{CREATE_INDEXES}");
+        for index in declared {
+            line!("Mongoid::Store.create_index({collection:?}, {}, {})", keys(index), options(index));
+        }
+        line!("true\nend");
+    }
+    if !own(REMOVE_INDEXES) {
+        // Mongoid looks where the declared ones are kept, so with none it drops none.
+        let drop = if declared.is_empty() { String::new() } else { format!("Mongoid::Store.remove_indexes({collection:?})\n") };
+        line!("def self.{REMOVE_INDEXES}\n{drop}true\nend");
     }
     line!("end");
     src
+}
+
+/// The indexes `model` declares.
+pub(crate) fn indexes(model: &Model) -> &[DocumentIndex] {
+    match &model.storage {
+        Storage::Document { indexes, .. } => indexes,
+        Storage::Relational => &[],
+    }
+}
+
+fn keys(index: &DocumentIndex) -> String {
+    let key = |key: &IndexKey| match key {
+        IndexKey::Ascending => "1".to_string(),
+        IndexKey::Descending => "-1".to_string(),
+        IndexKey::Kind(kind) => format!("{kind:?}"),
+    };
+    let keys: Vec<_> = index.keys.iter().map(|(path, kind)| format!("{path:?} => {}", key(kind))).collect();
+    format!("{{ {} }}", keys.join(", "))
+}
+
+fn options(index: &DocumentIndex) -> String {
+    let option = |option: &IndexOption| match option {
+        IndexOption::Flag(flag) => flag.to_string(),
+        IndexOption::Number(number) => number.to_string(),
+        IndexOption::Text(text) => format!("{text:?}"),
+    };
+    let options: Vec<_> = index.options.iter().map(|(name, value)| format!("{name}: {}", option(value))).collect();
+    format!("{{ {} }}", options.join(", "))
 }
 
 fn signature(model: &Model, name: &str) -> Ty {
@@ -178,6 +227,7 @@ fn signature(model: &Model, name: &str) -> Ty {
         ALL => fn_sig(vec![], Ty::Array { elem: class(model.name.clone()).into() }),
         FIND => fn_sig(vec![(Symbol::from("id"), Ty::Untyped)], Ty::Union { variants: vec![class(model.name.clone()), Ty::Nil].into() }),
         COUNT => fn_sig(vec![], Ty::Int),
+        CREATE_INDEXES | REMOVE_INDEXES => fn_sig(vec![], Ty::Bool),
         COLLECTION => fn_sig(vec![], class(ClassId(Symbol::from("Mongo::Collection")))),
         _ => fn_sig(vec![(Symbol::from("doc"), document())], Ty::Nil),
     }

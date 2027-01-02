@@ -28,6 +28,9 @@ module MongoDriver
   def self.delete_all: (Mongo::Collection collection, Hash[String, untyped] filter) -> Integer
   def self.count: (Mongo::Collection collection, Hash[String, untyped] filter) -> Integer
   def self.distinct: (Mongo::Collection collection, String field, Hash[String, untyped] filter) -> Array[untyped]
+  def self.create_index: (Mongo::Collection collection, Hash[String, untyped] keys, Hash[Symbol, untyped] options) -> void
+  def self.remove_indexes: (Mongo::Collection collection) -> void
+  def self.drop_index: (Mongo::Collection collection, untyped keys) -> void
 end
 
 module BSON
@@ -80,6 +83,7 @@ module Mongo
     def count_documents: (?Hash[String | Symbol, untyped] filter, ?Hash[Symbol, untyped] options) -> Integer
     def distinct: (String | Symbol field_name, ?Hash[String | Symbol, untyped]? filter, ?Hash[Symbol, untyped] options) -> Array[untyped]
     def drop: (?Hash[Symbol, untyped] opts) -> (Mongo::Operation::Result | false)
+    def indexes: (?Hash[Symbol, untyped] options) -> Mongo::Index::View
 
     class View
       def sort: (Hash[String | Symbol, untyped] spec) -> Mongo::Collection::View
@@ -88,6 +92,14 @@ module Mongo
       # Returns nil here, and the cursor in the gem.
       def each: () { (BSON::Document) -> void } -> void
       def first: () -> BSON::Document?
+    end
+  end
+
+  module Index
+    class View
+      def create_one: (Hash[String, untyped] keys, ?Hash[Symbol, untyped] options) -> Mongo::Operation::Result
+      def drop_one: (untyped name) -> Mongo::Operation::Result
+      def each: () { (BSON::Document) -> void } -> void
     end
   end
 

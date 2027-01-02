@@ -40,7 +40,7 @@ const UNCOVERED: &[(&str, &[&str])] = &[
     // ActiveRecord's would run the block with no transaction about it.
     ("Mongoid transaction", &["transaction", "with_session"]),
     ("Mongoid storage options", &["with"]),
-    ("Mongoid index", &["index", "create_indexes", "remove_indexes", "remove_undefined_indexes"]),
+    ("Mongoid index", &["index", "remove_undefined_indexes"]),
 ];
 
 /// The query methods whose String argument is SQL.
