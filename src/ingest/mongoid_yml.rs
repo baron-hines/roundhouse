@@ -15,7 +15,8 @@
 //! dropped option would be a connection that is not the one the file asks
 //! for. The options allowed are those of the file `rails generate
 //! mongoid:config` writes: a `read:` preference of `primary`, which is the
-//! driver's own, and `max_pool_size:` beside `hosts:`.
+//! driver's own, and `max_pool_size:` beside `hosts:`; and those for TLS that
+//! both drivers have ([`TLS_FLAGS`], `ssl_ca_cert:`).
 //!
 //! No message quotes a value, as a URI may hold a password, nor a key that is
 //! none of Mongoid's: a value set in the wrong place is one.
@@ -28,7 +29,7 @@ use serde_yaml_ng::{Mapping, Value};
 use super::cable_yml::{erb_index, mark_erb, marker};
 use super::database_yml::{control_tag, key_offset};
 use super::util::{constant_path_of, string_value};
-use crate::app::{MongoidClient, MongoidConfig, MongoidRefusal, MongoidServer, RedisSetting};
+use crate::app::{MongoidClient, MongoidConfig, MongoidRefusal, MongoidServer, MongoidTlsOption, RedisSetting};
 use crate::span::{FileId, Span};
 
 /// The file as `text`, with refusals located in `file`.
@@ -81,7 +82,7 @@ pub(crate) fn parse(text: &str, file: FileId) -> MongoidConfig {
         if !refused.is_empty() {
             out.refusals.push(MongoidRefusal { span, detail: format!("`{env}` in config/mongoid.yml: {}", refused.join("; ")) });
         }
-        out.clients.extend(server.map(|server| MongoidClient { env, span, server }));
+        out.clients.extend(server.map(|(server, tls)| MongoidClient { env, span, server, tls }));
     }
     out
 }
@@ -116,7 +117,7 @@ fn merged(value: Value) -> Option<Value> {
 }
 
 /// The server of an environment's default client, or why there is none.
-fn client(section: &Value, reader: &Reader<'_>, refused: &mut Vec<String>) -> Option<MongoidServer> {
+fn client(section: &Value, reader: &Reader<'_>, refused: &mut Vec<String>) -> Option<(MongoidServer, Vec<(String, MongoidTlsOption)>)> {
     let before = refused.len();
     let Value::Mapping(section) = section else {
         refused.push("it has no `clients`".to_string());
@@ -144,16 +145,16 @@ fn client(section: &Value, reader: &Reader<'_>, refused: &mut Vec<String>) -> Op
         refused.push("it has no `clients.default`".to_string());
         return None;
     };
-    let mut max_pool_size = None;
+    let (mut max_pool_size, mut tls) = (None, Vec::new());
     for (key, value) in default {
         match key.as_str() {
             Some("uri" | "hosts" | "database") => {}
-            Some("options") => max_pool_size = options(value, default.contains_key("uri"), refused),
+            Some("options") => (max_pool_size, tls) = options(value, default.contains_key("uri"), reader, refused),
             _ => refused.push(not_supported("clients.default", key)),
         }
     }
     let server = server(default, reader, max_pool_size, refused);
-    if refused.len() > before { None } else { server }
+    if refused.len() > before { None } else { server.map(|server| (server, tls)) }
 }
 
 fn server(default: &Mapping, reader: &Reader<'_>, max_pool_size: Option<u32>, refused: &mut Vec<String>) -> Option<MongoidServer> {
@@ -208,15 +209,18 @@ fn server(default: &Mapping, reader: &Reader<'_>, max_pool_size: Option<u32>, re
 /// What a host can't have in a URI. A UNIX socket's path is one of those.
 const NOT_IN_A_HOST: [char; 6] = ['/', '@', '?', '#', ',', '%'];
 
-/// `clients.default.options`, the driver's own for the client; the size its pool may grow to.
-fn options(options: &Value, uri: bool, refused: &mut Vec<String>) -> Option<u32> {
+/// The driver's options for TLS that are on or off.
+const TLS_FLAGS: [&str; 4] = ["ssl", "ssl_verify", "ssl_verify_certificate", "ssl_verify_hostname"];
+
+/// `clients.default.options`, the driver's own for the client: the size its pool may grow to, and those for TLS.
+fn options(options: &Value, uri: bool, reader: &Reader<'_>, refused: &mut Vec<String>) -> (Option<u32>, Vec<(String, MongoidTlsOption)>) {
     let Value::Mapping(options) = options else {
         if !options.is_null() {
             refused.push("`clients.default.options` is not a mapping".to_string());
         }
-        return None;
+        return (None, Vec::new());
     };
-    let mut size = None;
+    let (mut size, mut tls) = (None, Vec::new());
     for (key, value) in options {
         match key.as_str() {
             Some("read") if value.as_mapping().is_some_and(|read| read.len() == 1 && read.get("mode").and_then(Value::as_str).is_some_and(|mode| mode.trim_start_matches(':') == "primary")) => {}
@@ -226,10 +230,19 @@ fn options(options: &Value, uri: bool, refused: &mut Vec<String>) -> Option<u32>
                 Some(n) => size = Some(n),
                 None => refused.push("`clients.default.options.max_pool_size` is not a number written out".to_string()),
             },
+            Some(name) if TLS_FLAGS.contains(&name) => match value.as_bool() {
+                Some(flag) => tls.push((name.to_string(), MongoidTlsOption::Flag(flag))),
+                // The driver would take the text of a variable, "false" too, for true.
+                None => refused.push(format!("`clients.default.options.{name}` is not true or false written out")),
+            },
+            Some(name @ "ssl_ca_cert") => match reader.value(value) {
+                Some(path) => tls.push((name.to_string(), MongoidTlsOption::Path(path))),
+                None => refused.push("`clients.default.options.ssl_ca_cert` is not read: it may be text, `ENV[\"NAME\"]`, `ENV.fetch(\"NAME\")` with or without a default, and `Rails.env`".to_string()),
+            },
             _ => refused.push(not_supported("clients.default.options", key)),
         }
     }
-    size
+    (size, tls)
 }
 
 /// Refuses each key of a group nothing here reads, or the group itself when it is no mapping.
@@ -384,11 +397,36 @@ fn uri_options(list: &str) -> impl Iterator<Item = &'static str> {
     names.split_whitespace()
 }
 
+/// Whether any client asks for TLS in what the file writes out, the default beside a variable among it: then the Spinel
+/// tree is built with it, and its program links libssl. What only a variable's value asks for is not seen here, so a
+/// file whose whole URI is in one says `ssl: true` in the client's options.
+pub(crate) fn asks_for_tls(config: &MongoidConfig) -> bool {
+    config.clients.iter().any(|client| {
+        if client.tls.iter().any(|(name, value)| name == "ssl" && *value == MongoidTlsOption::Flag(true)) {
+            return true;
+        }
+        let MongoidServer::Uri(parts) = &client.server else { return false };
+        let uri: String = parts
+            .iter()
+            .map(|part| match part {
+                RedisSetting::Literal(text) | RedisSetting::EnvFetch { default: Some(text), .. } => text,
+                _ => "\0",
+            })
+            .collect();
+        let options = uri.split_once('?').map_or("", |(_, options)| options);
+        uri.starts_with("mongodb+srv://")
+            || options.split('&').filter_map(|option| option.split_once('=')).any(|(name, value)| {
+                (name.eq_ignore_ascii_case("tls") || name.eq_ignore_ascii_case("ssl")) && !value.eq_ignore_ascii_case("false")
+            })
+    })
+}
+
 /// What a client asks for that the Spinel tree would not do, where the file writes it out, and whether that is only a
 /// warning. The emitted `MongoidSpinelUri.check` asks the same of the whole URI when the app boots, a variable's value
 /// and the default beside it among it: that default is no setting of an app that always has the variable.
 pub(crate) fn spinel_gaps(config: &MongoidConfig) -> Vec<(Span, bool, String)> {
     let mut out = Vec::new();
+    let tls = asks_for_tls(config);
     for client in &config.clients {
         let mut gap = |warning: bool, detail: &str| out.push((client.span, warning, format!("`{}` in config/mongoid.yml: {detail}", client.env)));
         let parts = match &client.server {
@@ -403,9 +441,7 @@ pub(crate) fn spinel_gaps(config: &MongoidConfig) -> Vec<(Span, bool, String)> {
         // No name has this in it, so an option that is not all written out is left to the boot.
         const VARIABLE: &str = "\0";
         let uri: String = parts.iter().map(|part| if let RedisSetting::Literal(text) = part { text } else { VARIABLE }).collect();
-        if uri.starts_with("mongodb+srv://") {
-            gap(false, "`clients.default.uri` is mongodb+srv://, which is not supported on the spinel target yet");
-        }
+        let srv = uri.starts_with("mongodb+srv://");
         let options = uri.split_once('?').map_or("", |(_, options)| options);
         for (name, value) in options.split('&').filter_map(|option| option.split_once('=')) {
             if name.contains(VARIABLE) {
@@ -416,8 +452,12 @@ pub(crate) fn spinel_gaps(config: &MongoidConfig) -> Vec<(Span, bool, String)> {
             if name.eq_ignore_ascii_case("maxPoolSize") {
                 gap(true, "`maxPoolSize` in `clients.default.uri` has no effect on the spinel target: each process has one connection");
             } else if let Some(name) = known("TLS") {
-                if !(matches!(name, "tls" | "ssl") && is(&["false"])) {
-                    gap(false, &format!("`{name}` in `clients.default.uri`: TLS is not supported on the spinel target yet"));
+                if !tls && !(matches!(name, "tls" | "ssl") && is(&["false"])) {
+                    gap(false, &format!("`{name}` in `clients.default.uri` is for TLS, which the client doesn't ask for: `ssl: true` in its options does"));
+                }
+            } else if let Some(name) = known("SRV") {
+                if !srv {
+                    gap(false, &format!("`{name}` in `clients.default.uri` is for a mongodb+srv:// URI"));
                 }
             } else if let Some(name) = known("SKIPPED") {
                 if !(name == "readPreference" && is(&["primary"])) {
@@ -554,7 +594,10 @@ mod tests {
         let hosts = |settings: &str| default_client(&format!("      hosts: [db]\n      database: app\n{settings}"));
         let section = |settings: &str| format!("{}{settings}", client(""));
         for (text, named) in [
-            (client("      options:\n        ssl: true\n"), "`clients.default.options.ssl`"),
+            (client("      options:\n        ssl: \"true\"\n"), "`clients.default.options.ssl` is not true or false"),
+            (client("      options:\n        ssl_verify: <%= ENV['V'] %>\n"), "`clients.default.options.ssl_verify` is not true or false"),
+            (client("      options:\n        ssl_ca_cert: 1\n"), "`clients.default.options.ssl_ca_cert`"),
+            (client("      options:\n        ssl_cert: client.pem\n"), "`clients.default.options.ssl_cert`"),
             (client("      options:\n        read:\n          mode: :secondary\n"), "`clients.default.options.read`"),
             (client("      options:\n        read:\n          mode: :primary\n          tag_sets: []\n"), "`clients.default.options.read`"),
             (client("      options:\n        max_pool_size: 5\n"), "`clients.default.options.max_pool_size`"),
@@ -612,7 +655,7 @@ mod tests {
     fn a_refusal_is_its_own_environments() {
         let read = read(concat!(
             "development:\n  clients:\n    default:\n      uri: mongodb://db/dev\n",
-            "production:\n  clients:\n    default:\n      uri: mongodb://db/app\n      options:\n        ssl: true\n",
+            "production:\n  clients:\n    default:\n      uri: mongodb://db/app\n      options:\n        ssl_key: x\n",
         ));
         assert_eq!(read.clients.iter().map(|c| c.env.as_str()).collect::<Vec<_>>(), ["development"]);
         assert_eq!(read.refusals.len(), 1);
@@ -647,11 +690,10 @@ mod tests {
             spinel_gaps(&read)
         };
         for (uri, named) in [
-            ("mongodb+srv://u:s3cret@db/app", "mongodb+srv://, which is not supported on the spinel target yet"),
-            ("mongodb+srv://u:<%= ENV['P'] %>@db/app", "mongodb+srv://, which is not supported on the spinel target yet"),
-            ("mongodb://db/app?tls=true", "`tls` in `clients.default.uri`: TLS"),
-            ("mongodb://db/app?SSL=true", "`ssl` in `clients.default.uri`: TLS"),
-            ("mongodb://db/app?tlsCAFile=s3cret", "`tlsCAFile`"),
+            ("mongodb+srv://u:s3cret@db.example.net/app?w=1", "`w`"),
+            ("mongodb://db/app?tlsCAFile=s3cret", "`tlsCAFile` in `clients.default.uri` is for TLS"),
+            ("mongodb://db/app?tls=true&tlsCertificateKeyFile=s3cret", "`tlsCertificateKeyFile`"),
+            ("mongodb://db/app?srvMaxHosts=2", "`srvMaxHosts` in `clients.default.uri` is for a mongodb+srv:// URI"),
             ("mongodb://<%= ENV['H'] %>/app?w=<%= ENV['W'] %>", "`w`"),
             ("mongodb://db/app?w=1", "`w`"),
             ("mongodb://db/app?readPreference=secondary", "`readPreference`"),
@@ -674,6 +716,8 @@ mod tests {
             "mongodb://u:p@a,b:1/app?replicaSet=rs&authSource=admin&appName=x&connectTimeoutMS=1&socketTimeoutMS=1&directConnection=false",
             "mongodb://db/app?tls=false&ssl=FALSE&readPreference=primary&authMechanism=SCRAM-SHA-256&loadBalanced=false",
             "mongodb://db/app?tls=<%= ENV['TLS'] %>&<%= ENV['OPTION'] %>=1",
+            "mongodb://db/app?TLS=true&tlsCAFile=ca.pem&tlsInsecure=false&tlsAllowInvalidCertificates=false&tlsAllowInvalidHostnames=false",
+            "mongodb+srv://u:<%= ENV['P'] %>@db.example.net/app?srvMaxHosts=2&srvServiceName=mongo",
             "<%= ENV.fetch('MONGODB_URI', 'mongodb+srv://db/app?w=1') %>",
         ] {
             assert_eq!(gaps(uri), [], "{uri}");
@@ -682,5 +726,41 @@ mod tests {
         assert!(pool.len() == 1 && pool[0].1 && pool[0].2.contains("`maxPoolSize`"), "{pool:?}");
         let pool = spinel_gaps(&read(&default_client("      hosts: [db]\n      database: app\n      options:\n        max_pool_size: 5\n")));
         assert!(pool.len() == 1 && pool[0].1 && pool[0].2.contains("`clients.default.options.max_pool_size`"), "{pool:?}");
+    }
+
+    #[test]
+    fn the_options_for_tls_are_kept() {
+        let client = read(&default_client(concat!(
+            "      uri: <%= ENV['U'] %>\n      options:\n        ssl_ca_cert: <%= ENV['CA'] %>/ca.pem\n",
+            "        ssl: true\n        ssl_verify_hostname: false\n",
+        )));
+        assert_eq!(client.refusals, []);
+        let flag = |name: &str, on: bool| (name.to_string(), MongoidTlsOption::Flag(on));
+        let path = MongoidTlsOption::Path(vec![RedisSetting::Env("CA".to_string()), literal("/ca.pem")]);
+        assert_eq!(client.clients[0].tls, [("ssl_ca_cert".to_string(), path), flag("ssl", true), flag("ssl_verify_hostname", false)]);
+    }
+
+    /// Only an app that asks for TLS is built with it.
+    #[test]
+    fn what_asks_for_tls() {
+        let asks = |settings: &str| asks_for_tls(&read(&default_client(settings)));
+        for uri in [
+            "mongodb+srv://db.example.net/app",
+            "mongodb+srv://<%= ENV['HOST'] %>/app",
+            "mongodb://db/app?TLS=true",
+            "mongodb://db/app?ssl=<%= ENV['SSL'] %>",
+            "<%= ENV.fetch('U', 'mongodb+srv://db.example.net/app') %>",
+        ] {
+            assert!(asks(&format!("      uri: \"{uri}\"\n")), "{uri}");
+        }
+        assert!(asks("      uri: <%= ENV['U'] %>\n      options:\n        ssl: true\n"));
+        assert!(asks("      hosts: [db]\n      database: app\n      options:\n        ssl: true\n"));
+        for settings in [
+            "      uri: <%= ENV['U'] %>\n",
+            "      uri: mongodb://db/app?tls=false\n",
+            "      uri: <%= ENV['U'] %>\n      options:\n        ssl: false\n        ssl_ca_cert: ca.pem\n",
+        ] {
+            assert!(!asks(settings), "{settings}");
+        }
     }
 }

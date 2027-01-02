@@ -16,7 +16,7 @@
 //!   once loaded.
 //! - `loads.expected`: what a field reads from a value of another type.
 //!
-//!   SPINEL_MONGO_REPO=https://github.com/baron-hines/spinel-mongo SPINEL_MONGO_REF=v0.3.1 \
+//!   SPINEL_MONGO_REPO=https://github.com/baron-hines/spinel-mongo SPINEL_MONGO_REF=v0.3.3 \
 //!   cargo test --test mongoid_codec_runtime
 //!
 //! No server is needed, but CRuby needs the `bcrypt` gem beside `mongo`. Without `mongo`, Spinel or the two SPINEL_MONGO

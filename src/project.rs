@@ -8880,7 +8880,7 @@ at_exit { Db.exec(\"DROP SCHEMA IF EXISTS \" + TEST_SCHEMA + \" CASCADE\") }\n";
 }
 
 /// spin.toml's line for the driver. `.forgejo/workflows/mongoid.yml` tests with the same one.
-const SPINEL_MONGO: &str = "mongo = { git = \"https://github.com/baron-hines/spinel-mongo\", ref = \"v0.3.1\" }";
+const SPINEL_MONGO: &str = "mongo = { git = \"https://github.com/baron-hines/spinel-mongo\", ref = \"v0.3.3\" }";
 
 /// The tree of an app whose models are Mongoid's (`lower::documents::is_document_app`): its documents are in MongoDB,
 /// behind `Mongoid::Store`, on the mongo gem in the Ruby tree and on spinel-mongo in the Spinel one, which `spin_shape`
@@ -8933,10 +8933,16 @@ fn apply_mongoid_tree(files: &mut Vec<(String, String)>, app: &App, target: Requ
         .filter(|name| config.contains(&format!("def self.{name}(")))
         .map(|name| format!("  def self.{name}: (String text) -> String\n"))
         .collect();
+    let options = if config.contains("def self.options(") { "  def self.options: (String env) -> Hash[Symbol, untyped]\n" } else { "" };
     files.push(("config/mongoid.rb".to_string(), config));
+    files.push(("config/mongoid_indexes.rb".to_string(), mongoid_indexes(app)));
+    files.push((
+        "sig/config/mongoid_indexes.rbs".to_string(),
+        "module MongoidIndexes\n  def self.create: () -> nil\n  def self.remove: () -> nil\nend\n".to_string(),
+    ));
     files.push((
         "sig/config/mongoid.rbs".to_string(),
-        format!("module MongoidConfig\n  def self.uri: (String env) -> String?\n  def self.configure: (String env) -> nil\n{checks}end\n"),
+        format!("module MongoidConfig\n  def self.uri: (String env) -> String?\n{options}  def self.configure: (String env) -> nil\n{checks}end\n"),
     ));
 
     // Each cut runs from the first text to the second, which stays.
@@ -8952,7 +8958,7 @@ fn apply_mongoid_tree(files: &mut Vec<(String, String)>, app: &App, target: Requ
     // Before the models, whose class bodies may ask for the store, and after the runtime that knows `Rails.env`.
     const MODELS: &str = "require_relative \"app/models\"\n";
     let on_ruby = if target == RequireTarget::Spinel { "" } else { "require_relative \"runtime/mongoid/document_cruby\"\n" };
-    cut("boot.rb", MODELS, "", &format!("require_relative \"runtime/mongoid/document\"\n{on_ruby}require_relative \"config/mongoid\"\nMongoidConfig.configure(Rails.env.to_s)\n{MODELS}"))?;
+    cut("boot.rb", MODELS, "", &format!("require_relative \"runtime/mongoid/document\"\n{on_ruby}require_relative \"config/mongoid\"\nMongoidConfig.configure(Rails.env.to_s)\n{MODELS}require_relative \"config/mongoid_indexes\"\n"))?;
     cut(
         "main.rb",
         "  # First-time setup. Idempotent:",
@@ -9018,16 +9024,20 @@ fn apply_mongoid_tree(files: &mut Vec<(String, String)>, app: &App, target: Requ
                 "",
                 "      when Symbol then value.to_s\n      when BSON::ObjectId, BSON::Decimal128 then value.to_s\n",
             )?;
-            cut("main.rb", "if command == \"db:migrate\" || command == \"db:prepare\"\n", "    binding_arg = \"\"\n", "if command == \"db:migrate\" || command == \"db:prepare\" || command == \"db:seed\"\n\
+            cut("main.rb", "if command == \"db:migrate\" || command == \"db:prepare\"\n", "    binding_arg = \"\"\n", "if command == \"db:migrate\" || command == \"db:prepare\" || command == \"db:seed\" || command == \"db:mongoid:create_indexes\" || command == \"db:mongoid:remove_indexes\"\n\
                  \x20     Main.connect_default_adapter!\n\
                  \x20     if command == \"db:seed\"\n\
                  \x20       Rails.application.load_seed\n\
+                 \x20     elsif command == \"db:mongoid:create_indexes\"\n\
+                 \x20       MongoidIndexes.create\n\
+                 \x20     elsif command == \"db:mongoid:remove_indexes\"\n\
+                 \x20       MongoidIndexes.remove\n\
                  \x20     else\n\
                  \x20       puts command + \": nothing to do, MongoDB has no schema\"\n\
                  \x20     end\n\
                  \x20     exit(0)\n\
                  \x20   end\n")?;
-            cut("main.rb", " db:migrate | db:prepare\"\n", "", " db:seed\"\n")?;
+            cut("main.rb", " db:migrate | db:prepare\"\n", "", " db:seed | db:mongoid:create_indexes | db:mongoid:remove_indexes\"\n")?;
             cut(
                 "main.rb",
                 "        puts \"  SQLite file:",
@@ -9074,12 +9084,36 @@ fn apply_mongoid_tree(files: &mut Vec<(String, String)>, app: &App, target: Requ
                  \x20 desc \"Nothing to do: MongoDB has no schema\"\n\
                  \x20 task :migrate\n\n\
                  \x20 desc \"Nothing to do: MongoDB has no schema\"\n\
-                 \x20 task :prepare\n\
+                 \x20 task :prepare\n\n\
+                 \x20 namespace :mongoid do\n\
+                 \x20   desc \"Build the indexes the models declare\"\n\
+                 \x20   task :create_indexes do\n\
+                 \x20     sh \"bundle exec ruby -r ./main -e 'Main.connect_default_adapter!; MongoidIndexes.create'\"\n\
+                 \x20   end\n\n\
+                 \x20   desc \"Drop every index of the collections whose models declare some\"\n\
+                 \x20   task :remove_indexes do\n\
+                 \x20     sh \"bundle exec ruby -r ./main -e 'Main.connect_default_adapter!; MongoidIndexes.remove'\"\n\
+                 \x20   end\n\
+                 \x20 end\n\
                  end\n\n",
             )?;
         }
     }
     Ok(())
+}
+
+/// What Mongoid's `db:mongoid:create_indexes` and `db:mongoid:remove_indexes` do: ask each model that declares an index.
+fn mongoid_indexes(app: &App) -> String {
+    let declaring = app.models.iter().filter(|m| !crate::lower::mongoid_codec::indexes(m).is_empty());
+    let names: Vec<&str> = declaring.map(|m| m.name.0.as_str()).collect();
+    let each = |method: &str| names.iter().map(|name| format!("    {name}.{method}\n")).collect::<String>();
+    format!(
+        "# frozen_string_literal: true\n\
+         # The indexes the models declare. Nothing builds them but db:mongoid:create_indexes.\n\
+         module MongoidIndexes\n  def self.create\n{}    nil\n  end\n\n  def self.remove\n{}    nil\n  end\nend\n",
+        each("create_indexes"),
+        each("remove_indexes")
+    )
 }
 
 /// Drops what mongoid/document.rbs declares again from the other signatures of `ActiveRecord::Base` and its `Relation`:
@@ -9112,7 +9146,7 @@ fn document_signatures(files: &mut [(String, String)], target: RequireTarget) ->
 /// environment variable stays one, read when `boot.rb` calls `configure`. An environment without a client has none
 /// here, as it has none in Mongoid, and the store says so when it is first asked for something.
 fn mongoid_config(app: &App, target: RequireTarget) -> String {
-    use crate::app::{MongoidServer, RedisSetting};
+    use crate::app::{MongoidServer, MongoidTlsOption, RedisSetting};
     // What has a meaning of its own in a URI, in a database's name: `%` first, which the others are written with.
     const IN_A_URI: [(&str, &str); 6] = [("%", "%25"), ("?", "%3F"), ("#", "%23"), ("/", "%2F"), (":", "%3A"), ("@", "%40")];
     use crate::emit::ruby::expr::ruby_str_literal;
@@ -9131,7 +9165,7 @@ fn mongoid_config(app: &App, target: RequireTarget) -> String {
         _ => None,
     };
     let (mut any_host, mut any_database) = (false, false);
-    let mut arms = String::new();
+    let (mut arms, mut option_arms) = (String::new(), String::new());
     for client in app.mongoid.iter().flat_map(|config| &config.clients) {
         let mut parts = Vec::new();
         match &client.server {
@@ -9154,8 +9188,26 @@ fn mongoid_config(app: &App, target: RequireTarget) -> String {
             }
         }
         arms.push_str(&format!("    when {} then {}\n", ruby_str_literal(&client.env), parts.join(" + ")));
+        let options: Vec<String> = client
+            .tls
+            .iter()
+            .map(|(name, option)| match option {
+                MongoidTlsOption::Flag(on) => format!("{name}: {on}"),
+                MongoidTlsOption::Path(path) => format!("{name}: {}", value(path)),
+            })
+            .collect();
+        if !options.is_empty() {
+            option_arms.push_str(&format!("    when {} then {{ {} }}\n", ruby_str_literal(&client.env), options.join(", ")));
+        }
     }
     let uri = if arms.is_empty() { "    nil\n".to_string() } else { format!("    case env\n{arms}    end\n") };
+    let (options, with_options) = match option_arms.as_str() {
+        "" => (String::new(), ""),
+        arms => (
+            format!("\n  # What the client's `options` ask of the driver, for TLS.\n  def self.options(env)\n    case env\n{arms}    else {{}}\n    end\n  end\n"),
+            ", MongoidConfig.options(env)",
+        ),
+    };
     let logger = match target {
         // spinel-mongo logs nothing.
         RequireTarget::Spinel => "",
@@ -9187,7 +9239,11 @@ fn mongoid_config(app: &App, target: RequireTarget) -> String {
         ));
     }
     let (require, check) = match target {
-        RequireTarget::Spinel => ("require_relative \"../runtime/mongoid/spinel_uri\"\n", "    MongoidSpinelUri.check(uri)\n"),
+        // The driver's TLS is a file of its own, as what requires it links libssl.
+        RequireTarget::Spinel if app.mongoid.as_ref().is_some_and(crate::ingest::mongoid_yml::asks_for_tls) => {
+            ("require \"mongo/tls\"\nrequire_relative \"../runtime/mongoid/spinel_uri\"\n", "    MongoidSpinelUri.check(uri, true)\n")
+        }
+        RequireTarget::Spinel => ("require_relative \"../runtime/mongoid/spinel_uri\"\n", "    MongoidSpinelUri.check(uri, false)\n"),
         RequireTarget::RubyFamily => ("", ""),
     };
     format!(
@@ -9201,12 +9257,13 @@ fn mongoid_config(app: &App, target: RequireTarget) -> String {
          \x20 def self.uri(env)\n\
          {uri}\
          \x20 end\n\
+         {options}\
          \n\
          \x20 def self.configure(env)\n\
          \x20   uri = MongoidConfig.uri(env)\n\
          \x20   return nil if uri.nil?\n\
          {check}\
-         \x20   Mongoid::Store.configure(uri)\n\
+         \x20   Mongoid::Store.configure(uri{with_options})\n\
          \x20   nil\n\
          \x20 end\n\
          {checks}\

@@ -16,7 +16,7 @@
 //! Mongoid 9.1.1 and mongo 2.26.0, on a host in UTC. Record it again rather
 //! than edit it.
 //!
-//!   SPINEL_MONGO_REPO=https://github.com/baron-hines/spinel-mongo SPINEL_MONGO_REF=v0.3.1 \
+//!   SPINEL_MONGO_REPO=https://github.com/baron-hines/spinel-mongo SPINEL_MONGO_REF=v0.3.3 \
 //!   cargo test --test mongoid_cast_runtime
 //!
 //! No server is needed. Without the gem, Spinel or the two SPINEL_MONGO

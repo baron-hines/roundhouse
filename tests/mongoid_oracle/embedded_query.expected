@@ -1,0 +1,141 @@
+Recorded by embedded_query.rb. Don't edit.
+
+== conditions
+  sends insert parcels {_id: id1, name: "conditions", inspections: [{_id: id2, inspector: "cy", score: 5, ok: true, on: a time, tags: ["a", "b"]}, {_id: id3, inspector: "abe", score: 9, ok: false, on: a time, tags: ["b"]}, {_id: id4, inspector: "bob", score: 2, ok: true}, {_id: id5, inspector: "dot", ok: false, tags: []}, {_id: id6, inspector: "abe", score: 5, on: a time}]}
+  sends find parcels {name: "conditions"}
+  one: abe,abe
+  two: abe
+  none: []
+  cast: cy,abe
+  nil: dot
+  a boolean: cy,bob
+  a date: abe
+  one of a list: cy,abe
+  a whole list: abe
+  gt: abe
+  gte: cy,abe,abe
+  lt: bob
+  lte: cy,bob,abe
+  ne: abe,bob,dot
+  in: cy,dot
+  nin: abe,bob,abe
+  in, with nil: bob,dot
+  between: cy,abe
+  a method's: abe
+  chained: abe
+  the same field twice: []
+  by id: abe
+
+== order
+  sends insert parcels {_id: id1, name: "order", inspections: [{_id: id2, inspector: "cy", score: 5, ok: true, on: a time, tags: ["a", "b"]}, {_id: id3, inspector: "abe", score: 9, ok: false, on: a time, tags: ["b"]}, {_id: id4, inspector: "bob", score: 2, ok: true}, {_id: id5, inspector: "dot", ok: false, tags: []}, {_id: id6, inspector: "abe", score: 5, on: a time}]}
+  sends find parcels {name: "order"}
+  up: abe,abe,bob,cy,dot
+  down: dot,cy,bob,abe,abe
+  nil up: bob,cy,abe,abe,dot
+  nil down: dot,abe,cy,abe,bob
+  by two: abe,abe,bob,cy,dot
+  one after the other: dot,abe,abe,cy,bob
+  a boolean: false,false,true,true,nil
+  a date: 2026-01-01,2026-02-01,2026-03-01,,
+  with conditions: abe,abe,cy,bob
+  the list is as it was: cy,abe,bob,dot,abe
+
+== pages
+  sends insert parcels {_id: id1, name: "pages", inspections: [{_id: id2, inspector: "cy", score: 5, ok: true, on: a time, tags: ["a", "b"]}, {_id: id3, inspector: "abe", score: 9, ok: false, on: a time, tags: ["b"]}, {_id: id4, inspector: "bob", score: 2, ok: true}, {_id: id5, inspector: "dot", ok: false, tags: []}, {_id: id6, inspector: "abe", score: 5, on: a time}]}
+  sends find parcels {name: "pages"}
+  limit: cy,abe
+  skip: dot,abe
+  both: abe,bob
+  sorted: abe,bob
+  too far: []
+  limit 0: []
+  first after one: cy 2
+  last of two: abe 3
+  counts: 4 5 5 2
+  exists: false true false
+  pluck: ["cy", "abe", "bob", "dot", "abe"]
+  distinct: ["cy", "abe", "bob", "dot"]
+  find_by: 9
+  a string: cy,abe
+
+== answers
+  sends insert parcels {_id: id1, name: "answers", inspections: [{_id: id2, inspector: "cy", score: 5, ok: true, on: a time, tags: ["a", "b"]}, {_id: id3, inspector: "abe", score: 9, ok: false, on: a time, tags: ["b"]}, {_id: id4, inspector: "bob", score: 2, ok: true}, {_id: id5, inspector: "dot", ok: false, tags: []}, {_id: id6, inspector: "abe", score: 5, on: a time}]}
+  sends find parcels {name: "answers"}
+  first: cy true
+  last: abe true
+  first, sorted: abe
+  last, sorted: cy
+  first 2: cy,abe
+  last 2: abe,abe
+  count: 3 3 3
+  count of a page: 1 3
+  exists: true false
+  empty: false true
+  any: true false
+  pluck: ["cy", "abe", "abe"]
+  pluck two: [["cy", 5], ["abe", 9], ["abe", 5]]
+  pluck of the list: [5, 9, 2, nil, 5]
+  distinct: ["cy", "abe", "bob", "dot"] [5, 9]
+  find_by: 2
+  find: cy
+  a scope: cy,abe,abe
+  a scope of some: abe,abe
+  a class method: abe,abe
+  each: 0cy,1abe,2abe
+  exists with conditions: true false
+  exists by id: true
+  include: true false
+  the same documents: true
+  find_by of none: message: Document not found for class Inspection with attributes {inspector: "nobody"}. summary: When calling Inspection.find_by with a hash of attributes, all attributes provided must match a document in the database or this error will be raised. resolution: Search for attributes that are in the database or set the Mongoid.raise_not_found_error configuration option to false, which will cause nil to be returned instead of raising this error.
+
+== unsaved
+  sends insert parcels {_id: id1, name: "unsaved", inspections: [{_id: id2, inspector: "cy", score: 5, ok: true, on: a time, tags: ["a", "b"]}, {_id: id3, inspector: "abe", score: 9, ok: false, on: a time, tags: ["b"]}, {_id: id4, inspector: "bob", score: 2, ok: true}, {_id: id5, inspector: "dot", ok: false, tags: []}, {_id: id6, inspector: "abe", score: 5, on: a time}]}
+  sends find parcels {name: "unsaved"}
+  found: abe,new
+  counted: 2 5
+  by what it is now: cy
+  made before: new
+  before: cy,abe,bob,abe
+  sends update parcels {_id: id1} {$pull: {inspections: {_id: id2}}}
+  after one left and one came: cy,abe,bob,abe
+  after one changed: cy,abe,bob,abe 4 3
+
+== changed
+  sends insert parcels {_id: id1, name: "changed", inspections: [{_id: id2, inspector: "cy", score: 5, ok: true, on: a time, tags: ["a", "b"]}, {_id: id3, inspector: "abe", score: 9, ok: false, on: a time, tags: ["b"]}, {_id: id4, inspector: "bob", score: 2, ok: true}, {_id: id5, inspector: "dot", ok: false, tags: []}, {_id: id6, inspector: "abe", score: 5, on: a time}]}
+  sends find parcels {name: "changed"}
+  sends update parcels {_id: id1, inspections._id: id4} {$set: {inspections.$.score: 3}}
+  saved: true 3
+  stored {_id: id1, name: "changed", inspections: [{_id: id2, inspector: "cy", score: 5, ok: true, on: a time, tags: ["a", "b"]}, {_id: id3, inspector: "abe", score: 9, ok: false, on: a time, tags: ["b"]}, {_id: id4, inspector: "bob", score: 3, ok: true}, {_id: id5, inspector: "dot", ok: false, tags: []}, {_id: id6, inspector: "abe", score: 5, on: a time}]}
+
+== deleted
+  sends insert parcels {_id: id1, name: "deleted", inspections: [{_id: id2, inspector: "cy", score: 5, ok: true, on: a time, tags: ["a", "b"]}, {_id: id3, inspector: "abe", score: 9, ok: false, on: a time, tags: ["b"]}, {_id: id4, inspector: "bob", score: 2, ok: true}, {_id: id5, inspector: "dot", ok: false, tags: []}, {_id: id6, inspector: "abe", score: 5, on: a time}]}
+  sends find parcels {name: "deleted"}
+  sends update parcels {_id: id1} {$pull: {inspections: {_id: {$in: [id3, id6]}}}}
+  delete_all: 2 cy,bob,dot
+  sends update parcels {_id: id1} {$set: {inspections: []}}
+  of none: 0
+  sends update parcels {_id: id1} {$pullAll: {inspections: [{_id: id4, inspector: "bob", score: 2, ok: true}]}}
+  where: 1 cy,dot
+  stored {_id: id1, name: "deleted", inspections: []}
+
+== destroyed
+  sends insert parcels {_id: id1, name: "destroyed", inspections: [{_id: id2, inspector: "cy", score: 5, ok: true, on: a time, tags: ["a", "b"]}, {_id: id3, inspector: "abe", score: 9, ok: false, on: a time, tags: ["b"]}, {_id: id4, inspector: "bob", score: 2, ok: true}, {_id: id5, inspector: "dot", ok: false, tags: []}, {_id: id6, inspector: "abe", score: 5, on: a time}]}
+  sends find parcels {name: "destroyed"}
+  inspection before_destroy abe
+  inspection before_destroy abe
+  sends update parcels {_id: id1} {$pull: {inspections: {_id: {$in: [id3, id6]}}}}
+  destroy_all: 2 cy,bob,dot
+  inspection before_destroy bob
+  sends update parcels {_id: id1} {$pull: {inspections: {_id: id4}}}
+  where: 1 cy,dot
+  of none: 0 0
+  sends update parcels {_id: id1} {$pullAll: {inspections: [{_id: id2, inspector: "cy", score: 5, ok: true, on: a time, tags: ["a", "b"]}, {_id: id5, inspector: "dot", ok: false, tags: []}]}}
+  the rest: 2 []
+  stored {_id: id1, name: "destroyed", inspections: []}
+
+== removed, unsaved
+  delete_all: 1 bob
+  where: 0
+  sends insert parcels {_id: id1, name: "not saved", inspections: [{_id: id2, inspector: "bob"}]}
+  saved: true
+  stored {_id: id1, name: "not saved", inspections: [{_id: id2, inspector: "bob"}]}

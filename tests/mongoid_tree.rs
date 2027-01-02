@@ -279,10 +279,9 @@ fn the_spinel_target_refuses_what_its_driver_does_not_do() {
     let written = |uri: &str| default_client(&format!("      uri: {uri}\n"));
     let variable = written("<%= ENV['MONGODB_URI'] %>");
     for (uri, named) in [
-        ("mongodb+srv://u:s3cret@db/app", "mongodb+srv://"),
-        ("mongodb://u:s3cret@db/app?tls=true", "`tls`"),
-        ("mongodb://u:s3cret@db/app?SSL=true", "`ssl`"),
         ("mongodb://db/app?tlsCAFile=s3cret", "`tlsCAFile`"),
+        ("mongodb://db/app?tlsCertificateKeyFile=s3cret", "`tlsCertificateKeyFile`"),
+        ("mongodb://db/app?srvMaxHosts=2", "`srvMaxHosts`"),
         ("mongodb://db/app?appName=a&readPreference=secondary", "`readPreference`"),
         ("mongodb://db/app?w=s3cret", "`w`"),
         ("mongodb://db/app?readConcernLevel=majority", "`readConcernLevel`"),
@@ -300,6 +299,22 @@ fn the_spinel_target_refuses_what_its_driver_does_not_do() {
 
         assert_eq!(configured(&written(uri), BuildTarget::Ruby, &[]), uri);
         assert_eq!(configured(&variable, BuildTarget::Ruby, &[("MONGODB_URI", uri)]), uri);
+    }
+    // One that asks for TLS in the file is built with it; in a variable, it is too late.
+    for (uri, named) in [
+        ("mongodb+srv://u:s3cret@db.example.net/app", "is mongodb+srv://"),
+        ("mongodb://u:s3cret@db/app?tls=true", "has `tls`"),
+        ("mongodb://u:s3cret@db/app?SSL=true", "has `ssl`"),
+    ] {
+        let said = configured(&variable, BuildTarget::Spinel, &[("MONGODB_URI", uri)]);
+        assert!(said.contains(named) && said.contains("put `ssl: true` in") && !said.contains("s3cret"), "{uri}: {said}");
+        for (yml, tls) in [(&written(uri), true), (&variable, false)] {
+            let (tree, errors) = tiny_mongoid().write("config/mongoid.yml", yml).emit(BuildTarget::Spinel);
+            unsaved_only(&errors);
+            let config = std::fs::read_to_string(tree.join("config/mongoid.rb")).unwrap();
+            assert_eq!(config.lines().any(|l| l == "require \"mongo/tls\""), tls, "{uri}: {config}");
+            assert!(config.contains(&format!("MongoidSpinelUri.check(uri, {tls})")), "{uri}: {config}");
+        }
     }
     let kept = "mongodb://u:p@a,b:1/app?replicaSet=rs&authSource=admin&tls=false&readPreference=primary&authMechanism=SCRAM-SHA-256&connectTimeoutMS=1&maxPoolSize=5";
     for (yml, env) in [(written(kept), &[][..]), (variable, &[("MONGODB_URI", kept)])] {
@@ -320,17 +335,16 @@ fn the_options_let_through_are_the_drivers() {
     let uri = std::fs::read_to_string(driver.join("mongo/uri.rb")).expect("the driver's uri.rb");
     let read: BTreeSet<&str> = uri.split("name == \"").skip(1).map(|rest| rest.split('"').next().unwrap()).collect();
     let list = |name: &str| ruby_in(&tree, &format!("require './runtime/mongoid/spinel_uri'; puts MongoidSpinelUri::{name}.map(&:downcase)"), &[]);
-    let lists = [list("ACTED_ON"), list("TLS"), list("SKIPPED")];
+    let lists = [list("ACTED_ON"), list("TLS"), list("SRV"), list("SKIPPED")];
     let ours = |i: usize| lists[i].lines().collect::<BTreeSet<_>>();
-    // Of a mongodb+srv string only.
-    let srv = BTreeSet::from(["srvmaxhosts", "srvservicename"]);
-    assert!(ours(0).is_subset(&read), "{read:?}");
-    assert_eq!(read.difference(&ours(1)).copied().filter(|name| !srv.contains(name)).collect::<BTreeSet<_>>(), ours(0));
+    // The driver reads a client's certificate to refuse it when it connects; the tree does as it boots.
+    assert!(ours(3).contains("tlscertificatekeyfile"));
+    assert_eq!(read, (0..3).flat_map(ours).chain(["tlscertificatekeyfile"]).collect());
     if !mongo_gem(test) {
         return;
     }
     let gem = ruby_in(&tree, "require 'mongo'; puts Mongo::URI::OptionsMapper::URI_OPTION_MAP.keys", &[]);
-    let known: BTreeSet<&str> = ours(0).into_iter().chain(ours(1)).chain(ours(2)).collect();
+    let known: BTreeSet<&str> = (0..4).flat_map(ours).collect();
     assert_eq!(gem.lines().collect::<BTreeSet<_>>(), known);
 }
 
@@ -339,11 +353,11 @@ fn the_options_let_through_are_the_drivers() {
 fn a_setting_that_is_not_read_is_an_error() {
     let yml = concat!(
         "production:\n  clients:\n    default:\n      uri: mongodb://admin:s3cret@db/app\n",
-        "      options:\n        ssl: true\n    reports:\n      uri: mongodb://admin:s3cret@db/reports\n",
+        "      options:\n        ssl_cert: s3cret\n    reports:\n      uri: mongodb://admin:s3cret@db/reports\n",
     );
     for target in TARGETS {
         let (tree, errors) = tiny_mongoid().write("config/mongoid.yml", yml).emit(target);
-        for named in ["`clients.default.options.ssl`", "`clients.reports`"] {
+        for named in ["`clients.default.options.ssl_cert`", "`clients.reports`"] {
             let found = errors.iter().filter(|e| e.contains("Mongoid configuration not supported") && e.contains(named)).count();
             assert_eq!(found, 1, "{target:?}: {named}: {errors:#?}");
         }
@@ -369,7 +383,7 @@ fn solid_cable_is_an_error() {
 #[test]
 fn the_store_closes_the_client_it_had() {
     let (tree, _) = tiny_mongoid().emit(BuildTarget::Ruby);
-    let driver = "module MongoDriver\n  def self.open(uri) = uri.empty? ? raise(\"refused\") : uri.tap { puts \"open \" + uri }\n  def self.close(client) = puts(\"close \" + client)\nend\n";
+    let driver = "module MongoDriver\n  def self.open(uri, _options) = uri.empty? ? raise(\"refused\") : uri.tap { puts \"open \" + uri }\n  def self.close(client) = puts(\"close \" + client)\nend\n";
     std::fs::write(tree.join("runtime/mongo_driver.rb"), driver).unwrap();
     let program = r##"
 require "./runtime/mongoid/store"
@@ -467,13 +481,13 @@ captured: yes, 0 statements
 adapter: mongodb, file ""
 Db.exec: this app keeps its data in MongoDB, through Mongoid, and has no SQL database
 MongoAdapter.select_rows: this app keeps its data in MongoDB, through Mongoid, and has no SQL database
-The MongoDB driver can't use the URI it was given (Mongo::Error::InvalidURI). The URI is not shown, as it may hold a password: check its scheme (mongodb://), its hosts and options, and that the user, the password and the database are percent-encoded
-The MongoDB driver can't use the URI it was given (Mongo::Error::InvalidURI). The URI is not shown, as it may hold a password: check its scheme (mongodb://), its hosts and options, and that the user, the password and the database are percent-encoded
-The MongoDB driver can't use the URI it was given (Mongo::Error::InvalidURI). The URI is not shown, as it may hold a password: check its scheme (mongodb://), its hosts and options, and that the user, the password and the database are percent-encoded
-The MongoDB driver can't use the URI it was given (Mongo::Error::InvalidURI). The URI is not shown, as it may hold a password: check its scheme (mongodb://), its hosts and options, and that the user, the password and the database are percent-encoded
-The MongoDB driver can't use the URI it was given (Mongo::Error::InvalidURI). The URI is not shown, as it may hold a password: check its scheme (mongodb://), its hosts and options, and that the user, the password and the database are percent-encoded
-The MongoDB driver can't use the URI it was given (Mongo::Error::InvalidURI). The URI is not shown, as it may hold a password: check its scheme (mongodb://), its hosts and options, and that the user, the password and the database are percent-encoded
-The MongoDB driver can't use the URI it was given (Mongo::Error::InvalidURI). The URI is not shown, as it may hold a password: check its scheme (mongodb://), its hosts and options, and that the user, the password and the database are percent-encoded
+The MongoDB driver can't use the URI it was given (Mongo::Error::InvalidURI). The URI is not shown, as it may hold a password: check its scheme (mongodb:// or mongodb+srv://), its hosts and options, and that the user, the password and the database are percent-encoded
+The MongoDB driver can't use the URI it was given (Mongo::Error::InvalidURI). The URI is not shown, as it may hold a password: check its scheme (mongodb:// or mongodb+srv://), its hosts and options, and that the user, the password and the database are percent-encoded
+The MongoDB driver can't use the URI it was given (Mongo::Error::InvalidURI). The URI is not shown, as it may hold a password: check its scheme (mongodb:// or mongodb+srv://), its hosts and options, and that the user, the password and the database are percent-encoded
+The MongoDB driver can't use the URI it was given (Mongo::Error::InvalidURI). The URI is not shown, as it may hold a password: check its scheme (mongodb:// or mongodb+srv://), its hosts and options, and that the user, the password and the database are percent-encoded
+The MongoDB driver can't use the URI it was given (Mongo::Error::InvalidURI). The URI is not shown, as it may hold a password: check its scheme (mongodb:// or mongodb+srv://), its hosts and options, and that the user, the password and the database are percent-encoded
+The MongoDB driver can't use the URI it was given (Mongo::Error::InvalidURI). The URI is not shown, as it may hold a password: check its scheme (mongodb:// or mongodb+srv://), its hosts and options, and that the user, the password and the database are percent-encoded
+The MongoDB driver can't use the URI it was given (Mongo::Error::InvalidURI). The URI is not shown, as it may hold a password: check its scheme (mongodb:// or mongodb+srv://), its hosts and options, and that the user, the password and the database are percent-encoded
 seeded
 "##;
 
@@ -520,8 +534,8 @@ const RUBY_SEED: &str = "Rails.application.load_seed";
 /// The executable's own command, which ends the process, after what its compiled check of a URI refuses.
 const SPINEL_SEED: &str = r##"
 {
-  "mongodb+srv://u:s3cret@db/app" => "The MongoDB URI is mongodb+srv://, which is not supported on the spinel target yet",
-  "mongodb://db/app?appName=a&TLS=true" => "The MongoDB URI's `tls`: TLS is not supported on the spinel target yet",
+  "mongodb+srv://u:s3cret@db/app" => "The MongoDB URI is mongodb+srv://, which needs TLS, and this app was built without it: put `ssl: true` in `clients.default.options` of config/mongoid.yml and build it again",
+  "mongodb://db/app?appName=a&TLS=true" => "The MongoDB URI has `tls`, which needs TLS, and this app was built without it: put `ssl: true` in `clients.default.options` of config/mongoid.yml and build it again",
   "mongodb://db/app?w=s3cret" => "The MongoDB URI's `w` is not supported on the spinel target, whose driver would skip it"
 }.each do |uri, message|
   ENV["MONGODB_URI"] = uri

@@ -102,7 +102,7 @@ fn shipments_fields_are_its_schema_in_the_order_it_declares_them() {
         ("hazardous", FieldType::Boolean),
         ("rate", FieldType::Float),
     ];
-    assert_eq!(model.storage, Storage::Document { types: types.map(|(name, ty)| (Symbol::from(name), ty)).into_iter().collect() });
+    assert_eq!(model.storage, Storage::Document { types: types.map(|(name, ty)| (Symbol::from(name), ty)).into_iter().collect(), indexes: Vec::new() });
     assert_eq!(model.table.0.as_str(), "shipments");
     assert_eq!(model.validations().count(), 2);
 
@@ -232,7 +232,7 @@ fn what_no_document_runtime_will_answer_is_refused_by_name() {
         ("  def hold = lock!", "lock!"),
         ("  def gid = self.to_gid", "GlobalID"),
         ("  belongs_to :port", "Mongoid relation"),
-        ("  index({ name: 1 }, { unique: true })", "Mongoid index"),
+        ("  index({ name: 1 }, { weights: { name: 2 } })", "Mongoid index"),
         ("  def self.both = transaction { create(name: \"a\") }", "Mongoid transaction"),
         ("  def both = with_session { |_| save }", "Mongoid transaction"),
         ("  def self.elsewhere = with(collection: \"old\") { |old| old.count }", "Mongoid storage options"),

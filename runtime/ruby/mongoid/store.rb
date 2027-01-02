@@ -20,9 +20,10 @@ module Mongoid
 
   module Store
     # Called again, it replaces the client it had. A URI the driver refuses
-    # raises before that.
-    def self.configure(uri)
-      opened = MongoDriver.open(uri)
+    # raises before that. `options` are the driver's own, which win over the
+    # URI's.
+    def self.configure(uri, options = {})
+      opened = MongoDriver.open(uri, options)
       own = @own_name
       opened = MongoDriver.use(opened, own) unless own.nil?
       replaced = @client
@@ -181,6 +182,18 @@ module Mongoid
 
     def self.distinct(name, field, filter)
       MongoDriver.distinct(collection(name), field, filter)
+    end
+
+    # Builds one index, with MongoDB's own error where what is stored is against it.
+    def self.create_index(name, keys, options)
+      MongoDriver.create_index(collection(name), keys, options)
+      nil
+    end
+
+    # Drops every index of the collection but the one on _id, whether a model declares it or not.
+    def self.remove_indexes(name)
+      MongoDriver.remove_indexes(collection(name))
+      nil
     end
   end
 end
