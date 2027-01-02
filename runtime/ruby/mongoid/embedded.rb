@@ -669,6 +669,13 @@ module ActiveRecord
       nil
     end
 
+    # Takes those of its owner's that are stored as `documents` out, itself among them.
+    def __pull_all(documents)
+      place = @__place
+      place.owner.__change_within("$pullAll", place.name, documents) unless place.nil? || !place.owner.persisted?
+      nil
+    end
+
     def __delete_within
       place = @__place
       return nil if place.nil? || !place.owner.persisted?

@@ -159,3 +159,110 @@ module MongoidCriteria
     count
   end
 end
+
+# How Mongoid searches the documents inside another, which it does in memory and by what they hold now.
+# tests/mongoid_oracle/embedded_query.expected records it.
+module MongoidSearch
+  # `document` is as it is stored.
+  def self.match?(document, filter)
+    filter.each do |field, wanted|
+      if field == "$and"
+        return false unless wanted.all? { |more| match?(document, more) }
+      else
+        return false unless holds?(document[field], wanted)
+      end
+    end
+    true
+  end
+
+  def self.holds?(value, wanted)
+    return equal?(value, wanted) unless MongoidCriteria.operators?(wanted)
+    wanted.each { |operator, given| return false unless fits?(operator.to_s, value, given) }
+    true
+  end
+
+  def self.fits?(operator, value, given)
+    case operator
+    when "$ne" then !equal?(value, given)
+    when "$in" then given.any? { |one| equal?(value, one) }
+    when "$nin" then given.none? { |one| equal?(value, one) }
+    else
+      held = value.is_a?(Array) ? value : [value]
+      held.any? { |one| beyond?(operator, one, given) }
+    end
+  end
+
+  # A list is equal to one of its elements too.
+  def self.equal?(value, wanted)
+    return true if alike?(value, wanted)
+    value.is_a?(Array) && value.any? { |one| alike?(one, wanted) }
+  end
+
+  def self.alike?(value, wanted)
+    value.is_a?(BSON::Decimal128) || wanted.is_a?(BSON::Decimal128) ? rank(value) == rank(wanted) : MongoidCodec.same?(value, wanted)
+  end
+
+  # Values of two kinds are neither more nor less than each other.
+  def self.beyond?(operator, value, given)
+    return false unless kind(value) != "" && kind(value) == kind(given)
+    order = compare(value, given)
+    case operator
+    when "$gt" then order > 0
+    when "$gte" then order >= 0
+    when "$lt" then order < 0
+    when "$lte" then order <= 0
+    else raise ArgumentError, "Mongoid: " + operator + " is not supported yet"
+    end
+  end
+
+  def self.kind(value)
+    case value
+    when Integer, Float, BSON::Decimal128 then "number"
+    when String then "string"
+    when Time then "time"
+    when BSON::ObjectId then "id"
+    when true, false then "boolean"
+    else ""
+    end
+  end
+
+  # What a value is compared by.
+  def self.rank(value)
+    case value
+    when BSON::Decimal128 then MongoidCast.decimal_value(value)
+    when BSON::ObjectId then value.to_s
+    when true then 1
+    when false then 0
+    else value
+    end
+  end
+
+  # Below, at or above 0. nil comes after everything, where the server has it first.
+  def self.compare(a, b)
+    return 0 if a.nil? && b.nil?
+    return 1 if a.nil?
+    return -1 if b.nil?
+    raise ArgumentError, "Mongoid: a " + a.class.to_s + " and a " + b.class.to_s + " can't be sorted" if kind(a) == "" || kind(a) != kind(b)
+    above = rank(a)
+    below = rank(b)
+    return 0 if above == below
+    above > below ? 1 : -1
+  end
+
+  # The places of `documents` in the order asked for. Those that are the same in it stay as they were.
+  def self.places(documents, order)
+    (0...documents.length).to_a.sort do |i, j|
+      found = 0
+      order.each do |field, way|
+        found = compare(documents[i][field], documents[j][field]) * way if found == 0
+      end
+      found == 0 ? i - j : found
+    end
+  end
+
+  # A filter with the conditions of a `find_by`.
+  def self.asked(filter, asked)
+    asked.each { |condition| MongoidQuery.narrow(filter, condition[1].to_s, MongoidQuery.cast(condition[2].to_s, condition[3])) }
+    filter
+  end
+end

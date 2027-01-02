@@ -1154,6 +1154,9 @@ impl Analyzer {
                 // until the extension bodies are typed alongside the
                 // association proxy work. campfire discards all three
                 // (`grant_to`, `revoke_from`, `revise`).
+                if matches!(assoc, crate::dialect::Association::Embedded { how: crate::dialect::Embedding::Many, .. }) {
+                    cls.embedded_lists.insert(name.clone());
+                }
                 if let crate::dialect::Association::HasMany { extension, through, as_interface, scope, .. } = assoc {
                     if through.is_none()
                         && as_interface.is_none()
@@ -1351,7 +1354,7 @@ impl Analyzer {
             classes.insert(ClassId(Symbol::from(crate::lower::arel::document_visitor::RUNTIME)), crate::lower::document_queries::runtime());
             classes.insert(ClassId(Symbol::from("MongoidCriteria")), crate::lower::document_criteria::runtime());
             classes.extend(crate::lower::document_relations::runtime());
-            classes.extend([crate::lower::document_embedded::nested()]);
+            classes.extend([crate::lower::document_embedded::nested(), crate::lower::document_criteria::search()]);
         }
         registry::ar::register_action_text(&mut classes);
         registry::ar::register_action_cable(&mut classes);

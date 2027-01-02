@@ -26,3 +26,17 @@ module MongoidCriteria
   def self.backward: (Hash[String, untyped] order) -> Hash[String, untyped]
   def self.number: (untyped given, Integer had) -> Integer
 end
+
+module MongoidSearch
+  def self.match?: (Hash[String, untyped] document, Hash[String, untyped] filter) -> bool
+  def self.holds?: (untyped value, untyped wanted) -> bool
+  def self.fits?: (String operator, untyped value, untyped given) -> bool
+  def self.equal?: (untyped value, untyped wanted) -> bool
+  def self.alike?: (untyped value, untyped wanted) -> bool
+  def self.beyond?: (String operator, untyped value, untyped given) -> bool
+  def self.kind: (untyped value) -> String
+  def self.rank: (untyped value) -> untyped
+  def self.compare: (untyped a, untyped b) -> Integer
+  def self.places: (Array[Hash[String, untyped]] documents, Hash[String, untyped] order) -> Array[Integer]
+  def self.asked: (Hash[String, untyped] filter, Array[Array[untyped]] asked) -> Hash[String, untyped]
+end

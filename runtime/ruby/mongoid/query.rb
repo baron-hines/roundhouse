@@ -197,14 +197,15 @@ module MongoidQuery
 
   # `asked` has the conditions of a `find_by`, each as the field's name in the source, its stored name, its type and the value.
   def self.find_by(model, name, filter, sort, skip, limit, asked)
-    attributes = []
-    asked.each do |condition|
-      narrow(filter, condition[1].to_s, cast(condition[2].to_s, condition[3]))
-      attributes.push(condition[0].to_s + condition[3].inspect)
-    end
+    asked.each { |condition| narrow(filter, condition[1].to_s, cast(condition[2].to_s, condition[3])) }
     found = Mongoid::Store.first(name, filter, sort, skip, limit)
-    raise Mongoid::Errors::DocumentNotFound.new(model, "", "", "{" + attributes.join(", ") + "}") if found.nil?
+    raise none_found(model, asked) if found.nil?
     found
+  end
+
+  def self.none_found(model, asked)
+    attributes = asked.map { |condition| condition[0].to_s + condition[3].inspect }
+    Mongoid::Errors::DocumentNotFound.new(model, "", "", "{" + attributes.join(", ") + "}")
   end
 
   def self.find(model, name, filter, sort, skip, limit, id)

@@ -24,10 +24,12 @@ use crate::app::App;
 use crate::dialect::{Association, Embedding, LibraryClass, MethodDef, Model, ModelBodyItem, ValidationRule};
 use crate::expr::{Expr, ExprNode};
 use crate::ident::{ClassId, Symbol};
+use crate::ingest::mongoid_criteria::canonical;
 use crate::ty::Ty;
 
 use super::arel::document_visitor::send;
-use super::document_relations::{class, finish, list_name, methods, or_nil, signed, validation};
+use super::document_criteria::class_name as criteria_name;
+use super::document_relations::{CRITERIA, class, finish, list_name, methods, or_nil, signed, validation};
 use super::mongoid_codec::{DECODE, ENCODE};
 
 /// What a document that embeds others has for the codec.
@@ -90,7 +92,7 @@ pub(crate) fn codec(model: &ClassId) -> ClassInfo {
     for name in ["__destroy_as", "_destroy", "flagged_for_destroy?", "marked_for_destruction?"] {
         info.instance_methods.insert(Symbol::from(name), Ty::Bool);
     }
-    for name in ["__seat_in", "__assigning", "__flag_out"] {
+    for name in ["__seat_in", "__assigning", "__flag_out", "__pull_all"] {
         info.instance_methods.insert(Symbol::from(name), Ty::Nil);
     }
     info
@@ -335,6 +337,7 @@ pub(super) fn on_list(expr: &Expr, target: &ClassId) -> Result<Option<Expr>, Str
     // What it has in common with a has_many's.
     const SHARED: &[&str] = &["build", "new", "create", "create!", "<<", "push", "append", "concat", "delete", "delete_all", "destroy_all", "clear"];
     if SHARED.contains(&name)
+        && !(matches!(name, "delete_all" | "destroy_all") && !args.is_empty())
         && let Some(mut made) = super::document_relations::on_list(expr, target)?
     {
         // `push` of one in an Array sends what `push` of it alone does, and `concat` does not.
@@ -357,6 +360,14 @@ pub(super) fn on_list(expr: &Expr, target: &ClassId) -> Result<Option<Expr>, Str
         ("pop", [], None) => call("take_last", Vec::new()),
         ("shift", [], None) => call("take_first", Vec::new()),
         _ if CHANGES.contains(&name) => Err(format!("`{name}` of embedded documents is not modeled yet")),
+        ("first" | "last", [_], None) => Ok(None),
+        ("delete_all" | "destroy_all", [_], None) => Ok(None),
+        ("where", [given], None) if super::document_criteria::is_given(given) => Ok(None),
+        _ if QUERIES.contains(&name) && block.is_none() => match canonical(name, args) {
+            Ok(Some(_)) => Ok(None),
+            Ok(None) => Err(format!("`{name}` of embedded documents is not modeled: `select` or `sort_by` asks the same of their list")),
+            Err(why) => Err(format!("`{name}` of embedded documents: {why}")),
+        },
         _ if QUERIES.contains(&name) => Err(format!("`{name}` of embedded documents is not modeled: `select` or `sort_by` asks the same of their list")),
         _ => Ok(None),
     }
@@ -516,7 +527,8 @@ impl Embedded {
         line!("def among?(id)\n@held.any? {{ |had| MongoidCodec.same?(had.id, id) }}\nend");
         line!("def add(document)\nbefore = !@held.empty?\nseat(document)\n@held.push(document) unless among?(document.id)\nnumber");
         line!("@owner.__note_within({stored:?}, true, before)\nnil\nend");
-        line!("def let_go(document)\nbefore = !@held.empty?\n@held = @held.reject {{ |had| MongoidCodec.same?(had.id, document.id) }}\nnumber");
+        // In place, as a criteria made before has the same Array until it is used.
+        line!("def let_go(document)\nbefore = !@held.empty?\nplace = @held.index {{ |had| MongoidCodec.same?(had.id, document.id) }}\n@held.delete_at(place) unless place.nil?\nnumber");
         line!("@owner.__note_within({stored:?}, !@held.empty?, before)\nnil\nend");
         line!("def add_built(document)\nadd(document)\ndocument\nend");
         line!("def refuse_unsaved\nraise Mongoid::Errors::UnsavedDocument.new({owner:?}, {target:?}) unless @owner.persisted?\nnil\nend");
@@ -533,7 +545,7 @@ impl Embedded {
         line!("added.each {{ |document| document.__after_batch }}\nend\nnil\nend");
         line!("def same_order?(documents)\nreturn false unless documents.length == @held.length\nsame = true");
         line!("documents.each_with_index {{ |document, i| same = false unless MongoidCodec.same?(@held[i].id, document.id) }}\nsame\nend");
-        line!("def forget_all\ngone = @held\ngone.each do |document|\nlet_go(document)\ndocument.__unseat\ndocument.__note_gone\nend\nnil\nend");
+        line!("def forget_all\ngone = @held.dup\ngone.each do |document|\nlet_go(document)\ndocument.__unseat\ndocument.__note_gone\nend\nnil\nend");
         let refused = if self.cascades { format!("@owner.__refuse_cascading_out({:?})\n", self.name.as_str()) } else { String::new() };
         line!("def replace(documents)\ngiven = documents.nil? ? [] : documents\nif given.empty?\nif @owner.__assigning? && !@held.empty?\n{refused}forget_all\n@owner.__send_none({stored:?})\nelse\nremove_at_once(false)\nend\nreturn nil\nend");
         line!("return nil if same_order?(given)");
@@ -543,11 +555,14 @@ impl Embedded {
         line!("def take_first\nfound = @held.first\nfound.nil? ? nil : remove(found)\nend\ndef take_last\nfound = @held.last\nfound.nil? ? nil : remove(found)\nend");
         line!("def remove_all\nremove_at_once(false)\nend\ndef destroy_each\nremove_at_once(true)\nend");
         // None of them has an owner by the time of its `after_destroy`, so none touches it.
-        line!("def remove_at_once(destroys)\ngone = @held\ngone.each do |document|\ndocument.__before_destroy if destroys\nlet_go(document)\ndocument.__unseat\nend");
+        line!("def remove_at_once(destroys)\nremove_those(@held.dup, destroys)\nend");
+        // Where none matches, Mongoid stores an empty list, as it does for a list with none.
+        line!("def remove_matching(filter, destroys)\nremove_those({CRITERIA}.narrow(filter).matched.dup, destroys)\nend\ndef {CRITERIA}\n{}.new(@held, {{}}, {{}}, 0, -1, [])\nend", criteria_name(&self.target).0);
+        line!("def remove_those(gone, destroys)\ngone.each do |document|\ndocument.__before_destroy if destroys\nlet_go(document)\ndocument.__unseat\nend");
         line!("if @owner.persisted?\nif gone.empty?\n@owner.__change_within(\"$set\", {stored:?}, [])\nelse");
         line!("@owner.__change_within(\"$pull\", {stored:?}, {{ \"_id\" => {{ \"$in\" => gone.map {{ |document| document.id }} }} }})\nend\nend");
         line!("gone.each do |document|\ndocument.after_destroy if destroys\ndocument.__note_gone\nend\ngone.length\nend");
-        line!("def remove_keys\ngone = @held\nreturn self if gone.empty?\ngone.each do |document|\nlet_go(document)\ndocument.__unseat\nend");
+        line!("def remove_keys\ngone = @held.dup\nreturn self if gone.empty?\ngone.each do |document|\nlet_go(document)\ndocument.__unseat\nend");
         line!("@owner.__change_within(\"$unset\", {stored:?}, true) if @owner.persisted?");
         line!("gone.each do |document|\ndocument.__forget_stored\ndocument.__note_gone\nend\nself\nend\nend");
 
@@ -561,7 +576,8 @@ impl Embedded {
             let many = || Ty::Array { elem: class(&self.target).into() };
             let answer = match method.name.as_str() {
                 "to_a" => many(),
-                "size" | "count" | "remove_all" | "destroy_each" | "remove_at_once" => Ty::Int,
+                CRITERIA => class(&criteria_name(&self.target)),
+                "size" | "count" | "remove_all" | "destroy_each" | "remove_at_once" | "remove_matching" | "remove_those" => Ty::Int,
                 "first" | "last" | "remove" | "take_first" | "take_last" => or_nil(class(&self.target)),
                 "find" | "add_built" | "save_built" | "save_built!" => class(&self.target),
                 "<<" | "add_each" | "add_all" | "remove_keys" => class(&name),
@@ -572,7 +588,8 @@ impl Embedded {
             let typed = |param: &str| match param {
                 "owner" => class(&self.owner),
                 "documents" if called == "replace" => or_nil(many()),
-                "documents" => many(),
+                "documents" | "gone" => many(),
+                "filter" => Ty::Hash { key: Ty::Str.into(), value: Ty::Untyped.into() },
                 // The runtime's, which knows no class of the app's.
                 "document" if called == "let_go" => Ty::Untyped,
                 "document" => class(&self.target),

@@ -160,7 +160,8 @@ impl Relations {
 
     /// The documents that are looked for.
     pub(super) fn targets(&self) -> impl Iterator<Item = ClassId> + '_ {
-        self.all.iter().map(|related| related.target.clone())
+        let inside = self.embedded.iter().filter(|e| e.is_list()).map(|e| e.target.clone());
+        self.all.iter().map(|related| related.target.clone()).chain(inside)
     }
 
     /// What the has_many `name` of `owner` has documents of.

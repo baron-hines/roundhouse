@@ -114,6 +114,7 @@ module ActiveRecord
     def __destroys_inside: () -> bool
     def __destroyed_with_owner: () -> bool
     def __leave_owner: () -> nil
+    def __pull_all: (Array[Hash[String, untyped]] documents) -> nil
     def __delete_within: () -> nil
   end
 end
