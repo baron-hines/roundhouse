@@ -436,11 +436,11 @@ module ActiveRecord
 
     # The delete is sent for a new document too, and again for one that is gone.
     def destroy
-      _destroy(true)
+      __destroy_as(true)
     end
 
     # `stored` is false for one that the next update writes another over.
-    def _destroy(stored)
+    def __destroy_as(stored)
       _raise_readonly_record_error if readonly?
       __commit_inside
       done = false

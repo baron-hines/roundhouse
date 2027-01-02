@@ -919,7 +919,9 @@ fn emit_check_box(
     let is_bool_reader = ctx
         .bool_readers
         .get(binding.metadata_class(ctx).unwrap_or(""))
-        .is_some_and(|s| s.contains(field_str));
+        .is_some_and(|s| s.contains(field_str))
+        // Whether a document is taken out by its owner's next save (runtime/ruby/mongoid/embedded.rb), which is no field.
+        || field_str == "_destroy" && !binding.recordless && binding.metadata_class(ctx).is_some_and(|class| ctx.document_models.contains(class));
     // Rails' `input_checked?`: a `checked:` option decides, `true` or `"checked"`, whatever the record holds.
     let checked_expr = if let Some(given) = given_checked {
         // Read once into a local: the option may be a query, and Rails evaluates it once.

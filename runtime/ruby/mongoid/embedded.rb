@@ -403,6 +403,19 @@ module ActiveRecord
       @__flagged == true
     end
 
+    # What a form's `_destroy` box shows.
+    def _destroy
+      __flagged?
+    end
+
+    def flagged_for_destroy?
+      __flagged?
+    end
+
+    def marked_for_destruction?
+      __flagged?
+    end
+
     def __pulled
       pulled = @__pulled
       return pulled unless pulled.nil?

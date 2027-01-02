@@ -300,11 +300,11 @@ fn a_nested_form_on_spinel() {
 /// Mongoid saves those one by one as the attributes are read, which is not modeled.
 #[test]
 fn those_of_documents_stored_on_their_own_are_refused() {
-    let app = tiny_mongoid()
+    let app = || tiny_mongoid()
         .write("app/models/train.rb", "class Train\n  include Mongoid::Document\n  has_many :cars\n  accepts_nested_attributes_for :cars\nend\n")
         .write("app/models/car.rb", "class Car\n  include Mongoid::Document\n  field :name, type: String\n  belongs_to :train\nend\n");
     for target in [BuildTarget::Ruby, BuildTarget::Spinel] {
-        let (_, errors) = app.emit(target);
+        let (_, errors) = app().emit(target);
         assert!(errors.iter().any(|e| e.contains("`accepts_nested_attributes_for` in the body of `Train` is not modelled")), "{errors:#?}");
     }
 }

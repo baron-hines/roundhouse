@@ -87,7 +87,9 @@ pub(crate) fn codec(model: &ClassId) -> ClassInfo {
     info.instance_methods.insert(Symbol::from(ENCODE), fields());
     info.instance_methods.insert(Symbol::from(crate::ingest::own_serializable_hash::COLUMNS), fields());
     // The runtime's (runtime/ruby/mongoid/embedded.rb).
-    info.instance_methods.insert(Symbol::from("_destroy"), Ty::Bool);
+    for name in ["__destroy_as", "_destroy", "flagged_for_destroy?", "marked_for_destruction?"] {
+        info.instance_methods.insert(Symbol::from(name), Ty::Bool);
+    }
     for name in ["__seat_in", "__assigning", "__flag_out"] {
         info.instance_methods.insert(Symbol::from(name), Ty::Nil);
     }
@@ -443,7 +445,7 @@ impl Embedded {
                 line!("before = {held}\nreturn nil if document.nil? && before.nil?\nreturn nil if !document.nil? && !before.nil? && before.equal?(document)");
                 let refused = if self.cascades { format!("__refuse_cascading_out({name:?}) if document.nil?\n") } else { String::new() };
                 line!("if __assigning?\n{refused}__put_{name}(document)\n__send_none({0:?}) if document.nil?\n__removed.delete({0:?}) unless document.nil?\nreturn nil\nend", self.stored.as_str());
-                line!("stored = persisted?\nbefore._destroy(document.nil?) if stored && !before.nil?");
+                line!("stored = persisted?\nbefore.__destroy_as(document.nil?) if stored && !before.nil?");
                 line!("__put_{name}(document)\ndocument.save if stored && !document.nil?\nnil\nend");
                 line!("def __put_{name}(document)\nbefore = {held}\nbefore.__unseat unless before.nil?\n{held} = document");
                 line!("unless document.nil?\n{}\nend", self.seat("document", "self"));

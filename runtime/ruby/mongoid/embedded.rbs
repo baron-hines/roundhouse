@@ -88,6 +88,9 @@ module ActiveRecord
     def __assigned_within: () -> Integer
     def __flag_out: () -> nil
     def __flagged?: () -> bool
+    def _destroy: () -> bool
+    def flagged_for_destroy?: () -> bool
+    def marked_for_destruction?: () -> bool
     def __pulled: () -> Hash[String, Array[untyped]]
     def __let_flagged_go: () -> nil
     def __updates: () -> ::MongoidUpdate

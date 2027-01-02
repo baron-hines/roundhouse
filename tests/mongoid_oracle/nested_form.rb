@@ -251,11 +251,14 @@ class CratesControllerTest < ActionDispatch::IntegrationTest
 
   test "one that is not valid is shown again" do
     ann = @crate.inspections.first.id.to_s
-    patch crate_url(@crate), params: { crate: { name: "elm", inspections_attributes: { "0" => { id: ann, inspector: "", score: "9" } } } }
+    bob = @crate.inspections.last.id.to_s
+    patch crate_url(@crate), params: { crate: { name: "elm", inspections_attributes: { "0" => { id: ann, inspector: "", score: "9" }, "1" => { id: bob, _destroy: "1" } } } }
     assert_response :unprocessable_content
     assert_select "p.error", text: "Inspections is invalid"
     assert_select "input[name='crate[inspections_attributes][0][score]'][value='9']", count: 1
     assert_select "input[type='hidden'][name='crate[inspections_attributes][0][id]'][value='#{ann}']", count: 1
+    assert_select "input[type='checkbox'][name='crate[inspections_attributes][0][_destroy]'][checked]", count: 0
+    assert_select "input[type='checkbox'][name='crate[inspections_attributes][1][_destroy]'][checked]", count: 1
     assert_equal "ann 3, bob 4", inspectors(Crate.find(@crate.id))
   end
 
