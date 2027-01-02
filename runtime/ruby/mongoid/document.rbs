@@ -65,6 +65,9 @@ module ActiveRecord
     def __release_dependents: () -> bool
     def __note_gone: () -> nil
     def changed?: () -> bool
+    def __settle_own: () -> nil
+    def __mark_stored: () -> nil
+    def __forget_stored: () -> nil
     def __allows?: (Base other) -> bool
     def __asking?: () -> bool
     def self.create: (?Hash[Symbol, untyped] attrs) -> Base

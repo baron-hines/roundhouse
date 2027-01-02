@@ -1709,7 +1709,8 @@ fn every_runtime_method_body_concretely_typed() {
     // MEASURED 2234 with the error a `dependent: :restrict_with_exception` raises (mongoid/document.rb), +1: its `super`, as of
     // the others there.
     // MEASURED 2237 with the keys `includes` looks for (mongoid/criteria.rb), +3: a key is of any class.
-    const CEILING: usize = 2237;
+    // MEASURED 2254 with saving embedded documents (mongoid/embedded.rb), +17: what an update sets is of any class.
+    const CEILING: usize = 2254;
     assert!(
         total_gradual <= CEILING,
         "{total_gradual} Ty::Untyped sites exceeds ceiling of {CEILING}"

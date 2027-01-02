@@ -12,6 +12,7 @@ class MongoidUpdate
   def each: (Hash[String, untyped] selector) { (Hash[String, untyped]) -> void } -> nil
   def self.batch: (Hash[String, untyped] left) -> Hash[String, untyped]
   def self.first_part: (String path) -> String
+  def self.operators: (Hash[String, untyped] operations) -> Array[String]
   def self.changes: (Hash[String, untyped] operations, String operator) -> Hash[String, untyped]
   def self.placed: (Hash[String, untyped] selector, Hash[String, untyped] operations) -> Hash[String, untyped]
   def self.place: (Array[String] lists, String path) -> String
@@ -40,7 +41,7 @@ end
 
 module ActiveRecord
   class Base
-    @__place: MongoidPlace?
+    @__place: ::MongoidPlace?
     @__touch_sent: bool?
     @__assigning: bool?
     @__whole: Array[String]?
@@ -49,8 +50,8 @@ module ActiveRecord
     def __unseat: () -> nil
     def __inside_only?: () -> bool
     def __stamp: (Time now) -> nil
-    def __place: () -> MongoidPlace?
-    def __put: (MongoidPlace? place) -> nil
+    def __place: () -> ::MongoidPlace?
+    def __put: (::MongoidPlace? place) -> nil
     def __seat_in: (Base owner, String name, bool many, bool cascades, bool touches) -> nil
     def __move_to: (Integer index) -> nil
     def __position: () -> String
@@ -64,20 +65,20 @@ module ActiveRecord
     def __note_within: (String name, bool any, bool before) -> nil
     def __written: () -> Array[String]
     def __assigning?: () -> bool
+    def __whole: () -> Array[String]
     def __send_whole: (String name) -> nil
     def __sends_whole?: (String name) -> bool
     def __forget_whole: () -> nil
     def __refuse_cascading_out: (String name) -> nil
     def __send_none: (String name) -> nil
     def __assigning: (bool given) -> nil
-    def __updates: () -> MongoidUpdate
-    def __add_changes: (MongoidUpdate update) -> nil
+    def __updates: () -> ::MongoidUpdate
+    def __add_changes: (::MongoidUpdate update) -> nil
     def __before_save: () -> bool
     def __before_create: () -> bool
     def __before_update: () -> bool
     def __after_save: () -> nil
     def __settle_saved: () -> nil
-    def __settle_own: () -> nil
     def __commit_inside: () -> nil
     def __insert: () -> bool
     def __send_within: (Hash[String, untyped] operations) -> nil
@@ -93,6 +94,5 @@ module ActiveRecord
     def __destroyed_with_owner: () -> bool
     def __leave_owner: () -> nil
     def __delete_within: () -> nil
-    def __forget_stored: () -> nil
   end
 end

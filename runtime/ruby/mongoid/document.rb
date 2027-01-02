@@ -365,6 +365,25 @@ module ActiveRecord
       true
     end
 
+    def __settle_own
+      fresh = new_record?
+      @persisted = true
+      __forget_whole
+      __track_saved_changes(fresh)
+      nil
+    end
+
+    def __mark_stored
+      @persisted = true
+      nil
+    end
+
+    # It is as one that was never saved.
+    def __forget_stored
+      @persisted = false
+      nil
+    end
+
     def _update_document
       updating = __cascading("update")
       fresh = updating.map { |document| document.new_record? }

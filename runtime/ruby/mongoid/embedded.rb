@@ -57,11 +57,11 @@ class MongoidUpdate
   # Each update in the order it is sent, for the document `selector` finds.
   def each(selector)
     yield MongoidUpdate.placed(selector, @main) unless @main.empty?
-    @later.each_key do |operator|
+    MongoidUpdate.operators(@later).each do |operator|
       left = MongoidUpdate.changes(@later, operator)
       until left.empty?
         batch = MongoidUpdate.batch(left)
-        batch.each_key { |path| left.delete(path) }
+        batch.keys.each { |path| left.delete(path) }
         yield MongoidUpdate.placed(selector, { operator => batch })
       end
     end
@@ -71,15 +71,19 @@ class MongoidUpdate
   # The last of those under each first part.
   def self.batch(left)
     last = {}
-    left.each_key { |path| last[first_part(path)] = path }
+    left.keys.each { |path| last[first_part(path)] = path }
     batch = {}
-    last.each_value { |path| batch[path] = left[path] }
+    last.values.each { |path| batch[path] = left[path] }
     batch
   end
 
   def self.first_part(path)
     dot = path.index(".")
     dot.nil? ? path : path[0, dot].to_s
+  end
+
+  def self.operators(operations)
+    operations.keys
   end
 
   def self.changes(operations, operator)
@@ -104,7 +108,9 @@ class MongoidUpdate
   def self.place(lists, path)
     parts = path.split(".")
     # An index at the very end is in no path that a field or a list has.
-    return path unless (1...(parts.length - 1)).count { |i| index?(parts[i].to_s) } == 1
+    indexes = 0
+    parts.each_with_index { |part, i| indexes += 1 if i > 0 && i < parts.length - 1 && index?(part) }
+    return path unless indexes == 1
     lists.each do |list|
       next unless path.start_with?(list + ".")
       rest = path[(list.length + 1)..].to_s.split(".")
@@ -126,7 +132,9 @@ class MongoidUpdate
   end
 
   def pushed_under(first)
-    @pushed.values.count { |under| under == first }
+    found = 0
+    @pushed.values.each { |under| found += 1 if under == first }
+    found
   end
 end
 
@@ -328,18 +336,24 @@ module ActiveRecord
       nil
     end
 
-    # The next update has all of what is under `name`, a list.
+    # The names of the lists that the next update has all of.
+    def __whole
+      whole = @__whole
+      return whole unless whole.nil?
+      none = [""]
+      none.clear
+      @__whole = none
+      none
+    end
+
     def __send_whole(name)
       __removed.delete(name)
-      whole = @__whole || []
-      whole.push(name) unless whole.include?(name)
-      @__whole = whole
+      __whole.push(name) unless __whole.include?(name)
       nil
     end
 
     def __sends_whole?(name)
-      whole = @__whole
-      whole.nil? ? false : whole.include?(name)
+      __whole.include?(name)
     end
 
     def __forget_whole
@@ -355,8 +369,7 @@ module ActiveRecord
 
     # The next update removes `name`.
     def __send_none(name)
-      whole = @__whole
-      whole.delete(name) unless whole.nil?
+      __whole.delete(name)
       __removed.push(name) unless __removed.include?(name)
       nil
     end
@@ -387,8 +400,7 @@ module ActiveRecord
       gone = __removed
       gone.each { |name| update.unset(under + name) }
       changed.each { |name| update.set(under + name, MongoidCodec.sent(__stored(name))) unless gone.include?(name) }
-      whole = @__whole
-      whole.each { |name| update.set(under + name, __stored(name)) } unless whole.nil?
+      __whole.each { |name| update.set(under + name, __stored(name)) }
       nil
     end
 
@@ -419,14 +431,6 @@ module ActiveRecord
       inside = __all_inside
       inside.each { |document| document.__settle_own }
       __settle_own
-      nil
-    end
-
-    def __settle_own
-      fresh = new_record?
-      @persisted = true
-      @__whole = nil
-      __track_saved_changes(fresh)
       nil
     end
 
@@ -487,7 +491,7 @@ module ActiveRecord
     end
 
     def __after_batch
-      @persisted = true
+      __mark_stored
       after_create
       __after_save
       __settle_saved
@@ -570,12 +574,6 @@ module ActiveRecord
       else
         place.owner.__change_within("$unset", place.name, true)
       end
-      nil
-    end
-
-    # It is as one that was never saved.
-    def __forget_stored
-      @persisted = false
       nil
     end
   end

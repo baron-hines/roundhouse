@@ -183,7 +183,7 @@ fn what_is_not_modeled_of_an_embedded_document_is_refused() {
     for (call, why) in [
         ("wheels.build([{}, {}])", "the attributes of one document"),
         ("wheels.delete_if { |wheel| wheel.size == 1 }", "`delete_if`"),
-        ("wheels.delete_all(size: 1)", "`delete_all` of embedded documents is not modeled yet"),
+        ("wheels.delete_all(size: 1)", "`delete_all` of its documents is not modeled"),
         ("wheels.find_or_create_by(size: 1)", "`find_or_create_by` of embedded documents is not modeled yet"),
         ("wheels.where(size: 1).to_a", "`where` of embedded documents is not modeled"),
         ("wheels.order_by(size: 1).to_a", "`order` of embedded documents is not modeled"),

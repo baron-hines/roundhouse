@@ -411,7 +411,7 @@ fn source(model: &Model, table: &Table, virtuals: &BTreeSet<Symbol>) -> String {
         line!("[{declared}].include?(name) ? given[name] = value : rest[name] = value\nend\ncopy = {class}.new(given)");
         if embeds {
             // What is embedded keeps its ids, and is stored with the copy.
-            line!("rest.each {{ |name, value| copy.{KEEP}(name, value) unless copy.__embed(name, value) }}");
+            line!("rest.each {{ |name, value| copy.{KEEP}(name, value) unless copy.__embed(name, __embedded(name)) }}");
             line!("copy.__all_inside.each {{ |document| document.__forget_stored }}\ncopy\nend");
         } else {
             line!("rest.each {{ |name, value| copy.{KEEP}(name, value) }}\ncopy\nend");
