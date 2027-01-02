@@ -461,7 +461,7 @@ pub(super) fn signed(params: &[Param], typed: impl Fn(&str) -> Ty, answer: Ty) -
     Ty::Fn(Box::new(FnTy { params: params.collect::<Vec<_>>().into(), block: None, ret: answer.into(), effects: Default::default() }))
 }
 
-pub(super) fn validation(attribute: &str, rule: ValidationRule) -> ModelBodyItem {
+fn validation(attribute: &str, rule: ValidationRule) -> ModelBodyItem {
     ModelBodyItem::Validation {
         validation: Validation {
             prepend: false,

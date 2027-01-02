@@ -31,6 +31,38 @@ use mongoid_documents::{on_cruby_in, on_spin, tiny_mongoid};
 const EMBEDDED: &str = include_str!("mongoid_oracle/embedded_read.rb");
 const RECORDED: &str = include_str!("mongoid_oracle/embedded_read.expected");
 
+/// Changes what is embedded, which Mongoid stores and nothing here does yet.
+const UNSTORED: &str = r#"class Unstored
+  def self.changed
+    parcel = Parcel.where(name: "full").first
+    parcel.inspections.first.inspector = "zed"
+    parcel
+  end
+
+  def self.told(title, parcel)
+    puts "  " + title + ": " + yield(parcel).to_s
+  rescue StandardError => e
+    puts "  " + title + ": " + e.message.to_s
+  end
+
+  def self.each_way
+    told("save", changed) { |parcel| parcel.save }
+    told("save!", changed) { |parcel| parcel.save! }
+    told("unvalidated", changed) { |parcel| parcel.save(validate: false) }
+    told("update", changed) { |parcel| parcel.update(note: "new") }
+    within = Parcel.where(name: "full").first
+    within.inspections.first.remarks.first.text = "new"
+    told("further in", within) { |parcel| parcel.save }
+    single = Parcel.where(name: "full").first
+    single.label.code = "new"
+    told("a single one", single) { |parcel| parcel.save }
+    told("unchanged", Parcel.where(name: "full").first) { |parcel| parcel.save }
+  end
+end
+"#;
+
+const REFUSED: &str = "Mongoid: saving what was changed in an embedded document is not supported yet";
+
 /// tiny-mongoid with the models of the recording. What the program calls is named in the app too: a method nothing in it
 /// names isn't emitted.
 fn app() -> emit_and_run::Overlay {
@@ -41,6 +73,7 @@ fn app() -> emit_and_run::Overlay {
             app = app.write(path, source);
             continue;
         }
+        app = app.write("app/models/unstored.rb", UNSTORED);
         let names: BTreeSet<&str> = source.split(|c: char| !(c.is_ascii_alphanumeric() || "_?!".contains(c))).collect();
         let names = names.into_iter().collect::<Vec<_>>().join(" ");
         app = app.write("app/models/named.rb", &format!("class Named\n  NAMES = \"{names}\"\nend\n"));
@@ -58,6 +91,8 @@ fn program(main: &str) -> String {
         format!("begin\n{PART}{part}\nrescue StandardError => e\n  puts \"  stopped by \" + e.class.name.to_s + \": \" + e.message.to_s\nend\n")
     });
     let steps = format!("{helpers}{}", parts.collect::<String>());
+    // By the gem, and by the driver for Spinel.
+    let bytes = if main == "boot" { "doc.to_bson.to_s" } else { "BSON.encode(doc)" };
     format!(
         r##"require_relative "{main}"
 ActiveRecord.adapter = MongoAdapter
@@ -143,9 +178,15 @@ module Raw
   def self.document(record)
     record.__to_bson_document
   end
+
+  def self.bytes(doc)
+    {bytes}
+  end
 end
 
 {steps}
+puts "", "== unstored"
+Unstored.each_way
 "##
     )
 }
@@ -246,6 +287,27 @@ constructs! {
     the_bytes_of_a_null_list: "the bytes of a null list",
     the_bytes_of_what_is_missing: "the bytes of what is missing",
     the_bytes_of_what_has_no_field: "the bytes of what has no field",
+}
+
+/// A save that would lose what was changed in an embedded document says so, by whichever way it was asked for, and sends
+/// no update.
+fn what_is_not_stored_is_refused(printed: Option<&str>) {
+    let Some(printed) = printed else { return };
+    let told: Vec<&str> = part(printed, "unstored").into_iter().filter(|line| !line.starts_with("  sends find ")).collect();
+    let mut expected: Vec<String> =
+        ["save", "save!", "unvalidated", "update", "further in", "a single one"].iter().map(|way| format!("  {way}: {REFUSED}")).collect();
+    expected.push("  unchanged: true".to_string());
+    assert_eq!(told, expected);
+}
+
+#[test]
+fn a_changed_one_is_not_lost_on_cruby() {
+    what_is_not_stored_is_refused(on_ruby());
+}
+
+#[test]
+fn a_changed_one_is_not_lost_on_spinel() {
+    what_is_not_stored_is_refused(on_spinel());
 }
 
 #[test]

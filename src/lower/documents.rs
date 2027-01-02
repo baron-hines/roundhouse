@@ -57,7 +57,7 @@ pub(crate) fn is_document_app(app: &App) -> bool {
 /// their place: `error_details` is where a validation puts what it finds. `tests/mongoid_codec_runtime.rs` compares them
 /// with the emitted trees'.
 const RUNTIME_METHODS: &[&str] = &[
-    "__allows", "__apply_fixed_defaults", "__apply_late_defaults", "__asking", "__call_runtime_callback", "__database_name", "__forget_relations", "__inspected", "__keep", "__load_bson_document", "__note_gone", "__release_dependents", "__run_runtime_callbacks",
+    "__allows", "__apply_fixed_defaults", "__apply_late_defaults", "__asking", "__call_runtime_callback", "__changed_within", "__database_name", "__forget_relations", "__inspected", "__keep", "__load_bson_document", "__note_gone", "__release_dependents", "__run_runtime_callbacks",
     "__run_runtime_callbacks_once", "__runtime_callback_condition", "__save_given", "__stored", "__to_bson_document", "__track_saved_changes", "__written",
     "_adapter_delete", "_adapter_delete_row", "_adapter_insert", "_adapter_reload", "_adapter_touch", "_adapter_update", "_adapter_update_row",
     "_add_in_list", "_adjust_loaded_parent_counter_caches", "_around_exits", "_as_json_include_pairs", "_as_json_only", "_as_json_only_without_dates",

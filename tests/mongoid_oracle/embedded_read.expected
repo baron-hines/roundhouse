@@ -93,8 +93,8 @@ Recorded by embedded_read.rb. Don't edit.
 
 == the bytes
   sends find parcels {name: "full"}
-  stored {_id: P-full, name: "full", inspections: [{_id: I-1, inspector: "ann", passed: true, score: 7, seen_at: 2026-12-30T01:02:03.456Z, remarks: [{_id: R-1, text: "ok"}, {_id: R-2, text: "fine"}]}, {_id: I-2, inspector: "bob", passed: false, score: nil}, {_id: I-3, passed: true, inspector: "cy"}], note: "n", label: {_id: L-1, code: "c1", cost: 0.15e1}, st: [{_id: S-1, pl: "dock", kind: "port"}]}
-  has {_id: P-full, name: "full", inspections: [{_id: I-1, inspector: "ann", passed: true, score: 7, seen_at: 2026-12-30T01:02:03.456Z, remarks: [{_id: R-1, text: "ok"}, {_id: R-2, text: "fine"}]}, {_id: I-2, inspector: "bob", passed: false, score: nil}, {_id: I-3, passed: true, inspector: "cy"}], note: "n", label: {_id: L-1, code: "c1", cost: 0.15e1}, st: [{_id: S-1, pl: "dock", kind: "port"}]}
+  stored {_id: P-full, name: "full", inspections: [{_id: I-1, inspector: "ann", passed: true, score: 7, seen_at: 2026-12-30T01:02:03.456Z, remarks: [{_id: R-1, text: "ok"}, {_id: R-2, text: "fine"}]}, {_id: I-2, inspector: "bob", passed: false, score: nil}, {_id: I-3, passed: true, inspector: "cy"}], note: "n", label: {_id: L-1, code: "c1", cost: decimal 1.5}, st: [{_id: S-1, pl: "dock", kind: "port"}]}
+  has {_id: P-full, name: "full", inspections: [{_id: I-1, inspector: "ann", passed: true, score: 7, seen_at: 2026-12-30T01:02:03.456Z, remarks: [{_id: R-1, text: "ok"}, {_id: R-2, text: "fine"}]}, {_id: I-2, inspector: "bob", passed: false, score: nil}, {_id: I-3, passed: true, inspector: "cy"}], note: "n", label: {_id: L-1, code: "c1", cost: decimal 1.5}, st: [{_id: S-1, pl: "dock", kind: "port"}]}
   the same bytes: true
 
 == the bytes without them

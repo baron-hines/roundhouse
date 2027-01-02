@@ -45,6 +45,7 @@ module Raw
   def self.put(name, doc) = CLIENT[name].insert_one(doc)
   def self.stored(name, id) = CLIENT[name].find(_id: id).first
   def self.document(record) = record.as_document
+  def self.bytes(doc) = doc.to_bson.to_s
 end
 
 puts "Recorded by embedded_read.rb. Don't edit."
@@ -217,7 +218,8 @@ def shown(value)
   when Array then "[" + value.map { |v| shown(v) }.join(", ") + "]"
   when BSON::ObjectId then NAMES.fetch(value.to_s, "an id")
   when Time then value.utc.iso8601(3)
-  when BSON::Decimal128 then "decimal " + value.to_s
+  when BSON::Decimal128 then "decimal " + BigDecimal(value.to_s).to_s("F")
+  when BigDecimal then "decimal " + value.to_s("F")
   else value.inspect
   end
 end
@@ -236,7 +238,7 @@ def encoded(name, id)
   has = Raw.document(record)
   puts "  stored " + shown(had)
   puts "  has " + shown(has)
-  puts "  the same bytes: " + (had.to_bson.to_s == has.to_bson.to_s).to_s
+  puts "  the same bytes: " + (Raw.bytes(had) == Raw.bytes(has)).to_s
 end
 
 AT = Time.utc(2026, 12, 30, 1, 2, 3, 456000)

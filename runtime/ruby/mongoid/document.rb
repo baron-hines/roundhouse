@@ -535,6 +535,11 @@ module ActiveRecord
       nil
     end
 
+    # Whether a document inside this one holds changes (src/lower/document_embedded.rs).
+    def __changed_within?
+      false
+    end
+
     # The stored fields alone. Ruby's own would print a password's plain text.
     def inspect
       __inspected
@@ -625,6 +630,7 @@ module ActiveRecord
 
     # In the order the fields changed. One removed is unset though it held nothing, and one assigned since is set alone.
     def _adapter_update
+      MongoidDocument.refuse("saving what was changed in an embedded document") if __changed_within?
       set = {}
       unset = {}
       gone = __removed

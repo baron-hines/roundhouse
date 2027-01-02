@@ -8,8 +8,9 @@
 //!
 //! The codec (`lower::mongoid_codec`) and the accessors (`lower::document_accessors`) know a document that embeds others by
 //! [`HOOKS`]: `__embed(name, value)` takes what is stored under a name, and says whether it is one of these;
-//! `__embedded(name)` has it as it is sent; `__changed_within?` keeps what was changed in it from being lost by a save; `__embedded_json(name)` as JSON shows it; and `__unembed` lets go of it all.
-//! `__written` has the stored name where the document has it, so it keeps its place among the fields.
+//! `__embedded(name)` has it as it is sent; `__embedded_json(name)` as JSON shows it; and `__unembed` lets go of it all.
+//! `__written` has the stored name where the document has it, so it keeps its place among the fields. `__changed_within?`
+//! is asked by every update (`runtime/ruby/mongoid/document.rb`), which refuses: nothing stores those changes yet.
 //!
 //! [`on_list`] says what the class of a list does itself. What it does not is asked of an Array of the documents, or refused
 //! where it would change or query them.
@@ -18,13 +19,13 @@ use std::fmt::Write;
 
 use crate::analyze::ClassInfo;
 use crate::app::App;
-use crate::dialect::{Association, Embedding, LibraryClass, MethodDef, Model, ModelBodyItem, ValidationRule};
+use crate::dialect::{Association, Embedding, LibraryClass, MethodDef, Model, ModelBodyItem};
 use crate::expr::{Expr, ExprNode};
 use crate::ident::{ClassId, Symbol};
 use crate::ty::Ty;
 
 use super::arel::document_visitor::send;
-use super::document_relations::{class, finish, list_name, methods, or_nil, signed, validation};
+use super::document_relations::{class, finish, list_name, methods, or_nil, signed};
 use super::mongoid_codec::{DECODE, ENCODE};
 
 /// What a document that embeds others has for the codec.
@@ -32,9 +33,6 @@ pub(crate) const HOOKS: [&str; 6] = ["__embed", "__embedded", "__embedded_json",
 
 /// Gives a list its documents. No class of the app's has it, so it tells a list's.
 pub(super) const HOLD: &str = "__hold";
-
-/// The validation of a document that embeds others.
-const CHECK: &str = "__check_embedded";
 
 /// One relation of a document's.
 pub(super) struct Embedded {
@@ -168,7 +166,6 @@ pub(super) fn declare(all: &[Embedded], app: &mut App) {
         let within: Vec<&Embedded> = own.into_iter().filter(|e| e.how != Embedding::In).collect();
         if !within.is_empty() {
             body.extend(hooks(&within, &model.name));
-            body.push(validation(CHECK, ValidationRule::Custom { method: Symbol::from(CHECK), if_method: None, unless_method: None }));
         }
         // What the app happens to pass says nothing of what one takes.
         let declared = app.rbs_signatures.entry(model.name.clone()).or_default();
@@ -249,8 +246,7 @@ fn hooks(own: &[&Embedded], owner: &ClassId) -> Vec<ModelBodyItem> {
             _ => line!("document = {}\nreturn true if !document.nil? && (document.changed?{within})", e.held()),
         }
     }
-    // Nothing stores them yet, and a save that said it had would lose them.
-    line!("false\nend\ndef __check_embedded\nMongoidDocument.refuse(\"saving what was changed in an embedded document\") if __changed_within?\nnil\nend\ndef __unembed");
+    line!("false\nend\ndef __unembed");
     for e in own {
         line!("{} = nil", e.held());
     }
@@ -261,7 +257,7 @@ fn hooks(own: &[&Embedded], owner: &ClassId) -> Vec<ModelBodyItem> {
             "__embeds" => Ty::Array { elem: Ty::Str.into() },
             "__embed" | "__changed_within?" => Ty::Bool,
             "__embedded" | "__embedded_json" => Ty::Untyped,
-            "__unembed" | CHECK => Ty::Nil,
+            "__unembed" => Ty::Nil,
             _ => own.iter().find(|e| name == format!("__embed_{}", e.name)).map_or(Ty::Untyped, |e| class(&e.target)),
         };
         signed(&method.params, |param| if param == "name" { Ty::Str } else { Ty::Untyped }, answer)
@@ -299,7 +295,6 @@ const QUERIES: &[&str] = &[
     "where", "not", "or", "and", "nor", "in", "not_in", "nin", "gt", "gte", "lt", "lte", "ne", "elem_match", "between", "order", "order_by", "asc", "desc", "limit",
     "skip", "offset", "only", "without", "includes", "eager_load", "pluck", "pick", "distinct", "find_by", "find_by!", "first!", "last!", "all", "scoped",
     "unscoped", "criteria", "ids", "find_each", "in_batches", "find_in_batches", "exists?", "first_or_create", "first_or_initialize", "aggregates", "avg",
-    "max_by_field", "tally_by",
 ];
 
 impl Embedded {

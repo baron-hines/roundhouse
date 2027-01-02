@@ -112,6 +112,7 @@ module ActiveRecord
     def __changed: () -> Hash[String, untyped]
     def __removed: () -> Array[String]
     def __settle: () -> nil
+    def __changed_within?: () -> bool
     def __inspected: () -> String
     def serializable_hash: (?Hash[Symbol, untyped]? options) -> Hash[String, untyped]
     def _serializable_columns: () -> Hash[String, untyped]
