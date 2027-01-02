@@ -8915,6 +8915,8 @@ fn apply_mongoid_tree(files: &mut Vec<(String, String)>, app: &App, target: Requ
         ("runtime/ruby/mongoid/adapter.rbs", "sig/runtime/mongoid/adapter.rbs"),
         ("runtime/ruby/mongoid/document.rb", "runtime/mongoid/document.rb"),
         ("runtime/ruby/mongoid/document.rbs", "sig/runtime/mongoid/document.rbs"),
+        ("runtime/ruby/mongoid/embedded.rb", "runtime/mongoid/embedded.rb"),
+        ("runtime/ruby/mongoid/embedded.rbs", "sig/runtime/mongoid/embedded.rbs"),
     ] {
         files.push((to.to_string(), crate::runtime_files::read_to_string(from)?));
     }
@@ -9091,6 +9093,10 @@ fn document_signatures(files: &mut [(String, String)], target: RequireTarget) ->
         document.replace_range(at.., &widened);
     }
     let again = rbs_method_declarations(document)?;
+    if target == RequireTarget::Spinel {
+        let (_, embedded) = files.iter_mut().find(|(path, _)| path.ends_with("runtime/mongoid/embedded.rbs")).ok_or("Mongoid tree: no embedded.rbs")?;
+        *embedded = widen_spinel_base_on_sigs(&embedded.replace("ActiveRecord::Base", "untyped"));
+    }
     for (path, text) in files.iter_mut().filter(|(path, _)| path.ends_with(".rbs") && path.contains("runtime/active_record")) {
         let found = rbs_method_declarations(text).map_err(|e| format!("Mongoid tree: {path}: {e}"))?;
         let same = |a: &RbsMemberDecl, b: &RbsMemberDecl| a.owner == b.owner && a.receiver == b.receiver && a.name == b.name;
@@ -24374,12 +24380,14 @@ mod tests {
     #[test]
     fn only_a_mongoid_app_ships_the_document_runtime() {
         // The adapter comes with `apply_mongoid_tree`, which the Ruby tree has here and the Spinel one gets later.
-        const ADAPTER: [&str; 5] = [
+        const ADAPTER: [&str; 7] = [
             "runtime/mongoid/adapter.rb",
             "runtime/mongoid/document.rb",
             "runtime/mongoid/document_cruby.rb",
+            "runtime/mongoid/embedded.rb",
             "sig/runtime/mongoid/adapter.rbs",
             "sig/runtime/mongoid/document.rbs",
+            "sig/runtime/mongoid/embedded.rbs",
         ];
         const SHIPPED: [&str; 12] = [
             "runtime/mongo_driver.rb",

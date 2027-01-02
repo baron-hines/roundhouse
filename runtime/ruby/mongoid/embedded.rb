@@ -49,6 +49,11 @@ class MongoidUpdate
     nil
   end
 
+  # What can be set in the first of them.
+  def fields
+    MongoidUpdate.changes(@main, "$set")
+  end
+
   # Each update in the order it is sent, for the document `selector` finds.
   def each(selector)
     yield MongoidUpdate.placed(selector, @main) unless @main.empty?
@@ -122,5 +127,445 @@ class MongoidUpdate
 
   def pushed_under(first)
     @pushed.values.count { |under| under == first }
+  end
+end
+
+# Where a document is kept: in which document, under what name, and how far
+# down where that is a list. One that has none is the root.
+class MongoidPlace
+  def initialize(owner, name, many, cascades, touches)
+    @owner = owner
+    @name = name
+    @many = many
+    @cascades = cascades
+    @touches = touches
+    @index = 0
+  end
+
+  def owner
+    @owner
+  end
+
+  def name
+    @name
+  end
+
+  def many?
+    @many
+  end
+
+  # Whether saving the owner runs the document's callbacks.
+  def cascades?
+    @cascades
+  end
+
+  # Whether saving the document moves the owner's `updated_at`.
+  def touches?
+    @touches
+  end
+
+  def index
+    @index
+  end
+
+  def move_to(index)
+    @index = index
+    nil
+  end
+
+  # The list's or the document's own, without an index.
+  def path
+    above = @owner.__position
+    above == "" ? @name : above + "." + @name
+  end
+end
+
+module ActiveRecord
+  class Base
+    # ---- Each model's own (src/lower/document_embedded.rs) --------------------
+
+    # The documents it has inside, in the order their relations are declared.
+    def __inside
+      __no_documents
+    end
+
+    # One of them is inside no more.
+    def __let_go(name, document)
+      nil
+    end
+
+    # It is in no document.
+    def __unseat
+      nil
+    end
+
+    # Whether its class is kept inside others only.
+    def __inside_only?
+      false
+    end
+
+    # Moves `updated_at`, where it has one.
+    def __stamp(now)
+      nil
+    end
+
+    # ---- Its place ------------------------------------------------------------
+
+    def __place
+      @__place
+    end
+
+    def __put(place)
+      @__place = place
+      nil
+    end
+
+    def __seat_in(owner, name, many, cascades, touches)
+      place = @__place
+      MongoidDocument.refuse("moving a stored document from one document into another") if persisted? && !place.nil? && !place.owner.equal?(owner)
+      @__place = MongoidPlace.new(owner, name, many, cascades, touches)
+      nil
+    end
+
+    def __move_to(index)
+      place = @__place
+      place.move_to(index) unless place.nil?
+      nil
+    end
+
+    # Where its fields are in the root's document. A new one in a list has no index yet.
+    def __position
+      place = @__place
+      return "" if place.nil?
+      return place.path if !place.many? || new_record?
+      place.path + "." + place.index.to_s
+    end
+
+    # What finds the root's document and, by their ids, those down to this one.
+    def __selector
+      place = @__place
+      return { "_id" => id } if place.nil?
+      found = place.owner.__selector
+      found[place.path + "._id"] = id
+      found
+    end
+
+    def __root
+      place = @__place
+      place.nil? ? self : place.owner.__root
+    end
+
+    def __collection_name
+      place = @__place
+      place.nil? ? self.class.table_name : place.owner.__collection_name
+    end
+
+    def __no_documents
+      none = [self]
+      none.clear
+      none
+    end
+
+    # Those nearest the top first.
+    def __all_inside
+      found = __no_documents
+      left = __inside
+      until left.empty?
+        further = __no_documents
+        left.each do |document|
+          found.push(document)
+          document.__inside.each { |one| further.push(one) }
+        end
+        left = further
+      end
+      found
+    end
+
+    # Those whose callbacks run with its own. One that has not changed has none but for `create` and `destroy`.
+    def __cascading(kind)
+      found = __no_documents
+      __gather_cascading(kind, found)
+      found
+    end
+
+    def __gather_cascading(kind, found)
+      always = kind == "create" || kind == "destroy"
+      __inside.each do |document|
+        place = document.__place
+        next if place.nil? || !place.cascades?
+        found.push(document) if always || document.new_record? || document.changed?
+        document.__gather_cascading(kind, found)
+      end
+      nil
+    end
+
+    # ---- What has changed -----------------------------------------------------
+
+    # The name of an `embeds_many` or `embeds_one` keeps its place among the fields while there is anything under it.
+    def __note_within(name, any, before)
+      if any
+        __written.push(name) unless __written.include?(name)
+      elsif before
+        __written.delete(name)
+      end
+      nil
+    end
+
+    # Each model has its own (src/lower/document_accessors.rs).
+    def __written
+      none = [""]
+      none.clear
+      none
+    end
+
+    # Whether it is given several attributes at once. What is embedded is then sent with the rest when it is saved.
+    def __assigning?
+      @__assigning == true && persisted?
+    end
+
+    def __assigning(given)
+      @__assigning = given
+      nil
+    end
+
+    # The next update has all of what is under `name`, a list.
+    def __send_whole(name)
+      __removed.delete(name)
+      whole = @__whole || []
+      whole.push(name) unless whole.include?(name)
+      @__whole = whole
+      nil
+    end
+
+    def __sends_whole?(name)
+      whole = @__whole
+      whole.nil? ? false : whole.include?(name)
+    end
+
+    # The next update removes `name`.
+    def __send_none(name)
+      whole = @__whole
+      whole.delete(name) unless whole.nil?
+      __removed.push(name) unless __removed.include?(name)
+      nil
+    end
+
+    def __updates
+      update = MongoidUpdate.new
+      __add_changes(update)
+      __all_inside.each { |document| document.__add_changes(update) }
+      update
+    end
+
+    # In the order the fields changed. One removed is unset though it held nothing, and one assigned since is set alone.
+    # What is inside a new document goes with that.
+    def __add_changes(update)
+      place = @__place
+      return nil if !place.nil? && place.many? && place.owner.__sends_whole?(place.name)
+      if new_record?
+        return nil if place.nil? || !place.owner.persisted?
+        if place.many?
+          update.push(place.path, __to_bson_document)
+        else
+          update.set(place.path, __to_bson_document)
+        end
+        return nil
+      end
+      under = __position
+      under = under + "." unless under == ""
+      gone = __removed
+      gone.each { |name| update.unset(under + name) }
+      changed.each { |name| update.set(under + name, MongoidCodec.sent(__stored(name))) unless gone.include?(name) }
+      whole = @__whole
+      whole.each { |name| update.set(under + name, __stored(name)) } unless whole.nil?
+      nil
+    end
+
+    # ---- Saving ---------------------------------------------------------------
+
+    def __before_save
+      !_halted_by_abort { before_save }
+    end
+
+    def __before_create
+      fill_timestamps(true)
+      !_halted_by_abort { before_create }
+    end
+
+    def __before_update
+      fill_timestamps(false)
+      !_halted_by_abort { before_update }
+    end
+
+    def __after_save
+      __touch_owner
+      after_save
+      nil
+    end
+
+    # Those it has inside are saved with it, though none of them may have a callback.
+    def __settle_saved
+      inside = __all_inside
+      inside.each { |document| document.__settle_own }
+      __settle_own
+      nil
+    end
+
+    def __settle_own
+      fresh = new_record?
+      @persisted = true
+      @__whole = nil
+      __track_saved_changes(fresh)
+      nil
+    end
+
+    # Mongoid runs these ahead of the save.
+    def __commit_inside
+      __cascading("commit").each do |document|
+        document.__commit_inside
+        document._run_commit
+      end
+      nil
+    end
+
+    # Whether it was written. One in a new document is written with that.
+    def __insert
+      place = @__place
+      if place.nil?
+        raise Mongoid::Errors::NoParent.new(self.class.name.to_s) if __inside_only?
+        Mongoid::Store.insert(self.class.table_name, __to_bson_document)
+        return true
+      end
+      owner = place.owner
+      if owner.new_record?
+        owner.save
+        return owner.persisted?
+      end
+      touched = place.touches? ? owner.__touches(ActiveSupport.now) : {}
+      @__touch_sent = !touched.empty?
+      if place.many?
+        operations = { "$push" => { place.path => __to_bson_document } }
+        operations["$set"] = touched unless touched.empty?
+      else
+        set = { place.path => __to_bson_document }
+        touched.each { |path, value| set[path] = value }
+        operations = { "$set" => set }
+      end
+      owner.__send_within(operations)
+      true
+    end
+
+    # An update of what is inside this one.
+    def __send_within(operations)
+      selector = __selector
+      Mongoid::Store.change(__collection_name, selector, MongoidUpdate.placed(selector, operations))
+      nil
+    end
+
+    def __change_within(operator, name, value)
+      under = __position
+      path = under == "" ? name : under + "." + name
+      __send_within({ operator => { path => value } })
+    end
+
+    # Several that are added at once run these one by one, and are written though one of them halts.
+    def __before_batch
+      __before_save
+      __before_create
+      nil
+    end
+
+    def __after_batch
+      @persisted = true
+      after_create
+      __after_save
+      __settle_saved
+      nil
+    end
+
+    # ---- Touching -------------------------------------------------------------
+
+    # The `updated_at` of the document it is in, and of those that is in, move with what it saves or destroys.
+    def __touch_owner
+      place = @__place
+      return nil if place.nil? || !place.touches?
+      owner = place.owner
+      if @__touch_sent == true
+        @__touch_sent = false
+      else
+        root = owner.__root
+        return nil if root.new_record?
+        touched = owner.__touches(ActiveSupport.now)
+        root.__send_within({ "$set" => touched }) unless touched.empty?
+      end
+      owner.__run_touched
+      owner.__forget_touch
+      nil
+    end
+
+    def __touches(now)
+      __stamp(now)
+      touched = {}
+      __updates.fields.each { |path, value| touched[path] = value if path == "updated_at" || path.end_with?(".updated_at") }
+      place = @__place
+      place.owner.__touches(now).each { |path, value| touched[path] = value } unless place.nil? || !place.touches?
+      touched
+    end
+
+    def __run_touched
+      place = @__place
+      place.owner.__run_touched unless place.nil? || !place.touches?
+      after_touch
+      nil
+    end
+
+    def __forget_touch
+      __changed.delete("updated_at")
+      place = @__place
+      place.owner.__forget_touch unless place.nil? || !place.touches?
+      nil
+    end
+
+    # ---- Removing -------------------------------------------------------------
+
+    def __before_destroy
+      !_halted_by_abort { before_destroy }
+    end
+
+    # The callbacks of those it has inside run ahead of its own. False when one of them halts.
+    def __destroys_inside
+      __cascading("destroy").each { |document| return false unless document.__destroyed_with_owner }
+      true
+    end
+
+    def __destroyed_with_owner
+      return false unless __destroys_inside && __before_destroy
+      __touch_owner
+      after_destroy
+      true
+    end
+
+    def __leave_owner
+      place = @__place
+      place.owner.__let_go(place.name, self) unless place.nil?
+      nil
+    end
+
+    def __delete_within
+      place = @__place
+      return nil if place.nil? || !place.owner.persisted?
+      if place.many?
+        place.owner.__change_within("$pull", place.name, { "_id" => id })
+      else
+        place.owner.__change_within("$unset", place.name, true)
+      end
+      nil
+    end
+
+    # It is as one that was never saved.
+    def __forget_stored
+      @persisted = false
+      nil
+    end
   end
 end

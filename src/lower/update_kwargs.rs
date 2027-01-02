@@ -38,7 +38,8 @@ use crate::ty::Ty;
 /// Returns the residue ledger: update-shaped calls left in source
 /// shape, with the reason.
 pub fn apply_update_kwargs_inline(app: &mut App) -> Vec<Diagnostic> {
-    let models: HashSet<ClassId> = app.models.iter().map(|m| m.name.clone()).collect();
+    // One that embeds documents takes them with its other attributes: each of their writers sends an update of its own.
+    let models: HashSet<ClassId> = app.models.iter().filter(|m| !super::document_embedded::embeds(m)).map(|m| m.name.clone()).collect();
     let mut diags = Vec::new();
     let computed = computed_readers(app);
     super::for_each_hook_body(app, &mut |body| {

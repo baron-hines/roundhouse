@@ -144,6 +144,12 @@ module Mongoid
       nil
     end
 
+    # An update as it is, of the document that `filter` finds.
+    def self.change(name, filter, operations)
+      MongoDriver.update(collection(name), filter, operations)
+      nil
+    end
+
     # `added` is one embedded document, or { "$each" => [...] } for several.
     # `set` holds the parent's fields that go in the same update.
     def self.push(name, id, field, added, set)

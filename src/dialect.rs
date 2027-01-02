@@ -780,6 +780,12 @@ pub enum Association {
         /// `inverse_of:`, the relation on the other side.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         inverse_of: Option<Symbol>,
+        /// `cascade_callbacks: true`, which runs the target's callbacks when the owner is saved.
+        #[serde(default)]
+        cascades: bool,
+        /// `touch: false` of an `embedded_in`, whose owner's `updated_at` otherwise moves with the document's own saves.
+        #[serde(default)]
+        untouched: bool,
     },
 }
 

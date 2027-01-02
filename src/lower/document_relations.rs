@@ -174,6 +174,11 @@ impl Relations {
         self.embedded.iter().any(|e| &e.owner == owner && &e.name == name)
     }
 
+    /// Why `name`, a writer or a maker of what is embedded in `owner` or has it inside, can't be called.
+    pub(super) fn unwritten(&self, owner: &ClassId, name: &str) -> Option<String> {
+        self.embedded.iter().filter(|e| &e.owner == owner).find_map(|e| e.unwritten(name))
+    }
+
     /// Whether `class` is kept inside another document.
     pub(super) fn is_inside(&self, class: &ClassId) -> bool {
         self.embedded.iter().any(|e| e.is_inside() && &e.owner == class)
@@ -461,7 +466,7 @@ pub(super) fn signed(params: &[Param], typed: impl Fn(&str) -> Ty, answer: Ty) -
     Ty::Fn(Box::new(FnTy { params: params.collect::<Vec<_>>().into(), block: None, ret: answer.into(), effects: Default::default() }))
 }
 
-fn validation(attribute: &str, rule: ValidationRule) -> ModelBodyItem {
+pub(super) fn validation(attribute: &str, rule: ValidationRule) -> ModelBodyItem {
     ModelBodyItem::Validation {
         validation: Validation {
             prepend: false,

@@ -135,7 +135,7 @@ fn what_is_not_read_says_why() {
         ("  embeds_many :ports", "relation", "Port has no `embedded_in` of Shipment"),
         ("  embeds_one :dock", "relation", "Dock is no document of this app"),
         ("  embedded_in :port", "relation", "Port embeds no Shipment"),
-        ("  embeds_many :ports, cascade_callbacks: true", "embeds_many", "`cascade_callbacks:` of `ports`"),
+        ("  embeds_many :ports, cascade_callbacks: CASCADES", "embeds_many", "`cascade_callbacks:` of `ports`"),
         ("  embeds_many :ports, order: :name.asc", "embeds_many", "`order:` of `ports`"),
         ("  embedded_in :port, polymorphic: true", "embedded_in", "`polymorphic:` of `port`"),
         ("  recursively_embeds_many", "recursively_embeds_many", "embedded in their own kind"),
@@ -177,24 +177,20 @@ fn a_call_that_is_not_modeled_is_refused() {
     }
 }
 
-/// What is embedded can be read. What would change or look for it says so, as an app that asked would lose it.
+/// What is embedded can be read and stored. What would look for it, or is stored in a way that is not modeled, says so.
 #[test]
-fn what_stores_an_embedded_document_is_refused() {
+fn what_is_not_modeled_of_an_embedded_document_is_refused() {
     for (call, why) in [
-        ("wheels << Wheel.new", "`<<` of embedded documents is not modeled yet"),
-        ("wheels.build(size: 1)", "`build` of embedded documents is not modeled yet"),
-        ("wheels.create(size: 1)", "`create` of embedded documents is not modeled yet"),
-        ("wheels.delete_all", "`delete_all` of embedded documents is not modeled yet"),
+        ("wheels.build([{}, {}])", "the attributes of one document"),
+        ("wheels.delete_if { |wheel| wheel.size == 1 }", "`delete_if`"),
+        ("wheels.delete_all(size: 1)", "`delete_all` of embedded documents is not modeled yet"),
+        ("wheels.find_or_create_by(size: 1)", "`find_or_create_by` of embedded documents is not modeled yet"),
         ("wheels.where(size: 1).to_a", "`where` of embedded documents is not modeled"),
         ("wheels.order_by(size: 1).to_a", "`order` of embedded documents is not modeled"),
         ("wheels.pluck(:size)", "`pluck` of embedded documents is not modeled"),
         ("wheels.find([\"a\"])", "modeled for one id"),
-        ("self.wheels = []", "`wheels=` is not modeled yet"),
-        ("self.horn = Horn.new", "`horn=` is not modeled yet"),
-        ("build_horn(tone: \"a\")", "`build_horn` is not modeled yet"),
-        ("wheels.first.save", "`save` of Wheel, which is embedded in another document, is not modeled yet"),
-        ("horn.destroy", "`destroy` of Horn"),
-        ("horn.update(tone: \"a\")", "`update` of Horn"),
+        ("wheels.first.reload", "`reload` of Wheel, which is embedded in another document, is not modeled yet"),
+        ("wheels.first.build_train(name: \"a\")", "`build_train` is not modeled"),
         ("Wheel.where(size: 1).to_a", "`where` of Wheel, which is embedded in another document and has no collection"),
         ("Wheel.create(size: 1)", "`create` of Wheel"),
         ("Wheel.count", "`count` of Wheel"),

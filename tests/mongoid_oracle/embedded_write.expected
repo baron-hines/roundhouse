@@ -188,6 +188,42 @@ Recorded by embedded_write.rb. Don't edit.
   emptied: 0
   stored {_id: id1, name: "replace", inspections: []}
 
+== among other attributes
+  sends insert parcels {_id: id1, name: "among", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
+  sends find parcels {name: "among"}
+  sends update parcels {_id: id1} {$set: {note: "n", label: {_id: id4, code: "c"}}}
+  one: true true
+  sends update parcels {_id: id1} {$set: {note: "m", label: {_id: id5, code: "d"}}}
+  another: true
+  sends update parcels {_id: id1} {$unset: {label: true}, $set: {note: "k"}}
+  none: true true
+  sends update parcels {_id: id1} {$set: {note: "l", inspections: [{_id: id6, inspector: "x"}, {_id: id7, inspector: "y"}]}}
+  a list: true true
+  sends update parcels {_id: id1} {$set: {inspections.1.score: 1}}
+  then: true
+  assigned: 0
+  sends update parcels {_id: id1} {$unset: {inspections: true}, $set: {note: "j"}}
+  empty: true
+  crate before_save
+  sends insert crates {_id: id8, name: "among too", updated_at: a time, created_at: a time}
+  crate after_save
+  lid after_commit red
+  crate before_save
+  slat before_save oak
+  lid before_save red
+  slat before_create oak
+  sends update crates {_id: id8} {$set: {updated_at: a time, slats: [{_id: id9, wood: "oak", updated_at: a time, created_at: a time}], lid: {_id: id10, hue: "red"}}}
+  slat after_create oak
+  sends update crates {_id: id8} {$set: {updated_at: a time}}
+  lid after_save red
+  sends update crates {_id: id8} {$set: {updated_at: a time}}
+  slat after_save oak
+  crate after_save
+  with callbacks: true
+  refused: false
+  stored {_id: id1, name: "among", note: "j"}
+  stored {_id: id8, name: "among too", updated_at: a time, created_at: a time, lid: {_id: id10, hue: "red"}, slats: [{_id: id9, wood: "oak", updated_at: a time, created_at: a time}]}
+
 == given an owner
   sends insert parcels {_id: id1, name: "owned", inspections: [{_id: id2, inspector: "ann"}, {_id: id3, inspector: "bob"}]}
   sends find parcels {name: "owned"}

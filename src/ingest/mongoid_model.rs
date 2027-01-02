@@ -245,8 +245,8 @@ fn relation(call: &CallNode<'_>) -> Option<Result<Option<String>, String>> {
         b"belongs_to" => &["class_name", "foreign_key", "inverse_of", "optional", "required"],
         b"has_many" | b"has_one" => &["class_name", "foreign_key", "inverse_of", "dependent"],
         b"has_and_belongs_to_many" => return Some(Err("keys kept in an array are not modeled".to_string())),
-        b"embeds_many" | b"embeds_one" => &["class_name", "store_as", "inverse_of"],
-        b"embedded_in" => &["class_name", "inverse_of"],
+        b"embeds_many" | b"embeds_one" => &["class_name", "store_as", "inverse_of", "cascade_callbacks"],
+        b"embedded_in" => &["class_name", "inverse_of", "touch"],
         b"recursively_embeds_many" | b"recursively_embeds_one" => {
             return Some(Err("documents embedded in their own kind are not modeled".to_string()));
         }
@@ -269,6 +269,7 @@ pub(super) fn embedded(stmt: &Node<'_>) -> Option<Association> {
     let name = symbol_or_string_value(args.first()?)?;
     let options = args.get(1).map_or_else(|| Some(Vec::new()), |rest| options(rest).ok())?;
     let given = |key: &str| options.iter().find(|(name, _)| name == key).and_then(|(_, value)| symbol_or_string_value(value));
+    let says = |key: &str, what: bool| options.iter().any(|(name, value)| name == key && bool_value(value) == Some(what));
     let class = given("class_name").unwrap_or_else(|| {
         crate::naming::camelize(&if how == Embedding::Many { crate::naming::singularize(&name) } else { name.clone() })
     });
@@ -278,6 +279,8 @@ pub(super) fn embedded(stmt: &Node<'_>) -> Option<Association> {
         how,
         store_as: given("store_as").filter(|stored| stored != &name).map(|stored| Symbol::from(stored.as_str())),
         inverse_of: given("inverse_of").map(|name| Symbol::from(name.as_str())),
+        cascades: says("cascade_callbacks", true),
+        untouched: says("touch", false),
     })
 }
 
@@ -301,7 +304,7 @@ fn read_relation(call: &CallNode<'_>, allowed: &[&str]) -> Result<Option<String>
             return Err(format!("`{option}:` of `{name}` is not modeled"));
         }
         let literal = match option.as_str() {
-            "optional" | "required" => bool_value(&value).is_some(),
+            "optional" | "required" | "cascade_callbacks" | "touch" => bool_value(&value).is_some(),
             // The ones Mongoid has: Rails' `delete` and `destroy_async` are not among them.
             "dependent" => symbol_value(&value).is_some_and(|how| {
                 matches!(how.as_str(), "destroy" | "delete_all" | "nullify" | "restrict_with_error" | "restrict_with_exception")

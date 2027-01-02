@@ -345,6 +345,22 @@ class EmbeddedWrites
     told("emptied", parcel.inspections.size.to_s)
   end
 
+  def self.among_others
+    parcel = made("among")
+    told("one", parcel.update(note: "n", label: Label.new(code: "c")).to_s + " " + parcel.label.persisted?.to_s)
+    told("another", parcel.update(note: "m", label: Label.new(code: "d")).to_s)
+    told("none", parcel.update(note: "k", label: nil).to_s + " " + parcel.label.nil?.to_s)
+    told("a list", parcel.update(note: "l", inspections: [Inspection.new(inspector: "x"), Inspection.new(inspector: "y")]).to_s + " " + parcel.inspections.first.persisted?.to_s)
+    parcel.inspections.last.score = 1
+    told("then", parcel.save.to_s)
+    parcel.assign_attributes(inspections: [], note: "j")
+    told("assigned", parcel.inspections.size.to_s)
+    told("empty", parcel.save.to_s)
+    crate = Crate.create(name: "among too")
+    told("with callbacks", crate.update(lid: Lid.new(hue: "red"), slats: [Slat.new(wood: "oak")]).to_s)
+    told("refused", crate.update(slats: [Slat.new(wood: "")]).to_s)
+  end
+
   def self.owned
     parcel = made("owned")
     one = Inspection.new(inspector: "cy")
@@ -561,6 +577,11 @@ puts "", "== replacing the list"
 SEEN.clear
 EmbeddedWrites.replaces
 stored("parcels", "replace")
+puts "", "== among other attributes"
+SEEN.clear
+EmbeddedWrites.among_others
+stored("parcels", "among")
+stored("crates", "among too")
 puts "", "== given an owner"
 SEEN.clear
 EmbeddedWrites.owned

@@ -582,7 +582,7 @@ impl<'a> Pass<'a> {
             && let Some(target) = self.documents_of(recv)
         {
             let target = target.name.clone();
-            match if self.embeds(recv) { super::document_embedded::on_list(expr) } else { document_relations::on_list(expr, &target) } {
+            match if self.embeds(recv) { super::document_embedded::on_list(expr, &target) } else { document_relations::on_list(expr, &target) } {
                 Ok(Some(mut call)) => {
                     let ExprNode::Send { recv: Some(recv), args, .. } = &mut *call.node else { unreachable!("made there") };
                     self.list(recv);
@@ -654,12 +654,10 @@ impl<'a> Pass<'a> {
         }
         let owner = self.asked(recv, method)?;
         let name = method.as_str();
-        if self.relations.is_inside(owner) && super::document_embedded::STORES.contains(&name) {
+        if self.relations.is_inside(owner) && super::document_embedded::UNSTORED.contains(&name) {
             return Some(format!("`{name}` of {}, which is embedded in another document, is not modeled yet", owner.0));
         }
-        let relation = if writes { name } else { name.strip_suffix('=').or_else(|| name.strip_prefix("build_")).or_else(|| name.strip_prefix("create_"))? };
-        let made = self.relations.embeds(owner, &Symbol::from(relation));
-        made.then(|| format!("`{name}` is not modeled yet: what is embedded can be read"))
+        if writes { self.relations.unwritten(owner, &format!("{name}=")) } else { self.relations.unwritten(owner, name) }
     }
 
     /// Whether the list `expr` reads is part of its owner's document, which the server isn't asked for.
