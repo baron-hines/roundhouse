@@ -167,6 +167,19 @@ module Mongoid
       end
     end
 
+    class TooManyNestedAttributeRecords < StandardError
+      # The gem's message has the documents where it means their name, and no number.
+      def initialize(held)
+        super(
+          MongoidDocument.message(
+            "Accepting nested attributes for " + held + " is limited to  documents.",
+            "More documents were sent to be processed than the allowed limit.",
+            "The limit is set as an option to the macro, for example: accepts_nested_attributes_for :" + held + ", limit: . Consider raising this limit or making sure no more are sent than the set value."
+          )
+        )
+      end
+    end
+
     class ImmutableAttribute < StandardError
       def initialize(name, text)
         super(
@@ -235,13 +248,13 @@ module ActiveRecord
 
     # Its own fields, or a document inside it.
     def changed?
-      !changes_to_save.empty? || __inside.any? { |document| document.changed? }
+      !changes_to_save.empty? || __inside.any? { |document| document.__flagged? || document.changed? }
     end
 
     # Whether a document this one holds lets it be saved. A stored one that has not changed is not asked, nor one that is
     # asking this one.
     def __allows?(other)
-      return true if other.destroyed? || (other.persisted? && !other.changed?)
+      return true if other.__flagged? || other.destroyed? || (other.persisted? && !other.changed?)
       return true if other.__asking?
       before = @__asking
       @__asking = true
@@ -386,19 +399,27 @@ module ActiveRecord
 
     def _update_document
       updating = __cascading("update")
-      fresh = updating.map { |document| document.new_record? }
+      kinds = updating.map { |document| document.__flagged? ? "destroy" : (document.new_record? ? "create" : "update") }
       return false if _halted_by_abort { before_save }
       fill_timestamps(false)
       return false if _halted_by_abort { before_update }
       saving = __cascading("save")
       saving.each { |document| return false unless document.__before_save }
       updating.each_with_index do |document, i|
-        return false unless fresh[i] ? document.__before_create : document.__before_update
+        kind = kinds[i]
+        return false unless kind == "destroy" ? document.__before_destroy : (kind == "create" ? document.__before_create : document.__before_update)
       end
       _adapter_update unless destroyed?
       __settle_saved
       (0...updating.length).to_a.reverse.each do |i|
-        fresh[i] ? updating[i].after_create : updating[i].after_update
+        document = updating[i]
+        case kinds[i]
+        when "create" then document.after_create
+        when "update" then document.after_update
+        else
+          document.__touch_owner
+          document.after_destroy
+        end
       end
       saving.reverse.each { |document| document.__after_save }
       after_update
@@ -692,6 +713,9 @@ module ActiveRecord
     def _adapter_update
       name = __collection_name
       selector = __selector
+      holders = __all_inside
+      __let_flagged_go
+      holders.each { |document| document.__let_flagged_go }
       __updates.each(selector) { |operations| Mongoid::Store.change(name, selector, operations) }
       nil
     end

@@ -50,6 +50,10 @@ module Mongoid
       def initialize: (String name) -> void
     end
 
+    class TooManyNestedAttributeRecords < StandardError
+      def initialize: (String held) -> void
+    end
+
     class ImmutableAttribute < StandardError
       def initialize: (String name, String text) -> void
     end

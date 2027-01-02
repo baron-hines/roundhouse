@@ -113,6 +113,18 @@ fn declaration(expr: &Expr) -> Option<(Vec<Symbol>, Options)> {
                         {
                             options.reject_if = Some(RejectIf::Lambda(params[0].clone(), body.clone()));
                         }
+                        // `lambda { |attributes| … }`, which is the same.
+                        ("reject_if", ExprNode::Send { recv: None, method, args, block: Some(block), .. })
+                            if method.as_str() == "lambda" && args.is_empty() =>
+                        {
+                            let ExprNode::Lambda { params, rest_param: None, extra_params, block_param: None, body, .. } = &*block.node else {
+                                return None;
+                            };
+                            if params.len() != 1 || !extra_params.is_empty() || reads_implicit_self(body) {
+                                return None;
+                            }
+                            options.reject_if = Some(RejectIf::Lambda(params[0].clone(), body.clone()));
+                        }
                         _ => return None,
                     }
                 }
@@ -178,6 +190,8 @@ struct Target {
     limit: Option<Expr>,
     /// `update_only: true`: a one-to-one writer assigns to the record there, whatever `id` it is given.
     update_only: bool,
+    /// Whether the record is kept inside the parent's document (Mongoid's `embeds_many` and `embeds_one`).
+    embedded: bool,
 }
 
 /// Rails' has_one replacement (`HasOneAssociation#remove_target!`).
@@ -263,6 +277,29 @@ fn targets(
         .iter()
         .map(|name| {
             let assoc = model.associations().find(|a| a.name() == name)?;
+            if !model.storage.is_relational() {
+                let Association::Embedded { target, how, .. } = assoc else { return None };
+                let kind = match how {
+                    crate::dialect::Embedding::Many => Kind::HasMany,
+                    crate::dialect::Embedding::One => Kind::HasOne,
+                    crate::dialect::Embedding::In => return None,
+                };
+                return Some(Target {
+                    name: name.as_str().to_string(),
+                    class: target.0.as_str().to_string(),
+                    foreign_key: String::new(),
+                    kind,
+                    inverse: None,
+                    allow_destroy: options.allow_destroy,
+                    reject_if: resolved_reject_if.clone(),
+                    owner: model.name.0.as_str().to_string(),
+                    polymorphic_type: None,
+                    replace: Replace::No,
+                    limit: if kind == Kind::HasMany { options.limit.clone() } else { None },
+                    update_only: options.update_only,
+                    embedded: true,
+                });
+            }
             // A custom `primary_key:` on either side keys the record by
             // another column than the `id` the generated source reads.
             let (kind, class, foreign_key, as_interface, replace) = match assoc {
@@ -326,6 +363,7 @@ fn targets(
                 replace,
                 limit: if kind == Kind::HasMany { options.limit.clone() } else { None },
                 update_only: options.update_only,
+                embedded: false,
             })
         })
         .collect()
@@ -392,7 +430,10 @@ pub(crate) fn autosave_source(name: &str, class: &str, human: &str, skip_inverse
 /// has_many/has_one ones after it, with their foreign key, belongs_to
 /// ones before it, the parent carrying the id.
 fn source(target: &Target) -> String {
-    let Target { update_only, name, class, foreign_key, kind, inverse, allow_destroy, owner, reject_if, polymorphic_type, replace, limit } = target;
+    if target.embedded {
+        return embedded_source(target);
+    }
+    let Target { update_only, name, class, foreign_key, kind, inverse, allow_destroy, owner, reject_if, polymorphic_type, replace, limit, .. } = target;
     let ivar = format!("@__nested_{name}");
     let doomed = format!("@__nested_{name}_destroy");
     let replaced = format!("@__nested_{name}_replaced");
@@ -551,6 +592,55 @@ fn source(target: &Target) -> String {
     // The declaration's limit replaces this placeholder's body once ingested (`expand`).
     let limit_method = if limit.is_some() { format!("  def __nested_{name}_limit\n    0\n  end\n\n") } else { String::new() };
     writer + &reject_method + &limit_method + &validate + &save
+}
+
+/// The writer Mongoid (9.1.1, `Association::Nested`) gives a document for what is embedded in it. What is added, changed and
+/// taken out is sent when the document is saved: `<<` and `=` store nothing between `__assigning(true)` and its end
+/// (runtime/ruby/mongoid/embedded.rb). Unlike Rails', an entry is rejected before its `id` is read, and a blank `id` is none
+/// that is found.
+fn embedded_source(target: &Target) -> String {
+    let Target { name, class, kind, allow_destroy, reject_if, limit, update_only, .. } = target;
+    let many = *kind == Kind::HasMany;
+    let rejected = match reject_if {
+        None => String::new(),
+        Some(RejectIf::AllBlank) => "    return if MongoidNested.blank?(attributes)\n".to_string(),
+        Some(RejectIf::Method(method, true)) => format!("    return if {method}(attributes)\n"),
+        Some(RejectIf::Method(method, false)) => format!("    return if {method}\n"),
+        Some(RejectIf::Lambda(..)) => format!("    return if __nested_{name}_reject(attributes)\n"),
+    };
+    let destroy = if *allow_destroy { "MongoidNested.destroys?(attributes)" } else { "false" };
+    // A single one's `reject_if` isn't shown the mark.
+    let mark = if many { format!("{rejected}    destroy = {destroy}\n") } else { format!("    destroy = {destroy}\n    attributes.delete(\"_destroy\")\n{rejected}") };
+    let read = format!(
+        "{mark}    id = MongoidNested.id_of(attributes)\n    given = {{}}\n    attributes.each {{ |key, value| given[key.to_sym] = value unless MongoidNested.own?(key.to_s) }}\n"
+    );
+    let (entries, entry) = if many {
+        let limited = if limit.is_some() {
+            format!("      limit = __nested_{name}_limit\n      raise Mongoid::Errors::TooManyNestedAttributeRecords.new(\"[\" + {name}.map {{ |one| one.inspect }}.join(\", \") + \"]\") if limit && entries.size > limit\n")
+        } else {
+            String::new()
+        };
+        (
+            format!("      entries = MongoidNested.entries(attributes)\n{limited}      entries.each {{ |entry| __nested_{name}_entry(entry) }}\n"),
+            format!(
+                "    if id.nil?\n      {name} << {class}.new(given) unless destroy\n      return\n    end\n    found = nil\n    {name}.each {{ |one| found = one if one.id.to_s == id.to_s }}\n    raise Mongoid::Errors::DocumentNotFound.new(\"{class}\", id.to_s, id.to_s) if found.nil?\n    if !destroy\n      found.assign_attributes(given)\n    elsif new_record?\n      {name}.delete(found)\n    else\n      found.__flag_out\n    end\n"
+            ),
+        )
+    } else {
+        let accepted = if *update_only { "true" } else { "id.nil? || id.to_s.empty? || id.to_s == there.id.to_s" };
+        (
+            format!("      __nested_{name}_entry(MongoidNested.entry(attributes))\n"),
+            format!(
+                "    there = {name}\n    if destroy\n      self.{name} = nil unless id.nil?\n    elsif there.nil?\n      given[:id] = id unless id.nil? || id.to_s.empty?\n      self.{name} = {class}.new(given) unless given.empty?\n    elsif {accepted}\n      there.assign_attributes(given)\n    elsif there.persisted?\n      raise Mongoid::Errors::ImmutableAttribute.new(\"_id\", id.to_s)\n    end\n"
+            ),
+        )
+    };
+    // `expand` puts the declaration's own in these.
+    let reject_method = if matches!(reject_if, Some(RejectIf::Lambda(..))) { format!("  def __nested_{name}_reject(attributes)\n    false\n  end\n\n") } else { String::new() };
+    let limit_method = if limit.is_some() { format!("  def __nested_{name}_limit\n    0\n  end\n\n") } else { String::new() };
+    format!(
+        "  def {name}_attributes=(attributes)\n    __assigning(true)\n    begin\n{entries}    ensure\n      __assigning(false)\n    end\n  end\n\n  def __nested_{name}_entry(attributes)\n{read}{entry}    nil\n  end\n\n{reject_method}{limit_method}"
+    )
 }
 
 /// Expand every reproducible declaration into model source, in place.

@@ -4176,6 +4176,12 @@ fn emit_nested_collection_fields(
         Some(given) => (*given).clone(),
         None => send(Some(var(binding.record_var.as_str())), nested.as_str(), Vec::new(), None, false),
     };
+    // A document's list is an object of its own, which has no `each`.
+    let children = match &*children.node {
+        ExprNode::Array { .. } => children,
+        _ if binding.metadata_class(ctx).is_some_and(|owner| ctx.document_models.contains(owner)) => send(Some(children), "to_a", Vec::new(), None, false),
+        _ => children,
+    };
     let opt = |key: &str| opts.iter().find_map(|(k, v)| matches!(&*k.node, ExprNode::Lit { value: Literal::Sym { value } } if value.as_str() == key).then_some(v));
     let include_id = !opt("include_id").is_some_and(|v| matches!(&*v.node, ExprNode::Lit { value: Literal::Bool { value: false } }));
     // Not the block's own counter: Rails counts on the parent builder (its depth, as names repeat) per association.

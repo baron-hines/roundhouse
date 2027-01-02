@@ -62,7 +62,7 @@ const RUNTIME_METHODS: &[&str] = &[
     "__add_changes", "__after_batch", "__after_save", "__all_inside", "__assigning", "__before_batch", "__before_create", "__before_destroy",
     "__before_save", "__before_update", "__cascading", "__change_within", "__collection_name", "__commit_inside", "__delete_within",
     "__destroyed_with_owner", "__destroys_inside", "__forget_stored", "__forget_touch", "__forget_whole", "__gather_cascading", "__insert",
-    "__inside", "__inside_only", "__leave_owner", "__mark_stored", "__let_go", "__move_to", "__no_documents", "__note_within", "__place", "__position", "__put",
+    "__inside", "__inside_only", "__leave_owner", "__mark_stored", "__let_go", "__assigned_within", "__flag_out", "__flagged", "__let_flagged_go", "__pulled", "__move_to", "__no_documents", "__note_within", "__place", "__position", "__put",
     "__refuse_cascading_out", "__root", "__run_touched", "__seat_in", "__selector", "__send_none", "__send_whole", "__send_within", "__sends_whole",
     "__settle_own", "__settle_saved", "__stamp", "__touch_owner", "__touches", "__unseat", "__updates", "__whole", "_destroy",
     "_adapter_delete", "_adapter_delete_row", "_adapter_insert", "_adapter_reload", "_adapter_touch", "_adapter_update", "_adapter_update_row",
